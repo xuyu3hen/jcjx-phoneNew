@@ -298,7 +298,7 @@ class _SecEnterModifyStateNew extends State<SecEnterModifyNew> {
       };
       var r = await ProductApi()
           .getTrainInfoByPlan(queryParametrs: queryParameters);
-      
+
       // 检查返回数据是否为null
       if (r == null) {
         if (mounted) {
@@ -306,61 +306,78 @@ class _SecEnterModifyStateNew extends State<SecEnterModifyNew> {
         }
         return;
       }
-      
-      // 检查是否已入段
+
+      // 检查是否已入段（新接口可能不返回 isEntry 字段，安全降级）
       if (r['isEntry'] == true) {
         if (mounted) {
           SmartDialog.showToast('该车已经入段，请不要重复入段');
         }
         return;
       }
-      
+
       // 如果数据存在但缺少必要字段，给出提示但继续填充可用数据
       if (mounted) {
         setState(() {
-          trainNumSelected['trainNum'] = r['trainNum'] ?? trainNumSelected['trainNum'];
+          // 车号（直接命中）
+          trainNumSelected['trainNum'] =
+              r['trainNum'] ?? trainNumSelected['trainNum'];
+          // 车号编码：trainNumCode 命中
           trainNumSelected['code'] = r['trainNumCode'] ??
               r['locoCode'] ??
               r['locomotiveCode'] ??
               trainNumSelected['code'];
+          // 检修计划编码：新接口暂无，保留原值
           trainNumSelected['repairPlanCode'] = r['repairPlanCode'] ??
               r['planCode'] ??
-              r['code'] ??
               trainNumSelected['repairPlanCode'];
-          // 安全地设置机型信息
-          if (r['trainType'] != null) {
-            jcTypeListSelected['name'] = r['trainType'];
+          // 机型信息：新接口 typeCode/typeName；旧接口 trainTypeCode/trainType
+          final trainTypeCode = r['trainTypeCode'] ?? r['typeCode'];
+          final trainTypeName = r['trainType'] ?? r['typeName'];
+          if (trainTypeName != null) {
+            jcTypeListSelected['name'] = trainTypeName;
           }
-          if (r['trainTypeCode'] != null) {
-            jcTypeListSelected['code'] = r['trainTypeCode'];
+          if (trainTypeCode != null) {
+            jcTypeListSelected['code'] = trainTypeCode;
           }
-          //修程信息
-          if (r['repairProc'] != null) {
-            repairSelected['name'] = r['repairProc'];
+          // 修程信息：新接口 repairProcCode / repairProcName
+          final repairProcName = r['repairProcName'] ?? r['repairProc'];
+          final repairProcCode = r['repairProcCode'];
+          if (repairProcName != null) {
+            repairSelected['name'] = repairProcName;
           }
-          if (r['repairProcCode'] != null) {
-            repairSelected['code'] = r['repairProcCode'];
+          if (repairProcCode != null) {
+            repairSelected['code'] = repairProcCode;
           }
-          //修次信息
+          // 修次信息：新接口 repairTimes 有，repairTimesCode 暂无
           if (r['repairTimes'] != null) {
             repairTimesSelected['name'] = r['repairTimes'];
           }
           if (r['repairTimesCode'] != null) {
             repairTimesSelected['code'] = r['repairTimesCode'];
           }
-          //配属段信息
-          if (r['attachDept'] != null) {
-            assignSegmentSelected['assignSegment'] = r['attachDept'];
+          // 配属段信息：新接口 assignSegmentCode / assignSegmentName
+          // 旧接口字段名 attachDept / attachSegmentCode
+          final segName = r['assignSegmentName'] ?? r['attachDept'];
+          final segCode = r['assignSegmentCode'] ?? r['attachSegmentCode'];
+          if (segName != null) {
+            assignSegmentSelected['assignSegment'] = segName;
           }
-          if (r['attachSegmentCode'] != null) {
-            assignSegmentSelected['code'] = r['attachSegmentCode'];
+          if (segCode != null) {
+            assignSegmentSelected['code'] = segCode;
           }
+          // 修制：新接口没给（旧接口的修制字段）
+          // 动力类型：新接口 dynamicCode / dynamicName
+          if (r['dynamicName'] != null) {
+            dynamicTypeSelected['name'] = r['dynamicName'];
+          }
+          if (r['dynamicCode'] != null) {
+            dynamicTypeSelected['code'] = r['dynamicCode'];
+          }
+          // 备注/其他字段暂不回填
         });
-        
-        // 如果成功填充了信息，给出提示
-        if (r['isEntry'] == false) {
-          SmartDialog.showToast('已自动补全相关信息');
-        }
+
+        // 查询到数据就提示
+        SmartDialog.showToast('已自动补全相关信息');
       }
     } catch (e, stackTrace) {
       logger.e('getRepairPlanByTrainNum 方法中发生异常: $e\n堆栈信息: $stackTrace');
@@ -485,8 +502,7 @@ class _SecEnterModifyStateNew extends State<SecEnterModifyNew> {
           }
 
           try {
-            await uploadSlip(entryCodeStr)
-                .timeout(const Duration(seconds: 60));
+            await uploadSlip(entryCodeStr).timeout(const Duration(seconds: 60));
             return topCode ?? '';
           } catch (e, stackTrace) {
             logger.e('uploadSlip 发生异常: $e\n堆栈信息: $stackTrace');
@@ -551,7 +567,8 @@ class _SecEnterModifyStateNew extends State<SecEnterModifyNew> {
               ),
               const SizedBox(height: 16),
               ConstrainedBox(
-                constraints: const BoxConstraints.expand(height: 36, width: 160),
+                constraints:
+                    const BoxConstraints.expand(height: 36, width: 160),
                 child: ElevatedButton(
                   onPressed: () {
                     SmartDialog.dismiss();
@@ -575,64 +592,172 @@ class _SecEnterModifyStateNew extends State<SecEnterModifyNew> {
       behavior: HitTestBehavior.opaque,
       child: Stack(children: [
         ListView(children: [
-        Column(mainAxisAlignment: MainAxisAlignment.start, children: [
-          ZjcFormSelectCell(
-            title: '动力类型',
-            text: dynamicTypeSelected['name'] ?? '',
-            hintText: '请选择',
-            clickCallBack: () {
-              if (dynamicTypeList.isEmpty) {
-                showToast('无动力类型选择');
-              } else {
-                ZjcCascadeTreePicker.show(
-                  context,
-                  data: dynamicTypeList,
-                  labelKey: 'name',
-                  valueKey: 'code',
-                  childrenKey: 'children',
-                  title: '选择动力类型',
-                  clickCallBack: (selectItem, selectArr) {
-                    logger.i(selectArr);
-                    if (mounted) {
-                      setState(() {
-                        dynamicTypeSelected['code'] = selectItem['code'];
-                        dynamicTypeSelected['name'] = selectItem['name'];
-                        getJcType();
-                      });
-                    }
-                  },
-                );
-              }
-            },
-          ),
-          Row(
-            children: [
-              Flexible(
-                flex: 1,
-                child: SizedBox(
-                  height: 60, // 设置统一高度
+          Column(mainAxisAlignment: MainAxisAlignment.start, children: [
+            ZjcFormSelectCell(
+              title: '动力类型',
+              text: dynamicTypeSelected['name'] ?? '',
+              hintText: '请选择',
+              clickCallBack: () {
+                if (dynamicTypeList.isEmpty) {
+                  showToast('无动力类型选择');
+                } else {
+                  ZjcCascadeTreePicker.show(
+                    context,
+                    data: dynamicTypeList,
+                    labelKey: 'name',
+                    valueKey: 'code',
+                    childrenKey: 'children',
+                    title: '选择动力类型',
+                    clickCallBack: (selectItem, selectArr) {
+                      logger.i(selectArr);
+                      if (mounted) {
+                        setState(() {
+                          dynamicTypeSelected['code'] = selectItem['code'];
+                          dynamicTypeSelected['name'] = selectItem['name'];
+                          getJcType();
+                        });
+                      }
+                    },
+                  );
+                }
+              },
+            ),
+            Row(
+              children: [
+                Flexible(
+                  flex: 1,
+                  child: SizedBox(
+                    height: 60, // 设置统一高度
+                    child: ZjcFormSelectCell(
+                      text: jcTypeListSelected['name'] ?? '',
+                      hintText: '请选择机型',
+                      clickCallBack: () {
+                        if (jcTypeList.isEmpty) {
+                          showToast('无机型可以选择');
+                        } else {
+                          ZjcCascadeTreePicker.show(
+                            context,
+                            data: jcTypeList,
+                            labelKey: 'name',
+                            valueKey: 'code',
+                            childrenKey: 'children',
+                            title: '选择机型',
+                            clickCallBack: (selectItem, selectArr) {
+                              if (mounted) {
+                                setState(() {
+                                  logger.i(selectArr);
+                                  jcTypeListSelected['name'] =
+                                      selectItem['name'];
+                                  jcTypeListSelected['code'] =
+                                      selectItem['code'];
+                                  // getTrainNumCodeList();
+                                  // 在这里添加获取车号等后续逻辑，如果有的话
+                                });
+                              }
+                            },
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ),
+// ... existing code ...
+                Expanded(
+                  flex: 2,
+                  child: SizedBox(
+                    height: 60, // 设置统一高度
+                    child: ZjcFormInputCell(
+                      title: '车号',
+                      hintText: '车号',
+                      rightWidget: IconButton(
+                        icon: const Icon(Icons.search),
+                        onPressed: () {
+                          FocusScope.of(context).unfocus();
+                          if (trainNumSelected['trainNum'] != null &&
+                              trainNumSelected['trainNum']
+                                  .toString()
+                                  .isNotEmpty) {
+                            getRepairPlanByTrainNum();
+                          } else {
+                            SmartDialog.showToast('请输入车号');
+                          }
+                        },
+                      ),
+                      inputCompletionCallBack: (value, isSubmitted) {
+                        if (isSubmitted && value.isNotEmpty) {
+                          getRepairPlanByTrainNum();
+                        }
+                      },
+                      inputCallBack: (value) {
+                        setState(() {
+                          trainNumSelected['trainNum'] = value;
+                          // 手工修改车号后，清空上一次查到的计划标识，避免串数据
+                          trainNumSelected['code'] = null;
+                          trainNumSelected['repairPlanCode'] = null;
+                        });
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            ZjcFormSelectCell(
+              title: '配属段',
+              text: assignSegmentSelected['assignSegment'] ?? '',
+              hintText: '请选择',
+              clickCallBack: () {
+                if (assignSegmentList.isEmpty) {
+                  showToast('无配属段可选择');
+                } else {
+                  ZjcCascadeTreePicker.show(
+                    context,
+                    data: assignSegmentList,
+                    labelKey: 'assignSegment',
+                    valueKey: 'code',
+                    childrenKey: 'children',
+                    title: '选择配属段',
+                    clickCallBack: (selectItem, selectArr) {
+                      logger.i(selectArr);
+                      if (mounted) {
+                        setState(() {
+                          assignSegmentSelected['code'] = selectItem['code'];
+                          assignSegmentSelected['assignSegment'] =
+                              selectItem['assignSegment'];
+                        });
+                      }
+                    },
+                  );
+                }
+              },
+            ),
+            Row(
+              children: [
+                Expanded(
+                  flex: 1,
                   child: ZjcFormSelectCell(
-                    text: jcTypeListSelected['name'] ?? '',
-                    hintText: '请选择机型',
+                    title: '修程',
+                    text: repairSelected['name'] ?? '',
+                    hintText: '请选择',
                     clickCallBack: () {
-                      if (jcTypeList.isEmpty) {
-                        showToast('无机型可以选择');
+                      if (repairList.isEmpty) {
+                        showToast('无修程信息');
                       } else {
                         ZjcCascadeTreePicker.show(
                           context,
-                          data: jcTypeList,
+                          data: repairList,
                           labelKey: 'name',
                           valueKey: 'code',
                           childrenKey: 'children',
-                          title: '选择机型',
+                          title: '选择修程',
                           clickCallBack: (selectItem, selectArr) {
                             if (mounted) {
                               setState(() {
                                 logger.i(selectArr);
-                                jcTypeListSelected['name'] = selectItem['name'];
-                                jcTypeListSelected['code'] = selectItem['code'];
-                                // getTrainNumCodeList();
-                                // 在这里添加获取车号等后续逻辑，如果有的话
+                                repairSelected['name'] = selectItem['name'];
+                                //将主键进行选取
+                                repairSelected['code'] = selectItem['code'];
+                                getRepairTimes();
+                                // getRepairMainNode();
                               });
                             }
                           },
@@ -641,251 +766,151 @@ class _SecEnterModifyStateNew extends State<SecEnterModifyNew> {
                     },
                   ),
                 ),
-              ),
-// ... existing code ...
-              Expanded(
-                flex: 2,
-                child: SizedBox(
-                  height: 60, // 设置统一高度
-                  child: ZjcFormInputCell(
-                    title: '车号',
-                    hintText: '车号',
-                    rightWidget: IconButton(
-                      icon: const Icon(Icons.search),
-                      onPressed: () {
-                        FocusScope.of(context).unfocus();
-                        if (trainNumSelected['trainNum'] != null &&
-                            trainNumSelected['trainNum'].toString().isNotEmpty) {
-                          getRepairPlanByTrainNum();
-                        } else {
-                           SmartDialog.showToast('请输入车号');
-                         }
-                       },
-                     ),
-                     inputCompletionCallBack: (value, isSubmitted) {
-                       if (isSubmitted && value.isNotEmpty) {
-                         getRepairPlanByTrainNum();
-                       }
-                     },
-                     inputCallBack: (value) {
-                       setState(() {
-                         trainNumSelected['trainNum'] = value;
-                         // 手工修改车号后，清空上一次查到的计划标识，避免串数据
-                         trainNumSelected['code'] = null;
-                         trainNumSelected['repairPlanCode'] = null;
-                       });
-                     },
+                Expanded(
+                  flex: 1,
+                  child: ZjcFormSelectCell(
+                    title: '修次',
+                    text: repairTimesSelected['name'] ?? '',
+                    hintText: '请选择',
+                    clickCallBack: () {
+                      if (repairTImesList.isEmpty) {
+                        showToast('无修次信息');
+                      } else {
+                        ZjcCascadeTreePicker.show(
+                          context,
+                          data: repairTImesList,
+                          labelKey: 'name',
+                          valueKey: 'code',
+                          childrenKey: 'children',
+                          title: '选择修次',
+                          clickCallBack: (selectItem, selectArr) {
+                            if (mounted) {
+                              setState(() {
+                                logger.i(selectArr);
+                                repairTimesSelected['name'] =
+                                    selectItem['name'];
+                                //将主键进行选取
+                                repairTimesSelected['code'] =
+                                    selectItem['code'];
+                              });
+                            }
+                          },
+                        );
+                      }
+                    },
                   ),
                 ),
-              ),
-            ],
-          ),
-          ZjcFormSelectCell(
-            title: '配属段',
-            text: assignSegmentSelected['assignSegment'] ?? '',
-            hintText: '请选择',
-            clickCallBack: () {
-              if (assignSegmentList.isEmpty) {
-                showToast('无配属段可选择');
-              } else {
-                ZjcCascadeTreePicker.show(
-                  context,
-                  data: assignSegmentList,
-                  labelKey: 'assignSegment',
-                  valueKey: 'code',
-                  childrenKey: 'children',
-                  title: '选择配属段',
-                  clickCallBack: (selectItem, selectArr) {
-                    logger.i(selectArr);
-                    if (mounted) {
-                      setState(() {
-                        assignSegmentSelected['code'] = selectItem['code'];
-                        assignSegmentSelected['assignSegment'] =
-                            selectItem['assignSegment'];
-                      });
-                    }
-                  },
-                );
-              }
-            },
-          ),
-          Row(
-            children: [
-              Expanded(
-                flex: 1,
-                child: ZjcFormSelectCell(
-                  title: '修程',
-                  text: repairSelected['name'] ?? '',
-                  hintText: '请选择',
-                  clickCallBack: () {
-                    if (repairList.isEmpty) {
-                      showToast('无修程信息');
-                    } else {
-                      ZjcCascadeTreePicker.show(
-                        context,
-                        data: repairList,
-                        labelKey: 'name',
-                        valueKey: 'code',
-                        childrenKey: 'children',
-                        title: '选择修程',
-                        clickCallBack: (selectItem, selectArr) {
-                          if (mounted) {
-                            setState(() {
-                              logger.i(selectArr);
-                              repairSelected['name'] = selectItem['name'];
-                              //将主键进行选取
-                              repairSelected['code'] = selectItem['code'];
-                              getRepairTimes();
-                              // getRepairMainNode();
-                            });
-                          }
-                        },
-                      );
-                    }
-                  },
-                ),
-              ),
-              Expanded(
-                flex: 1,
-                child: ZjcFormSelectCell(
-                  title: '修次',
-                  text: repairTimesSelected['name'] ?? '',
-                  hintText: '请选择',
-                  clickCallBack: () {
-                    if (repairTImesList.isEmpty) {
-                      showToast('无修次信息');
-                    } else {
-                      ZjcCascadeTreePicker.show(
-                        context,
-                        data: repairTImesList,
-                        labelKey: 'name',
-                        valueKey: 'code',
-                        childrenKey: 'children',
-                        title: '选择修次',
-                        clickCallBack: (selectItem, selectArr) {
-                          if (mounted) {
-                            setState(() {
-                              logger.i(selectArr);
-                              repairTimesSelected['name'] = selectItem['name'];
-                              //将主键进行选取
-                              repairTimesSelected['code'] = selectItem['code'];
-                            });
-                          }
-                        },
-                      );
-                    }
-                  },
-                ),
-              ),
-            ],
-          ),
-          ZjcFormSelectCell(
-            title: '检修地点',
-            text: stopLocationSelected['realLocation'],
-            hintText: '请选择',
-            clickCallBack: () {
-              if (stopLocationList.isEmpty) {
-                showToast('无检修地点可选择');
-              } else {
-                ZjcCascadeTreePicker.show(
-                  context,
-                  data: stopLocationList,
-                  labelKey: 'realLocation',
-                  valueKey: 'code',
-                  childrenKey: 'children',
-                  title: '选择检修地点',
-                  clickCallBack: (selectItem, selectArr) {
-                    setState(() {
-                      logger.i(selectArr);
-                      stopLocationSelected['code'] = selectItem['code'];
-                      stopLocationSelected['realLocation'] =
-                          selectItem['realLocation'];
-                      stopLocationSelected['areaName'] = selectItem['areaName'];
-                      stopLocationSelected['trackNum'] = selectItem['trackNum'];
-                    });
-                  },
-                );
-              }
-            },
-          ),
-          //增加朝向
-          ZjcFormSelectCell(
-              title: '朝向',
-              text: directionSelected['name'] ?? '',
+              ],
+            ),
+            ZjcFormSelectCell(
+              title: '检修地点',
+              text: stopLocationSelected['realLocation'],
               hintText: '请选择',
               clickCallBack: () {
-                if (directionList.isEmpty) {
-                  showToast('无朝向可选择');
+                if (stopLocationList.isEmpty) {
+                  showToast('无检修地点可选择');
                 } else {
                   ZjcCascadeTreePicker.show(
                     context,
-                    data: directionList,
-                    labelKey: 'name',
-                    valueKey: 'name',
+                    data: stopLocationList,
+                    labelKey: 'realLocation',
+                    valueKey: 'code',
                     childrenKey: 'children',
-                    title: '选择朝向',
+                    title: '选择检修地点',
                     clickCallBack: (selectItem, selectArr) {
                       setState(() {
                         logger.i(selectArr);
-                        directionSelected['name'] = selectItem['name'];
+                        stopLocationSelected['code'] = selectItem['code'];
+                        stopLocationSelected['realLocation'] =
+                            selectItem['realLocation'];
+                        stopLocationSelected['areaName'] =
+                            selectItem['areaName'];
+                        stopLocationSelected['trackNum'] =
+                            selectItem['trackNum'];
                       });
                     },
                   );
                 }
-              }),
-          Container(
-            padding: const EdgeInsets.all(10),
-            margin: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: const BorderRadius.all(Radius.circular(20)),
-                border: Border.all(color: Colors.brown)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('车号及防溜情况确认',
-                    style:
-                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                ZjcAssetPicker(
-                  assetType: APC.AssetType.image,
-                  maxAssets: 4,
-                  selectedAssets: assestPics,
-                  lineCount: 4,
-                  callBack: (assetEntityList) async {
-                    logger.i('assetEntityList-------------');
-                    logger.i(assetEntityList);
-                    // 更新 assestPics 用于界面显示
-                    setState(() {
-                      assestPics = assetEntityList;
-                    });
-                    // 不要清空 faultPics，而是重新赋值
-                    faultPics = [];
-                    for (var asset in assetEntityList) {
-                      try {
-                        var pic = await asset.file;
-                        logger.i('File path: ${pic?.path}');
-                        if (pic != null) {
-                          faultPics.add(pic);
-                        } else {
-                          logger.e('Failed to get file for asset: $asset');
-                          // 可以在这里显示一个提示给用户
-                          SmartDialog.showToast('部分图片获取失败，请重新选择');
-                        }
-                      } catch (e) {
-                        logger.e('Error getting asset file: $e');
-                        SmartDialog.showToast('图片获取出错，请重新选择');
-                      }
-                    }
-                    logger.i('assetEntityList-------------');
-                  },
-                ),
-              ],
+              },
             ),
-          ),
+            //增加朝向
+            ZjcFormSelectCell(
+                title: '朝向',
+                text: directionSelected['name'] ?? '',
+                hintText: '请选择',
+                clickCallBack: () {
+                  if (directionList.isEmpty) {
+                    showToast('无朝向可选择');
+                  } else {
+                    ZjcCascadeTreePicker.show(
+                      context,
+                      data: directionList,
+                      labelKey: 'name',
+                      valueKey: 'name',
+                      childrenKey: 'children',
+                      title: '选择朝向',
+                      clickCallBack: (selectItem, selectArr) {
+                        setState(() {
+                          logger.i(selectArr);
+                          directionSelected['name'] = selectItem['name'];
+                        });
+                      },
+                    );
+                  }
+                }),
+            Container(
+              padding: const EdgeInsets.all(10),
+              margin: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: const BorderRadius.all(Radius.circular(20)),
+                  border: Border.all(color: Colors.brown)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('车号及防溜情况确认',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  ZjcAssetPicker(
+                    assetType: APC.AssetType.image,
+                    maxAssets: 4,
+                    selectedAssets: assestPics,
+                    lineCount: 4,
+                    callBack: (assetEntityList) async {
+                      logger.i('assetEntityList-------------');
+                      logger.i(assetEntityList);
+                      // 更新 assestPics 用于界面显示
+                      setState(() {
+                        assestPics = assetEntityList;
+                      });
+                      // 不要清空 faultPics，而是重新赋值
+                      faultPics = [];
+                      for (var asset in assetEntityList) {
+                        try {
+                          var pic = await asset.file;
+                          logger.i('File path: ${pic?.path}');
+                          if (pic != null) {
+                            faultPics.add(pic);
+                          } else {
+                            logger.e('Failed to get file for asset: $asset');
+                            // 可以在这里显示一个提示给用户
+                            SmartDialog.showToast('部分图片获取失败，请重新选择');
+                          }
+                        } catch (e) {
+                          logger.e('Error getting asset file: $e');
+                          SmartDialog.showToast('图片获取出错，请重新选择');
+                        }
+                      }
+                      logger.i('assetEntityList-------------');
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ])
         ])
-      ])
-    ]),
+      ]),
     );
   }
 
@@ -895,7 +920,6 @@ class _SecEnterModifyStateNew extends State<SecEnterModifyNew> {
         onTap: () async {
           if (isSubmitting) return;
           if (!_validateForm()) {
-
             return;
           } // 如果正在提报，不处理点击事件
           final code = await newEntry();

@@ -316,7 +316,7 @@ class _MainPage extends State<MainPage> with SingleTickerProviderStateMixin {
   Future<void> _showNotification(int count) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final vibrationEnabled = prefs.getBool(_prefMessageVibrationEnabled) ?? true;
+      final vibrationEnabled = prefs.getBool(_prefMessageVibrationEnabled) ?? false;
       final AndroidNotificationDetails androidNotificationDetails =
           AndroidNotificationDetails(
         'jcjx_message_channel',

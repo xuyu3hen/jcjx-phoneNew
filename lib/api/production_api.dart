@@ -1022,7 +1022,7 @@ class ProductApi extends AppApi {
   }) async {
     try {
       var r = await AppApi.dio.post(
-        '/plan/repairPlan/getRepairPlanByTrainNum',
+        '/dispatch/trainEntryShunting/getTrainEntryShuntingByTrainNum',
         queryParameters: queryParametrs,
       );
       logger.i((r.data['data'])['data']);

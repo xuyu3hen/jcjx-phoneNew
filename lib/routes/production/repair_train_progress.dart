@@ -331,7 +331,7 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
     1: '检修计划',
     2: '临修调令',
     3: '机车配置签收',
-    4: '售后服务-调查清单',
+    4: '调查清单',
     5: '机车入段调令',
     6: '机务段下发调令',
     7: '作业人员修改调令',
@@ -349,6 +349,7 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
     19: '材料工艺变更通知单',
     20: 'jt28提报单',
     22: '机车入段通知书',
+    24: '填写质量见证单',
     25: '机车检修过程故障处置单',
   };
 
@@ -1028,7 +1029,7 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
             ),
           ),
           const SizedBox(height: 8),
-          // 检修详情查询和检修调令按钮
+          // 三个功能入口：调令管理 / 机车总表详情 / 检修调令
           Row(
             children: [
               Expanded(
@@ -1044,10 +1045,28 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
-                  child: const Text('检修详情查询'),
+                  child: const Text('调令管理'),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () {
+                    _showTrainEntryDetail(context, item);
+                  },
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size(double.infinity, 36),
+                    backgroundColor: Colors.white,
+                    foregroundColor: Theme.of(context).primaryColor,
+                    side: BorderSide(color: Theme.of(context).primaryColor),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  child: const Text('机车总表详情'),
+                ),
+              ),
+              const SizedBox(width: 6),
               Expanded(
                 child: ElevatedButton(
                   onPressed: () {
@@ -1055,7 +1074,7 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
                   },
                   style: ElevatedButton.styleFrom(
                     minimumSize: const Size(double.infinity, 36),
-                    backgroundColor: Theme.of(context).primaryColor,
+                    backgroundColor: const Color(0xFFF59E0B),
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(4),
@@ -1137,13 +1156,11 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
     //     );
     //   },
     // );
-    await getTrainRepairDynamics(item);
-    // 导航到新的页面而不是显示对话框
+    // 页面进入后自行调用 shuntingNotice/selectAll 查询，无需预加载
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => RepairProgressDetailPage(
-          shuntingList: shuntingList,
           noticeMap: noticeMap,
           item: item,
         ),
@@ -1151,22 +1168,14 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
     );
   }
 
-  List<Map<String, dynamic>> shuntingList = [];
-
-  Future<void> getTrainRepairDynamics(RepairItem item) async {
-    try {
-      Map<String, dynamic> queryParametrs = {'trainEntryCode': item.code};
-      // 获取检修进度信息内容
-      var r = await ProductApi()
-          .getTrainRepairDynamics(queryParametrs: queryParametrs);
-      List<Map<String, dynamic>> rows =
-          (r as List).map((item) => item as Map<String, dynamic>).toList();
-      setState(() {
-        shuntingList = rows;
-      });
-    } catch (e) {
-      // 错误处理
-    }
+  /// 进入「机车总表详情」页面（调 trainRepairDynamics/selectAll）
+  void _showTrainEntryDetail(BuildContext context, RepairItem item) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => TrainEntryDetailPage(item: item),
+      ),
+    );
   }
 
   // 获取状态文本
@@ -3523,24 +3532,541 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
   }
 }
 
-// 检修进度详情页面
-class RepairProgressDetailPage extends StatelessWidget {
+// 机车总表详情页面（复用主页面 getTrainEntryAndDynamics 接口，按 trainEntryCode 过滤）
+class TrainEntryDetailPage extends StatefulWidget {
   final RepairItem item;
-  final List<Map<String, dynamic>> shuntingList;
+  const TrainEntryDetailPage({Key? key, required this.item}) : super(key: key);
+
+  @override
+  State<TrainEntryDetailPage> createState() => _TrainEntryDetailPageState();
+}
+
+class _TrainEntryDetailPageState extends State<TrainEntryDetailPage> {
+  bool _loading = true;
+  final List<Map<String, dynamic>> _rows = [];
+  String _error = '';
+
+  final Map<int, String> _noticeMap = {
+    0: '调车调令',
+    1: '检修计划',
+    2: '临修调令',
+    3: '机车配置签收',
+    4: '调查清单',
+    5: '机车入段调令',
+    6: '机务段下发调令',
+    7: '作业人员修改调令',
+    8: '转序调令',
+    9: '轮径修改调令',
+    10: '轮径尺寸调令',
+    11: '轮径镟削调令',
+    12: '修改派工单',
+    13: '售后修程通知单',
+    14: '放行调令',
+    15: '放行申请',
+    16: '计划排产调令',
+    17: '售后通知单',
+    18: '工人工装变更通知单',
+    19: '材料工艺变更通知单',
+    20: 'jt28提报单',
+    22: '机车入段通知书',
+    24: '填写质量见证单',
+    25: '机车检修过程故障处置单',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = '';
+      _rows.clear();
+    });
+    try {
+      final trainEntryCode = (widget.item.code ?? '').toString().trim();
+      if (trainEntryCode.isEmpty) {
+        setState(() {
+          _loading = false;
+          _rows.clear();
+        });
+        return;
+      }
+      final r = await ProductApi().getTrainRepairDynamics(
+          queryParametrs: {'trainEntryCode': trainEntryCode, 'pageNum': 1, 'pageSize': 10});
+      final rows = (r is List)
+          ? r
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : <Map<String, dynamic>>[];
+      if (!mounted) return;
+      setState(() {
+        _rows.addAll(rows);
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  String _text(Map<String, dynamic> m, List<String> keys) {
+    for (final k in keys) {
+      final v = m[k];
+      if (v != null && v.toString().trim().isNotEmpty) return v.toString().trim();
+    }
+    return '';
+  }
+
+  String _timeText(Map<String, dynamic> m, List<String> keys) {
+    final raw = _text(m, keys);
+    if (raw.isEmpty) return '';
+    final ms = int.tryParse(raw);
+    if (ms != null) {
+      final v = raw.length <= 10 ? ms * 1000 : ms;
+      final d = DateTime.fromMillisecondsSinceEpoch(v);
+      String two(int x) => x.toString().padLeft(2, '0');
+      return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+    }
+    return raw;
+  }
+
+  Widget _buildRowCard(Map<String, dynamic> m) {
+    final stCodeRaw = m['shuntingType'];
+    final stCode = stCodeRaw is int
+        ? stCodeRaw
+        : int.tryParse(stCodeRaw?.toString() ?? '');
+    final noticeName =
+        stCode != null ? _noticeMap[stCode]?.toString() ?? '' : '';
+    // 发布人/机车信息列：机型 + 车号 + 修程 + 工序节点
+    final typeName = _text(m, ['typeName']);
+    final trainNum = _text(m, ['trainNum']);
+    final repairProcName = _text(m, ['repairProcName', 'repairProcedureName']);
+    final mainNode = _text(m, [
+      'repairMainNodeName',
+      'mainProcessPointName',
+      'processMainNode',
+      'currentScheduleNodeName'
+    ]);
+    final locoInfo = [typeName, trainNum, repairProcName, mainNode]
+        .where((e) => e.isNotEmpty)
+        .join(' ');
+    final faultContent = _text(m, ['faultContent', 'content']);
+    final progressContent = _text(m, [
+      'repairProgressContent',
+      'repairDynamics',
+      'content'
+    ]);
+    final sendUserName = _text(m, ['sendUserName', 'createdBy']);
+    final publishTime = _timeText(m, ['startTime', 'createdTime', 'applyTime']);
+    final auditDept = _text(m, ['auditDeptName']);
+    final auditor = _text(m, ['auditUserName']);
+    final auditTime = _timeText(m, ['auditTime']);
+    final shuntingEncode = _text(m, ['shuntingEncode']);
+    final shuntingCode = _text(m, ['shuntingCode']);
+    final trainEntryCode = _text(m, ['trainEntryCode']);
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12.0),
+      child: Padding(
+        padding: const EdgeInsets.all(14.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // 1. 通知单类型（绿色徽标）
+            if (noticeName.isNotEmpty) ...[
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.green.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(noticeName,
+                    style: const TextStyle(
+                        fontSize: 12.5,
+                        color: Colors.green,
+                        fontWeight: FontWeight.w600)),
+              ),
+              const SizedBox(height: 8),
+            ],
+            // 2. 发布人/机车信息
+            _infoRow(label: '发布人', value: locoInfo),
+            // 3. 检修调令内容
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(
+                  width: 78,
+                  child: Text('检修调令内容',
+                      style: TextStyle(
+                          fontSize: 13.5, color: Color(0xFF64748B))),
+                ),
+                Expanded(
+                  child: Text(
+                    faultContent.isEmpty ? '—' : faultContent,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: Color(0xFF334155),
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            // 4. 检修进度内容及调令
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(
+                  width: 78,
+                  child: Text('检修进度内容',
+                      style: TextStyle(
+                          fontSize: 13.5, color: Color(0xFF64748B))),
+                ),
+                Expanded(
+                  child: Text(
+                    progressContent.isEmpty ? '—' : progressContent,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: Color(0xFF334155),
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            // 5. 发送人
+            _infoRow(label: '发送人', value: sendUserName),
+            // 6. 发布时间
+            _infoRow(label: '发布时间', value: publishTime),
+            // 7. 签收部门/签收人（组合列）
+            _infoRow(
+                label: '签收部门',
+                value: [auditDept, auditor]
+                    .where((e) => e.isNotEmpty)
+                    .join(' / ')),
+            // 8. 签收时间
+            _infoRow(label: '签收时间', value: auditTime),
+            // 9. 操作：发送令号（可点击查看）
+            if (shuntingEncode.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const SizedBox(
+                    width: 78,
+                    child: Text('操作',
+                        style: TextStyle(
+                            fontSize: 13.5, color: Color(0xFF64748B))),
+                  ),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        GestureDetector(
+                          onTap: stCode == 25 && shuntingCode.isNotEmpty
+                              ? () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) =>
+                                          FaultShuntingRowsPage(
+                                        shuntingCode: shuntingCode,
+                                        item: RepairItem(
+                                          code: trainEntryCode.isNotEmpty
+                                              ? trainEntryCode
+                                              : widget.item.code,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }
+                              : null,
+                          child: Text(shuntingEncode,
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: stCode == 25 &&
+                                          shuntingCode.isNotEmpty
+                                      ? Theme.of(context).primaryColor
+                                      : const Color(0xFF2563EB),
+                                  decoration: stCode == 25 &&
+                                          shuntingCode.isNotEmpty
+                                      ? TextDecoration.underline
+                                      : null)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _infoRow({
+    required String label,
+    required String value,
+    bool isLast = false,
+  }) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: isLast ? 0 : 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 78,
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 13.5, color: Color(0xFF64748B)),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value.isEmpty ? '—' : value,
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: Color(0xFF334155),
+                height: 1.4,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final typeName = widget.item.typeName ?? '';
+    final trainNum = widget.item.trainNum ?? '';
+    final ends = widget.item.ends ?? '';
+    final title = (typeName.isEmpty && trainNum.isEmpty)
+        ? '机车总表详情'
+        : '机车总表详情 · $typeName $trainNum$ends';
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(title),
+        backgroundColor: Colors.white,
+        elevation: 1,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => Navigator.pop(context),
+        ),
+        actions: [
+          IconButton(
+            onPressed: _load,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error.isNotEmpty
+              ? Center(
+                  child:
+                      Text(_error, style: const TextStyle(color: Colors.red)))
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: _rows.isEmpty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: const [
+                            SizedBox(height: 180),
+                            Center(child: Text('暂无数据')),
+                          ],
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.all(12),
+                          itemCount: _rows.length,
+                          itemBuilder: (ctx, idx) =>
+                              _buildRowCard(_rows[idx]),
+                        ),
+                ),
+    );
+  }
+}
+
+// 检修进度详情页面
+class RepairProgressDetailPage extends StatefulWidget {
+  final RepairItem item;
   final Map<int, dynamic> noticeMap;
 
   const RepairProgressDetailPage({
     Key? key,
-    required this.shuntingList,
     required this.noticeMap,
     required this.item,
   }) : super(key: key);
 
   @override
+  State<RepairProgressDetailPage> createState() =>
+      _RepairProgressDetailPageState();
+}
+
+class _RepairProgressDetailPageState extends State<RepairProgressDetailPage> {
+  static const int _pageSize = 10;
+
+  // 查询条件：调令类型（null=全部）、车号、状态（''全部 / 0未完成 / 1已完成）
+  int? _queryType;
+  final TextEditingController _queryTrainNumCtrl = TextEditingController();
+  String _queryStatus = '0';
+
+  // shuntingNotice/selectAll 分页数据
+  bool _loading = true;
+  bool _loadingMore = false;
+  int _pageNum = 1;
+  int _total = 0;
+  final List<Map<String, dynamic>> _rows = [];
+  final ScrollController _scrollCtrl = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(_onScroll);
+    _loadData(reset: true);
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    _queryTrainNumCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollCtrl.position.pixels >=
+        _scrollCtrl.position.maxScrollExtent - 200) {
+      _loadMore();
+    }
+  }
+
+  String _text(Map<String, dynamic> m, List<String> keys) {
+    for (final k in keys) {
+      final v = m[k];
+      if (v != null && v.toString().trim().isNotEmpty) {
+        return v.toString().trim();
+      }
+    }
+    return '';
+  }
+
+  /// 时间格式化：兼容毫秒时间戳与已格式化字符串
+  String _timeText(Map<String, dynamic> m, List<String> keys) {
+    final raw = _text(m, keys);
+    if (raw.isEmpty) return '';
+    final ms = int.tryParse(raw);
+    if (ms != null) {
+      final v = raw.length <= 10 ? ms * 1000 : ms;
+      final d = DateTime.fromMillisecondsSinceEpoch(v);
+      String two(int x) => x.toString().padLeft(2, '0');
+      return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+    }
+    return raw;
+  }
+
+  /// 调用 shuntingNotice/selectAll 查询
+  /// 参数：auditUserName/auditUserId/pageNum/pageSize/status
+  Future<void> _loadData({required bool reset}) async {
+    if (reset) {
+      setState(() {
+        _loading = true;
+        _pageNum = 1;
+        _rows.clear();
+      });
+    }
+    try {
+      if (Global.profile.permissions == null) {
+        final p = await LoginApi().getpermissions();
+        if (p.code == 200) {
+          Global.profile.permissions = p;
+        }
+      }
+      final user = Global.profile.permissions?.user;
+      final params = <String, dynamic>{
+        'auditUserName': user?.nickName ?? user?.userName ?? '',
+        'auditUserId': user?.userId ?? '',
+        'pageNum': _pageNum,
+        'pageSize': _pageSize,
+        if (_queryType != null) 'shuntingType': _queryType,
+        if (_queryTrainNumCtrl.text.trim().isNotEmpty)
+          'trainNum': _queryTrainNumCtrl.text.trim(),
+        if (_queryStatus.isNotEmpty) 'status': _queryStatus,
+      };
+
+      final res = await ProductApi().getShuntingNotice(queryParametrs: params);
+      final data = res is Map ? res : <String, dynamic>{};
+      final rawRows = data['rows'];
+      final pageRows = rawRows is List
+          ? rawRows
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : <Map<String, dynamic>>[];
+      final totalVal = data['total'];
+      if (!mounted) return;
+      // 同一故障处置单（相同 shuntingCode）只保留一份：跨页累积去重。
+      // shuntingCode 为空的记录（非故障处置单）不参与去重。
+      final seenCodes = _rows
+          .map((e) => e['shuntingCode']?.toString() ?? '')
+          .where((c) => c.isNotEmpty)
+          .toSet();
+      final uniqueRows = <Map<String, dynamic>>[];
+      for (final m in pageRows) {
+        final code = m['shuntingCode']?.toString() ?? '';
+        if (code.isNotEmpty && seenCodes.contains(code)) continue;
+        if (code.isNotEmpty) seenCodes.add(code);
+        uniqueRows.add(m);
+      }
+      setState(() {
+        _rows.addAll(uniqueRows);
+        _total = totalVal is num
+            ? totalVal.toInt()
+            : int.tryParse(totalVal?.toString() ?? '') ?? _rows.length;
+        _loading = false;
+        _loadingMore = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+      });
+      showToast('查询失败');
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || _loadingMore) return;
+    // 是否还有后端页（去重后展示条数少于 total，不能再用 rows.length 判断）
+    if (_pageNum * _pageSize >= _total) return;
+    setState(() {
+      _loadingMore = true;
+      _pageNum += 1;
+    });
+    await _loadData(reset: false);
+  }
+
+  void _onSearch() {
+    FocusScope.of(context).unfocus();
+    _loadData(reset: true);
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('检修进度列表'),
+        title: const Text('调令管理'),
         backgroundColor: Colors.white,
         elevation: 1,
         leading: IconButton(
@@ -3548,107 +4074,696 @@ class RepairProgressDetailPage extends StatelessWidget {
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: ListView.builder(
-        padding: const EdgeInsets.all(16.0),
-        itemCount: shuntingList.length,
-        itemBuilder: (context, index) {
-          final shuntingItem = shuntingList[index];
-          return Card(
-            margin: const EdgeInsets.only(bottom: 16.0),
-            child: Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
+      body: Column(
+        children: [
+          // 查询条件区：调令类型 + 车号（第一行）；状态 + 查询（第二行）
+          Container(
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Column(
+              children: [
+                // 第一行：调令类型（下拉） + 车号（输入框）
+                Row(
+                  children: [
+                    // 调令类型下拉
+                    Expanded(
+                      flex: 5,
+                      child: Container(
+                        height: 38,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<int?>(
+                            value: _queryType,
+                            isExpanded: true,
+                            style: const TextStyle(
+                                fontSize: 14, color: Color(0xFF0F172A)),
+                            items: [
+                              const DropdownMenuItem<int?>(
+                                value: null,
+                                child: Text('调令类型：全部'),
+                              ),
+                              ...widget.noticeMap.entries
+                                  .map((e) => DropdownMenuItem<int?>(
+                                        value: e.key,
+                                        child: Text(
+                                          '${e.key} ${e.value}',
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      )),
+                            ],
+                            onChanged: (v) {
+                              setState(() {
+                                _queryType = v;
+                              });
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    // 车号输入框
+                    Expanded(
+                      flex: 4,
+                      child: Container(
+                        height: 38,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                        ),
+                        child: TextField(
+                          controller: _queryTrainNumCtrl,
+                          style: const TextStyle(
+                              fontSize: 14, color: Color(0xFF0F172A)),
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            hintText: '车号',
+                            hintStyle: TextStyle(
+                                fontSize: 14, color: Color(0xFF94A3B8)),
+                            border: InputBorder.none,
+                          ),
+                          onSubmitted: (_) => _onSearch(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                // 第二行：状态（下拉） + 查询按钮
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        height: 38,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            value: _queryStatus,
+                            isExpanded: true,
+                            style: const TextStyle(
+                                fontSize: 14, color: Color(0xFF0F172A)),
+                            items: const [
+                              DropdownMenuItem(value: '', child: Text('全部')),
+                              DropdownMenuItem(value: '0', child: Text('未完成')),
+                              DropdownMenuItem(value: '1', child: Text('已完成')),
+                            ],
+                            onChanged: (v) {
+                              setState(() {
+                                _queryStatus = v ?? '';
+                              });
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      height: 38,
+                      child: ElevatedButton(
+                        onPressed: _onSearch,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Theme.of(context).primaryColor,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        child: const Text('查询', style: TextStyle(fontSize: 14)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          // 列表区
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _rows.isEmpty
+                    ? const Center(
+                        child: Text('暂无数据',
+                            style: TextStyle(
+                                fontSize: 14, color: Color(0xFF94A3B8))),
+                      )
+                    : RefreshIndicator(
+                        onRefresh: () => _loadData(reset: true),
+                        child: ListView.builder(
+                          controller: _scrollCtrl,
+                          padding: const EdgeInsets.all(12.0),
+                          itemCount: _rows.length + 1,
+                          itemBuilder: (context, index) {
+                            if (index == _rows.length) {
+                              return _buildListFooter();
+                            }
+                            return _buildRowCard(_rows[index]);
+                          },
+                        ),
+                      ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 列表底部：后端页全部拉完显示实际展示条数，否则显示加载圈
+  Widget _buildListFooter() {
+    if (_pageNum * _pageSize >= _total) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Center(
+          child: Text('共 ${_rows.length} 条',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF94A3B8))),
+        ),
+      );
+    }
+    return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 14),
+      child: Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRowCard(Map<String, dynamic> m) {
+    // 字段兼容：优先真实返回 key，回退到可能的别名
+    final publisher = _text(m, ['sendUserName', 'applyUserName', 'createdBy']);
+    final publishTime = _timeText(m, ['startTime', 'applyTime', 'createdTime']);
+    final auditDept = _text(m, ['auditDeptName']);
+    final auditor = _text(m, ['auditUserName']);
+    final auditTime = _timeText(m, ['auditTime']);
+    final stCodeRaw = m['shuntingType'];
+    final stCode = stCodeRaw is int
+        ? stCodeRaw
+        : int.tryParse(stCodeRaw?.toString() ?? '');
+    final noticeName =
+        stCode != null ? widget.noticeMap[stCode]?.toString() ?? '' : '';
+    final typeName = _text(m, ['typeName']);
+    final trainNum = _text(m, ['trainNum']);
+    final content = _text(m, ['faultContent', 'content']);
+    final shuntingEncode = _text(m, ['shuntingEncode']);
+    final statusVal = _text(m, ['status']);
+    final done = statusVal == '1';
+    final shuntingCode = _text(m, ['shuntingCode']);
+    final trainEntryCode = _text(m, ['trainEntryCode']);
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12.0),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: stCode == 4
+            ? () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => PlanListPage(
+                      repairItem: widget.item,
+                      shuntingItem: m,
+                    ),
+                  ),
+                );
+              }
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.all(14.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 调令编号（蓝色加粗，醒目）
+              if (shuntingEncode.isNotEmpty) ...[
+                Text(shuntingEncode,
+                    style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF2563EB))),
+                const SizedBox(height: 6),
+              ],
+              // 按 Web 表头顺序
+              _infoRow(label: '调令发布人', value: publisher),
+              _infoRow(label: '发布时间', value: publishTime),
+              _infoRow(label: '签收部门', value: auditDept),
+              _infoRow(label: '签收人', value: auditor),
+              _infoRow(label: '签收时间', value: auditTime),
+              _infoRow(label: '通知单类型', value: noticeName),
+              _infoRow(label: '机型', value: typeName),
+              _infoRow(label: '车号', value: trainNum),
+              // 调令内容
+              Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  GestureDetector(
-                    onTap: () {
-                      // 跳转到流水号详情页面
-                      if (shuntingItem['shuntingType'] == 4) {
-                        Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => PlanListPage(
-                                repairItem: item,
-                                shuntingItem: shuntingItem,
-                              ),
-                            ));
-                      }
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.blue.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.blue, width: 1),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '流水号: ${shuntingItem['shuntingEncode'] ?? ''}',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.blue,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          const Icon(
-                            Icons.arrow_forward_ios,
-                            size: 16,
-                            color: Colors.blue,
-                          ),
-                        ],
-                      ),
+                  const SizedBox(
+                    width: 78,
+                    child: Text(
+                      '调令内容',
+                      style:
+                          TextStyle(fontSize: 13.5, color: Color(0xFF64748B)),
                     ),
                   ),
-// ... existing code ...,
-// ... existing code ...),
-                  const SizedBox(height: 8),
-                  Text(
-                    '调令类型: ${noticeMap[shuntingItem['shuntingType']] ?? ''}',
-                    style: const TextStyle(
-                      color: Colors.green,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
+                  Expanded(
+                    child: Text(
+                      content.isEmpty ? '—' : content,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: Color(0xFF334155),
+                        height: 1.4,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '修程（故障）内容: ${shuntingItem['faultContent'] ?? ''}',
-                    style: const TextStyle(fontSize: 14),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '检修进度内容及调令: ${shuntingItem['repairProgressContent'] ?? ''}',
-                    style: const TextStyle(fontSize: 14),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '发送人员: ${shuntingItem['sendUserName'] ?? ''}',
-                    style: const TextStyle(fontSize: 14),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '接受人员: ${shuntingItem['receiveUserName'] ?? ''}',
-                    style: const TextStyle(fontSize: 14),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '开始时间: ${shuntingItem['startTime'] ?? ''}',
-                    style: const TextStyle(fontSize: 14),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '结束时间: ${shuntingItem['endTime'] ?? ''}',
-                    style: const TextStyle(fontSize: 14),
                   ),
                 ],
               ),
-            ),
-          );
-        },
+              const SizedBox(height: 8),
+              // 状态
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(
+                    width: 78,
+                    child: Text(
+                      '状态',
+                      style:
+                          TextStyle(fontSize: 13.5, color: Color(0xFF64748B)),
+                    ),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: done
+                          ? const Color(0xFFF0FDF4)
+                          : const Color(0xFFFFFBEB),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: done
+                            ? const Color(0xFF86EFAC)
+                            : const Color(0xFFFCD34D),
+                      ),
+                    ),
+                    child: Text(
+                      done ? '已完成' : '未完成',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: done
+                            ? const Color(0xFF15803D)
+                            : const Color(0xFFB45309),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              // 查看按钮：仅故障处置单（type=25）有详情可看
+              if (stCode == 25 && shuntingCode.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => FaultShuntingRowsPage(
+                            shuntingCode: shuntingCode,
+                            item: RepairItem(
+                              code: trainEntryCode.isNotEmpty
+                                  ? trainEntryCode
+                                  : widget.item.code,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.visibility_outlined, size: 18),
+                    label: const Text('查看'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(context).primaryColor,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
+    );
+  }
+
+  Widget _infoRow({
+    required String label,
+    required String value,
+    bool isLast = false,
+  }) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: isLast ? 0 : 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 78,
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 13.5, color: Color(0xFF64748B)),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value.isEmpty ? '—' : value,
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: Color(0xFF0F172A),
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 故障处置单明细列表页（检修进度列表点「查看」后的中间页）
+/// 编号取明细行 encode；点行内「详情」才在另一界面展示完整故障处置单信息
+class FaultShuntingRowsPage extends StatefulWidget {
+  final String shuntingCode;
+  final RepairItem item;
+
+  const FaultShuntingRowsPage({
+    Key? key,
+    required this.shuntingCode,
+    required this.item,
+  }) : super(key: key);
+
+  @override
+  State<FaultShuntingRowsPage> createState() => _FaultShuntingRowsPageState();
+}
+
+class _FaultShuntingRowsPageState extends State<FaultShuntingRowsPage> {
+  bool _loading = true;
+  Map<String, dynamic> _header = {};
+  final List<Map<String, dynamic>> _rows = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  String _text(Map<String, dynamic> m, List<String> keys) {
+    for (final k in keys) {
+      final v = m[k];
+      if (v != null && v.toString().trim().isNotEmpty) {
+        return v.toString().trim();
+      }
+    }
+    return '';
+  }
+
+  /// 取值：优先明细行，行内没有再回退表头
+  String _value(Map<String, dynamic> row, List<String> keys) {
+    final fromRow = _text(row, keys);
+    if (fromRow.isNotEmpty) return fromRow;
+    return _text(_header, keys);
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await ProductApi().getRepairProcessFaultShuntingSelectAll(
+        queryParametrs: {
+          'code': widget.shuntingCode,
+          'pageNum': 0,
+          'pageSize': 0,
+        },
+      );
+      dynamic rows = res;
+      if (res is Map) {
+        final outer = res['data'];
+        final inner = outer is Map ? outer['data'] : null;
+        rows = res['rows'] ??
+            (inner is Map ? inner['rows'] : null) ??
+            (outer is Map ? outer['rows'] : null) ??
+            (inner is List ? inner : (outer is List ? outer : res['list']));
+      }
+      final headerRows = <Map<String, dynamic>>[];
+      if (rows is List) {
+        for (final e in rows) {
+          if (e is Map) {
+            headerRows.add(Map<String, dynamic>.from(e));
+          }
+        }
+      }
+      if (!mounted) return;
+      if (headerRows.isEmpty) {
+        showToast('未查询到该故障处置单');
+        setState(() => _loading = false);
+        return;
+      }
+      final header = headerRows.first;
+      final detailRows = <Map<String, dynamic>>[];
+      final seenEncodes = <String>{};
+      final details = header['detailList'];
+      if (details is List) {
+        for (final e in details) {
+          if (e is Map) {
+            final row = Map<String, dynamic>.from(e);
+            // 同一张故障处置单只展示一份：按明细 encode 去重，
+            // encode 为空时只保留第一条
+            final encode = row['encode']?.toString() ?? '';
+            if (encode.isNotEmpty) {
+              if (seenEncodes.contains(encode)) continue;
+              seenEncodes.add(encode);
+            } else if (detailRows.isNotEmpty) {
+              continue;
+            }
+            detailRows.add(row);
+          }
+        }
+      }
+      setState(() {
+        _header = header;
+        _rows.addAll(detailRows);
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      showToast('查询失败');
+      setState(() => _loading = false);
+    }
+  }
+
+  String get _statusText {
+    switch (_text(_header, ['fillStatus'])) {
+      case '0':
+        return '待总成填写建议维修方案';
+      case '1':
+        return '待技术科填写维修方案';
+      case '2':
+        return '待安指填写完成节点与车间';
+      case '3':
+        return '已下发';
+      default:
+        return '处理中';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final issued = _text(_header, ['fillStatus']) == '3';
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('检修过程故障处置单'),
+        backgroundColor: Colors.white,
+        elevation: 1,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => Navigator.pop(context),
+        ),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _rows.isEmpty
+              ? const Center(
+                  child: Text('暂无明细',
+                      style: TextStyle(fontSize: 14, color: Color(0xFF94A3B8))),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.all(12.0),
+                  itemCount: _rows.length,
+                  itemBuilder: (context, index) {
+                    final row = _rows[index];
+                    final encode = _value(row, ['encode']);
+                    final typeName = _value(row, ['typeName']);
+                    // 车号带端位：行内没有则回退表头
+                    final tnSrc = row['trainNum'] ?? _header['trainNum'];
+                    final endsSrc = row['ends'] ?? _header['ends'];
+                    final trainNum = formatTrainNumWithEnds(tnSrc, endsSrc);
+                    final procName = _value(row, ['repairProcName']);
+                    final repairTimes = _value(row, ['repairTimes']);
+                    final mainNode = _value(row, [
+                      'mainProcessPointName',
+                      'processMainNode',
+                      'mainNodeName',
+                      'repairMainNodeName',
+                    ]);
+                    final schedNode = _value(row, ['scheduleNodeName']);
+
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 12.0),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14.0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // 编号（encode）+ 状态徽标
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    encode.isEmpty ? '—' : encode,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF1D4ED8),
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: issued
+                                        ? const Color(0xFFF0FDF4)
+                                        : const Color(0xFFFFFBEB),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: issued
+                                          ? const Color(0xFF86EFAC)
+                                          : const Color(0xFFFCD34D),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    _statusText,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: issued
+                                          ? const Color(0xFF15803D)
+                                          : const Color(0xFFB45309),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            // 机型 / 车号
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _pair('机型', typeName),
+                                ),
+                                Expanded(
+                                  child: _pair('车号', trainNum),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            // 修程 / 修次
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _pair('修程', procName),
+                                ),
+                                Expanded(
+                                  child: _pair('修次', repairTimes),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            // 工序节点 / 排程节点
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _pair('工序节点', mainNode),
+                                ),
+                                Expanded(
+                                  child: _pair('排程节点', schedNode),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            // 详情：进入另一界面展示完整信息
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton.icon(
+                                onPressed: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) =>
+                                          RepairProcessNoticePage(
+                                        item: widget.item,
+                                        noticeCandidates: [_header],
+                                        noticeType: 22,
+                                        fillNoticeCode: widget.shuntingCode,
+                                        fillReadOnly: true,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.visibility_outlined,
+                                    size: 18),
+                                label: const Text('详情'),
+                                style: TextButton.styleFrom(
+                                  foregroundColor:
+                                      Theme.of(context).primaryColor,
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 8),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+    );
+  }
+
+  Widget _pair(String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '$label：',
+          style: const TextStyle(fontSize: 13.5, color: Color(0xFF64748B)),
+        ),
+        Expanded(
+          child: Text(
+            value.isEmpty ? '—' : value,
+            style: const TextStyle(
+              fontSize: 13.5,
+              color: Color(0xFF0F172A),
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -3745,7 +4860,9 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
   /// 回填模式下是否只读：加载后若 fillStatus=0（未处理）自动切为 false
   bool _fillEditable = false;
 
-  /// 当前填写阶段：0=填写建议施修方案（fillStatus=0），1=填写施修方案（fillStatus=1）
+  /// 当前填写阶段：0=填写建议施修方案（发布页面默认）；
+  /// 1=填写施修方案（fillStatus=1，技术科阶段）；
+  /// 2=编辑责任部门/完成节点（fillStatus=2）
   int _activeFillStage = 0;
 
   /// 只读详情页底部动作按钮名称：fillStatus=2（安全生产指挥中心）为「派工」，其余为「填写」
@@ -5147,6 +6264,16 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
           }
         }
         if (!mounted) return;
+        _fillSchemeControllers.clear();
+        _fillPlanControllers.clear();
+        for (int i = 0; i < list.length; i++) {
+          _fillSchemeControllers[i] = TextEditingController(
+            text: _suggestedRepairSchemeLabel(list[i]),
+          );
+          _fillPlanControllers[i] = TextEditingController(
+            text: _pickFromItem(list[i], ['maintenanceNotice']),
+          );
+        }
         setState(() {
           _jt28Options = list;
           _selectedJt28 = null;
@@ -6620,111 +7747,9 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
     final deptByDict = _responsibleDeptByCode(item);
     final completeProcByDict = _completeProcessByCode(item);
     final scheduleByDict = _scheduleNodeByCode(item);
-    final workpieceCoeff = _workpieceCoefficientLabel(item);
 
     final hasPic = repairPicGroup.trim().isNotEmpty;
-    final hasLongScheme = longRepairScheme.trim().isNotEmpty;
     final isExpanded = _faultCardExpanded.contains(index);
-
-    Widget kvChip({
-      required String label,
-      required String value,
-      required Color bg,
-      required Color fg,
-      IconData? icon,
-    }) {
-      if (value.isEmpty) return const SizedBox.shrink();
-      return Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 10,
-          vertical: 5,
-        ),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 13, color: fg),
-              const SizedBox(width: 4),
-            ],
-            Flexible(
-              child: Text(
-                '$label：$value',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: fg,
-                ),
-                overflow: TextOverflow.ellipsis,
-                maxLines: 2,
-                softWrap: true,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    Widget kvRow({
-      required String label,
-      required String value,
-      IconData? icon,
-      Color? labelColor,
-      bool alwaysShow = false,
-    }) {
-      // alwaysShow=true 时即使值为空也展示一行，显示 "-"（用于活检系数等必显字段）
-      final displayValue = value.isEmpty && alwaysShow ? '-' : value;
-      if (displayValue.isEmpty) return const SizedBox.shrink();
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.fromLTRB(6, 3, 6, 3),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (icon != null) ...[
-                    Icon(icon,
-                        size: 12, color: labelColor ?? const Color(0xFF64748B)),
-                    const SizedBox(width: 3),
-                  ],
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: labelColor ?? const Color(0xFF64748B),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                displayValue,
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  color: Color(0xFF0F172A),
-                  fontWeight: FontWeight.w500,
-                  height: 1.4,
-                ),
-                softWrap: true,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
 
     Widget mainCell({
       required String label,
@@ -6770,6 +7795,157 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
               overflow: TextOverflow.ellipsis,
             ),
           ],
+        ),
+      );
+    }
+
+    // 展开后的施修明细：从左到右对齐 Web 列序，可横向滑动
+    // 序号/故障现象/提报人/提报时间/报修图片/建议施修方案/施修方案/
+    // 风险等级/加工方法/故障构型/责任部门/完成工序节点/完成排程节点
+    Widget repairDetailTable() {
+      const lineColor = Color(0xFFE5E7EB);
+      const headerBg = Color(0xFFF8FAFC);
+
+      // 列：(标题, 宽度)
+      const columns = <(String, double)>[
+        ('序号', 46),
+        ('故障现象', 96),
+        ('提报人', 74),
+        ('提报时间', 116),
+        ('报修图片', 82),
+        ('建议施修方案', 132),
+        ('施修方案', 172),
+        ('风险等级', 76),
+        ('加工方法', 98),
+        ('故障构型', 106),
+        ('责任部门', 94),
+        ('完成工序节点', 118),
+        ('完成排程节点', 106),
+      ];
+
+      Widget headerCell(String title, double width) {
+        return Container(
+          width: width,
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          alignment: Alignment.centerLeft,
+          decoration: const BoxDecoration(
+            color: headerBg,
+            border: Border(right: BorderSide(color: lineColor, width: 1)),
+          ),
+          child: Text(
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF475569),
+            ),
+          ),
+        );
+      }
+
+      Widget bodyCell(Widget child, double width) {
+        return Container(
+          width: width,
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          alignment: Alignment.topLeft,
+          decoration: const BoxDecoration(
+            border: Border(
+              right: BorderSide(color: lineColor, width: 1),
+            ),
+          ),
+          child: child,
+        );
+      }
+
+      Widget bodyText(String v) {
+        return Text(
+          v.isEmpty ? '—' : v,
+          style: TextStyle(
+            fontSize: 12.5,
+            height: 1.4,
+            color:
+                v.isEmpty ? const Color(0xFF94A3B8) : const Color(0xFF0F172A),
+            fontWeight: v.isEmpty ? FontWeight.w400 : FontWeight.w500,
+          ),
+        );
+      }
+
+      // 报修图片：有图显示「查看」，点击大图预览
+      final picCell = hasPic
+          ? Align(
+              alignment: Alignment.centerLeft,
+              child: GestureDetector(
+                onTap: () {
+                  PhotoPreviewDialog.show(
+                    context,
+                    repairPicGroup,
+                    ProductApi().getFaultVideoAndImage,
+                  );
+                },
+                child: const Text(
+                  '查看',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF2563EB),
+                  ),
+                ),
+              ),
+            )
+          : bodyText('');
+
+      final bodyChildren = <Widget>[
+        bodyText('$seq'),
+        bodyText(faultPhenomenon),
+        bodyText(reporter),
+        bodyText(reportTime),
+        bodyCell(picCell, columns[4].$2),
+        bodyText(suggestScheme),
+        bodyText(longRepairScheme),
+        bodyText(riskLevel),
+        bodyText(processingByDict),
+        bodyText(configByDict),
+        bodyText(deptByDict),
+        bodyText(completeProcByDict),
+        bodyText(scheduleByDict),
+      ];
+
+      return Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: lineColor, width: 1),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < columns.length; i++)
+                    headerCell(columns[i].$1, columns[i].$2),
+                ],
+              ),
+              Container(height: 1, color: lineColor),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < columns.length; i++)
+                    // 报修图片列已自带内边距的 cell
+                    i == 4
+                        ? bodyChildren[i]
+                        : bodyCell(bodyChildren[i], columns[i].$2),
+                ],
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -6931,251 +8107,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
             firstChild: const SizedBox.shrink(),
             secondChild: Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: double.infinity,
-                    height: 1,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(1),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.person_outline,
-                        size: 14,
-                        color: Colors.grey.shade500,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        reporter.isEmpty ? '匿名' : reporter,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Colors.grey.shade600,
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      Icon(
-                        Icons.access_time_rounded,
-                        size: 14,
-                        color: Colors.grey.shade500,
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          reportTime.isEmpty ? '—' : reportTime,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Colors.grey.shade600,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  if (suggestScheme.isNotEmpty) ...[
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFEDD5),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: const Color(0xFFFBD38D),
-                          width: 1,
-                        ),
-                      ),
-                      child: RichText(
-                        text: TextSpan(
-                          text: '建议施修方案：',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF9A3412),
-                          ),
-                          children: [
-                            TextSpan(
-                              text: suggestScheme,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
-                                color: Color(0xFF7C2D12),
-                                height: 1.4,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (hasLongScheme) ...[
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: const Color(0xFFE2E8F0),
-                          width: 1,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            '施修方案',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF475569),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            longRepairScheme,
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              color: Color(0xFF0F172A),
-                              height: 1.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: hasPic
-                            ? () {
-                                PhotoPreviewDialog.show(
-                                  context,
-                                  repairPicGroup,
-                                  ProductApi().getFaultVideoAndImage,
-                                );
-                              }
-                            : null,
-                        style: OutlinedButton.styleFrom(
-                          side: BorderSide(
-                            color: hasPic
-                                ? const Color(0xFF2563EB)
-                                : Colors.grey.shade300,
-                            width: 1,
-                          ),
-                          foregroundColor: hasPic
-                              ? const Color(0xFF2563EB)
-                              : Colors.grey.shade400,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        icon: const Icon(Icons.image_outlined, size: 15),
-                        label: Text(
-                          hasPic ? '查看报修图片' : '暂无报修图片',
-                          style: const TextStyle(fontSize: 12.5),
-                        ),
-                      ),
-                      if (riskLevel.isNotEmpty)
-                        kvChip(
-                          label: '风险等级',
-                          value: riskLevel,
-                          bg: _riskChipColor(riskLevel),
-                          fg: _riskChipTextColor(riskLevel),
-                        ),
-                      if (processingByDict.isNotEmpty)
-                        kvChip(
-                          label: '加工方法',
-                          value: processingByDict,
-                          bg: _processingChipColor(processingByDict),
-                          fg: _processingChipTextColor(processingByDict),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFAFAFA),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: const Color(0xFFF1F5F9),
-                        width: 1,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        kvRow(
-                          label: '提报人',
-                          value: reporter,
-                          icon: Icons.person_rounded,
-                          labelColor: const Color(0xFF7C3AED),
-                        ),
-                        kvRow(
-                          label: '提报时间',
-                          value: reportTime,
-                          icon: Icons.access_time_rounded,
-                          labelColor: const Color(0xFF7C3AED),
-                        ),
-                        kvRow(
-                          label: '加工方法',
-                          value: processingByDict,
-                          icon: Icons.build_circle_outlined,
-                        ),
-                        kvRow(
-                          label: '故障构型',
-                          value: configByDict,
-                          icon: Icons.settings_input_component_outlined,
-                        ),
-                        kvRow(
-                          label: '责任部门',
-                          value: deptByDict,
-                          icon: Icons.account_tree_outlined,
-                        ),
-                        kvRow(
-                          label: '活检系数',
-                          value: workpieceCoeff,
-                          icon: Icons.straighten_rounded,
-                          labelColor: const Color(0xFF0F766E),
-                          alwaysShow: true,
-                        ),
-                        kvRow(
-                          label: '完成工序',
-                          value: completeProcByDict,
-                          icon: Icons.rule_outlined,
-                        ),
-                        kvRow(
-                          label: '完成节点',
-                          value: scheduleByDict,
-                          icon: Icons.schedule_outlined,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+              child: repairDetailTable(),
             ),
             crossFadeState: isExpanded
                 ? CrossFadeState.showSecond
@@ -7457,12 +8389,14 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
   }
 
   /// 只读详情页点「填写」：切为可编辑模式（不跳页面，直接改状态）
-  /// stage=0 建议施修方案（fillStatus=0）；stage=1 施修方案（fillStatus=1）；
+  /// stage=1 施修方案（fillStatus=1，总成流转至技术科，跳过车间阶段0）；
   /// stage=2 编辑责任部门/完成节点（fillStatus=2）
   void _gotoFillEditable(int stage) {
     setState(() {
       _activeFillStage = stage;
       _fillEditable = true;
+      // 进入编辑模式时收起所有展开的故障卡片，避免只读详情的展开内容残留
+      _faultCardExpanded.clear();
       // 重置签收组与签收人，按新阶段重新选择默认组
       _selectedReceiveGroup = null;
       _applyFillNoticeSignees(_fillHeader);
@@ -7480,11 +8414,21 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
     }
   }
 
-  /// 默认签收组：发布模式选第一个；填写阶段0选第二个（总成流转至技术科），
-  /// 阶段1选第三个（技术科流转至安指），阶段2选第四个（安指下发）
+  /// 默认签收组：发布模式选第二个（总成流转至技术科，跳过车间阶段0）；
+  /// 填写阶段1选第三个（技术科流转至安指）；
+  /// 阶段2选「安指下发检修过程故障处置单」（按名称匹配，找不到则取第四个）
   Map<String, dynamic>? _defaultReceiveGroup(List<Map<String, dynamic>> rows) {
     if (rows.isEmpty) return null;
-    if (!_isFillMode) return rows[0];
+    if (!_isFillMode) return rows.length > 1 ? rows[1] : rows[0];
+    // 阶段2：按名称匹配「安指下发」，避免后端列表顺序变化导致选错
+    if (_activeFillStage == 2) {
+      for (final r in rows) {
+        final name = _receiveGroupLabel(r);
+        if (name.contains('安指') || name.contains('下发')) {
+          return r;
+        }
+      }
+    }
     final idx = _activeFillStage + 1;
     return rows.length > idx ? rows[idx] : rows[rows.length - 1];
   }
@@ -7882,6 +8826,17 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
               .toString()
               .trim();
 
+      // 把发布页面用户输入的建议施修方案写回到 vjtWebSearch.repairScheme
+      for (int i = 0; i < _jt28Options.length; i++) {
+        final schemeText = _fillSchemeControllers[i]?.text.trim() ?? '';
+        var vjt = _jt28Options[i]['vjtWebSearch'];
+        if (vjt is! Map) {
+          vjt = <String, dynamic>{};
+          _jt28Options[i]['vjtWebSearch'] = vjt;
+        }
+        vjt['repairScheme'] = schemeText;
+      }
+
       // detailList：直接使用 _jt28Options 原始数据（含 vjtWebSearch 嵌套），
       // 只移除 Flutter 端临时字段
       final detailList = <Map<String, dynamic>>[];
@@ -7925,7 +8880,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
       final faultPayload = <String, dynamic>{
         'detailList': detailList,
         'shuntingNoticeList': shuntingNoticeList,
-        'fillStatus': 0,
+        'fillStatus': 1,
         'formCode': null,
         if (trainEntryCode.isNotEmpty) 'trainEntryCode': trainEntryCode,
       };
@@ -8464,7 +9419,8 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
             align: align);
       }
 
-      // 回填模式且非只读时=填写建议施修方案：仅三列（序号/故障现象/建议施修方案输入框）
+      // 只有回填模式（消息中心进入）的填写阶段才显示施修方案输入框；
+      // 发布模式（noticeType=22）不显示输入框，直接走只读详情
       final editableScheme = _isFillMode && !_fillReadOnly;
 
       final header = Container(
@@ -8489,7 +9445,9 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                 ? [
                     th('序号', width: seqW),
                     th('故障现象', flex: pheW),
-                    th(_activeFillStage == 0 ? '建议施修方案' : '施修方案', flex: 2.2),
+                    // 阶段1：左侧只读展示总成已填的建议施修方案，右侧输入施修方案
+                    if (_activeFillStage == 1) th('建议施修方案', flex: 1.1),
+                    th(_activeFillStage == 0 ? '建议施修方案' : '施修方案', flex: 1.1),
                   ]
                 : [
                     th('序号', width: seqW),
@@ -8597,7 +9555,15 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                       maxLines: 3,
                       fontWeight: FontWeight.w600,
                       color: const Color(0xFF0F172A)),
-                  if (editableScheme)
+                  if (editableScheme) ...[
+                    // 阶段1：只读展示总成已填的建议施修方案
+                    if (_activeFillStage == 1)
+                      tdText(scheme.isEmpty ? '—' : scheme,
+                          flex: 1.1,
+                          align: Alignment.centerLeft,
+                          maxLines: 3,
+                          color: const Color(0xFF1D4ED8),
+                          fontWeight: FontWeight.w600),
                     tdCell(
                       TextField(
                         controller: _activeFillStage == 0
@@ -8634,10 +9600,10 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                           ),
                         ),
                       ),
-                      flex: 2.2,
+                      flex: _activeFillStage == 1 ? 1.1 : 2.2,
                       align: Alignment.centerLeft,
-                    )
-                  else
+                    ),
+                  ] else
                     tdText(scheme.isEmpty ? '—' : scheme,
                         flex: schW,
                         align: Alignment.centerLeft,
@@ -9011,6 +9977,151 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
         ));
       }
 
+      // ========== 只读详情模式：完整 13 列横向表格（对齐 Web） ==========
+      Widget readOnlyFullTable() {
+        const lineColor = Color(0xFFE5E7EB);
+        const headerBg = Color(0xFFF8FAFC);
+        const columns = <(String, double)>[
+          ('序号', 46),
+          ('故障现象', 96),
+          ('提报人', 74),
+          ('提报时间', 116),
+          ('报修图片', 82),
+          ('建议施修方案', 132),
+          ('施修方案', 172),
+          ('风险等级', 76),
+          ('加工方法', 98),
+          ('故障构型', 106),
+          ('责任部门', 94),
+          ('完成工序节点', 118),
+          ('完成排程节点', 106),
+        ];
+
+        Widget headerCell(String title, double width) => Container(
+              width: width,
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              alignment: Alignment.centerLeft,
+              decoration: const BoxDecoration(
+                color: headerBg,
+                border: Border(right: BorderSide(color: lineColor, width: 1)),
+              ),
+              child: Text(title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF475569))),
+            );
+
+        Widget bodyCell(Widget child, double width) => Container(
+              width: width,
+              constraints: const BoxConstraints(minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+              alignment: Alignment.topLeft,
+              decoration: const BoxDecoration(
+                border: Border(right: BorderSide(color: lineColor, width: 1)),
+              ),
+              child: child,
+            );
+
+        Widget bodyText(String v) => Text(
+              v.isEmpty ? '—' : v,
+              style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.4,
+                  color: v.isEmpty
+                      ? const Color(0xFF94A3B8)
+                      : const Color(0xFF0F172A),
+                  fontWeight: v.isEmpty ? FontWeight.w400 : FontWeight.w500),
+            );
+
+        final allRows = <Widget>[
+          // 表头
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < columns.length; i++)
+                headerCell(columns[i].$1, columns[i].$2),
+            ],
+          ),
+          Container(height: 1, color: lineColor),
+          // 数据行
+          for (int i = 0; i < _jt28Options.length; i++) ...[
+            () {
+              final item = _jt28Options[i];
+              final seq = i + 1;
+              final fault = _jt28Label(item);
+              final suggestScheme = _suggestedRepairSchemeLabel(item);
+              final reporter = _reporterLabel(item);
+              final reportTime = _reportTimeLabel(item);
+              final repairPicGroup = _repairPictureGroupId(item);
+              final longRepairScheme = _longRepairSchemeLabel(item);
+              final riskLevel = _riskLevelLabel(item);
+              final processing = _processingMethodByCode(item);
+              final config = _faultConfigByCode(item);
+              final dept = _responsibleDeptByCode(item);
+              final completeProc = _completeProcessByCode(item);
+              final node = _scheduleNodeByCode(item);
+              final hasPic = repairPicGroup.trim().isNotEmpty;
+
+              final picWidget = hasPic
+                  ? GestureDetector(
+                      onTap: () => PhotoPreviewDialog.show(
+                        context,
+                        repairPicGroup,
+                        ProductApi().getFaultVideoAndImage,
+                      ),
+                      child: const Text('查看',
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF2563EB))),
+                    )
+                  : bodyText('');
+
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  bodyCell(bodyText('$seq'), columns[0].$2),
+                  bodyCell(bodyText(fault), columns[1].$2),
+                  bodyCell(bodyText(reporter), columns[2].$2),
+                  bodyCell(bodyText(reportTime), columns[3].$2),
+                  bodyCell(picWidget, columns[4].$2),
+                  bodyCell(bodyText(suggestScheme), columns[5].$2),
+                  bodyCell(bodyText(longRepairScheme), columns[6].$2),
+                  bodyCell(bodyText(riskLevel), columns[7].$2),
+                  bodyCell(bodyText(processing), columns[8].$2),
+                  bodyCell(bodyText(config), columns[9].$2),
+                  bodyCell(bodyText(dept), columns[10].$2),
+                  bodyCell(bodyText(completeProc), columns[11].$2),
+                  bodyCell(bodyText(node), columns[12].$2),
+                ],
+              );
+            }(),
+            if (i < _jt28Options.length - 1)
+              Container(height: 1, color: const Color(0xFFF1F5F9)),
+          ],
+        ];
+
+        return Container(
+          decoration: BoxDecoration(
+            border: Border.all(color: lineColor, width: 1),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: allRows,
+            ),
+          ),
+        );
+      }
+
       return WillPopScope(
         onWillPop: () async {
           // 编辑模式（含阶段2编辑责任部门/完成节点）物理返回：
@@ -9125,11 +10236,17 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                   _activeFillStage == 2) ...[
                 // 阶段2：卡片式逐条编辑责任部门/工序节点/排程节点
                 ..._buildStage2Cards(),
+              ] else if ((_isFillMode && _fillReadOnly) ||
+                  (!_isFillMode && widget.noticeType == 22)) ...[
+                // 只读详情页：完整 13 列横向表格（对齐 Web 施修明细）
+                // 回填模式只读 或 发布模式 都显示只读详情
+                readOnlyFullTable(),
               ] else ...[
+                // 阶段0/1填写模式 或 发布模式：带展开折叠的表头+行
                 header,
                 ...rows,
               ],
-              // 签收组/签收人：提报模式与回填模式都显示；回填只读时禁用编辑
+              // 签收组/签收人：发布模式与回填模式都显示；回填只读时禁用编辑
               _sectionCard(
                 children: [
                   _selectField(
@@ -9141,8 +10258,14 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                             : _receiveGroupLabel(_selectedReceiveGroup)),
                     hintText: _loadingReceiveGroup ? '签收组加载中...' : '请选择签收组',
                     onTap: () async {
-                      if (_isFillMode && _fillReadOnly) {
-                        showToast('请点「$_fillActionButtonLabel」后再选择签收组');
+                      final readOnlyMode = (_isFillMode && _fillReadOnly) ||
+                          (!_isFillMode &&
+                              widget.noticeType == 22 &&
+                              !_fillEditable);
+                      if (readOnlyMode) {
+                        showToast(_isFillMode
+                            ? '请点「$_fillActionButtonLabel」后再选择签收组'
+                            : '请点「提报」后再选择签收组');
                         return;
                       }
                       if (_loadingReceiveGroup) {
@@ -9481,7 +10604,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                         Expanded(
                           child: ElevatedButton(
                             onPressed: _canConfirm ? _submit : null,
-                            child: Text(_submitting ? '提报中...' : '提报'),
+                            child: Text(_submitting ? '发布中...' : '发布'),
                           ),
                         ),
                       ],
