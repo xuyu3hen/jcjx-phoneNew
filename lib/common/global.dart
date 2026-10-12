@@ -1,11 +1,13 @@
+import 'package:flutter/foundation.dart';
 import '../index.dart';
 import '../models/progress.dart';
 
 // #region agent log
+// 仅在 debug + Windows 下写本地调试日志；release 构建第一行就 return
+//，避免生产路径上无谓的函数调用开销。
 void _agentLog(String location, String message, Map<String, dynamic> data,
     String hypothesisId) {
-  // 仅 Windows 调试机写本地日志文件；Android 手持机上该路径不存在，
-  // 此前每次调用都抛异常再被 catch，纯属启动期浪费。
+  if (!kDebugMode) return;
   if (!Platform.isWindows) return;
   try {
     const path = r'd:\jcjx\jcjx-phone\.cursor\debug.log';
@@ -140,6 +142,43 @@ class Global {
   static saveProfile() =>
       _prefs.setString('profile', jsonEncode(profile.toJson()));
 
+  // 退出登录时调用：清空所有缓存 + Future + 加载标记，
+  // 防止跨账号数据泄漏或 Future 状态残留
+  static void clearAllCache() {
+    repairProcInfo.clear();
+    typeInfo.clear();
+    repairInfo.clear();
+    faultPartList.clear();
+    packageList.clear();
+    cachedRepairMainNodeInfoC4.clear();
+    cachedRepairMainNodeInfoC5.clear();
+    cachedRepairMainNodeInfoLinXiu.clear();
+    cachedRepairProgressData.clear();
+    cachedUserRepairMainNodeInfoC4.clear();
+    cachedUserRepairMainNodeInfoC5.clear();
+    cachedUserRepairMainNodeInfoLinXiu.clear();
+    phoneChildrenMetaTitles.clear();
+
+    isRepairTrainDataLoaded = false;
+    isRepairProgressDataLoaded = false;
+    isUserRepairTrainDataLoaded = false;
+    repairTrainDataLoadTime = null;
+    repairProgressDataLoadTime = null;
+    userRepairTrainDataLoadTime = null;
+
+    _repairTrainLoadingFuture = null;
+    _repairProgressLoadingFuture = null;
+    _userRepairTrainLoadingFuture = null;
+
+    hasFaultHandlePermission = false;
+    faultHandlePermissionChecked = false;
+    _faultHandlePermissionFuture = null;
+
+    parentDeptName = null;
+
+    AppLogger.logger.i('[Global] 全部缓存已清空（退出登录）');
+  }
+
   // 预加载机车派工和检修进度数据
   static Future<void> preloadRepairData() async {
     var logger = AppLogger.logger;
@@ -174,7 +213,7 @@ class Global {
   static Future<void> _loadRepairProcInfo() async {
     try {
       Map<String, dynamic> queryParameters = {'pageNum': 0, 'pageSize': 0};
-      var r = await ProductApi().getRepairProc(queryParametrs: queryParameters);
+      var r = await ProductApi().getRepairProc(queryParametrs: queryParameters, silentError: true);
       if (r.code == 200) {
         Global.repairProcInfo.clear();
         r.rows?.forEach((element) {
@@ -281,7 +320,7 @@ class Global {
       logger.i('开始预加载检修进度数据...');
       final queryParametrs = <String, dynamic>{};
       final repairGroups =
-          await ProductApi().getTrainEntryAndDynamics(queryParametrs);
+          await ProductApi().getTrainEntryAndDynamics(queryParametrs, silentError: true);
 
       if (repairGroups.isNotEmpty) {
         cachedRepairProgressData = repairGroups;
@@ -355,7 +394,7 @@ class Global {
     try {
       final results = await Future.wait<dynamic>([
         LoginApi().getpermissions(),
-        ProductApi().getShuntingRoleList(shuntingType: 25),
+        ProductApi().getShuntingRoleList(shuntingType: 25, silentError: true),
       ]);
       final Permissions userPerms = results[0] as Permissions;
       final List<Map<String, dynamic>> allowedRoles =

@@ -481,41 +481,58 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
         title: const Text('消息详情'),
         elevation: 0,
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Card(
-              margin: EdgeInsets.zero,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title.toString(),
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
+      body: NotificationListener<ScrollNotification>(
+        onNotification: _onScrollNotification,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Card(
+                margin: EdgeInsets.zero,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title.toString(),
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    ),
 
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
 
-            const SizedBox(height: 8),
-            _buildShuntingNoticeSection(),
-          ],
+              const SizedBox(height: 8),
+              _buildShuntingNoticeSection(),
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  /// 滚动监听：到底自动加载下一页
+  bool _onScrollNotification(ScrollNotification notification) {
+    if (notification is! ScrollUpdateNotification) return false;
+    final scrollInfo = notification.metrics;
+    // 距离底部 <= 100px 且还有更多数据且当前不在加载中
+    if (scrollInfo.maxScrollExtent - scrollInfo.pixels <= 100 &&
+        (_shuntingTotal == null || _shuntingRows.length < _shuntingTotal!) &&
+        !_shuntingLoadingMore) {
+      _loadShuntingNoticeMore();
+    }
+    return false;
   }
 
   Widget _buildShuntingNoticeSection() {
@@ -601,18 +618,14 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
         if (hasMore)
           Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: SizedBox(
-              width: double.infinity,
-              child: TextButton(
-                onPressed: _shuntingLoadingMore ? null : _loadShuntingNoticeMore,
-                child: _shuntingLoadingMore
-                    ? const SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Text('加载更多'),
-              ),
+            child: Center(
+              child: _shuntingLoadingMore
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const SizedBox.shrink(),
             ),
           ),
       ],

@@ -82,6 +82,7 @@ class SideDrawer extends StatelessWidget {
                           onPressed: ()async{
                             // userModel.user = null;
                             Global.profile = Profile();
+                            Global.clearAllCache();
                             var prefs = await SharedPreferences.getInstance();
                             prefs.remove('profile');
                             Navigator.pop(context);

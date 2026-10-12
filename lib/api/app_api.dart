@@ -1,13 +1,15 @@
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:flutter/foundation.dart';
 
 import '../index.dart';
-// import '../config/loadCA.dart';
+import '../config/loadCA.dart';
 export 'package:dio/dio.dart' show DioException;
 
 // #region agent log
+// 仅在 debug + Windows 下写本地调试日志；release 构建第一行就 return
 void _agentLog(String location, String message, Map<String, dynamic> data, String hypothesisId) {
-  // 仅 Windows 调试机写日志；Android 上路径不存在，此前每次都抛异常再被 catch
+  if (!kDebugMode) return;
   if (!Platform.isWindows) return;
   try {
     const path = r'd:\jcjx\jcjx-phone\.cursor\debug.log';
@@ -129,8 +131,28 @@ static Future<void> init() async {
     dio.interceptors.add(logUrl);
     dio2.interceptors.add(logUrl);
   }
-  disableCertificateVerification(dio);
-  disableCertificateVerification(dio2);
+
+  // SSL/TLS 配置：release 加载自签 CA 证书启用校验；dev/test 跳过
+  if (F.appFlavor == Flavor.env_release) {
+    try {
+      final context = await loadCertificate('assets/chuke-ca.crt');
+      if (dio.httpClientAdapter is IOHttpClientAdapter) {
+        (dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient =
+            () => HttpClient(context: context);
+        (dio2.httpClientAdapter as IOHttpClientAdapter).createHttpClient =
+            () => HttpClient(context: context);
+      }
+      logger.i('[SSL] release 环境：证书加载成功，启用 TLS 校验');
+    } catch (e) {
+      logger.e('[SSL] 证书加载失败，回退禁用校验: $e');
+      disableCertificateVerification(dio);
+      disableCertificateVerification(dio2);
+    }
+  } else {
+    disableCertificateVerification(dio);
+    disableCertificateVerification(dio2);
+    logger.i('[SSL] dev/test 环境：跳过证书校验');
+  }
   // #region agent log
   _agentLog('app_api.dart:init:exit', 'AppApi.init completed', {}, 'H5');
   // #endregion

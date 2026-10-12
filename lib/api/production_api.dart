@@ -43,7 +43,8 @@ class ProductApi extends AppApi {
   }
 
   // 统一异常处理方法
-  void _handleException(dynamic e, [StackTrace? stackTrace]) {
+  // [silent=true] 时只打 log 不弹 toast，用于后台预加载等非用户交互路径
+  void _handleException(dynamic e, {StackTrace? stackTrace, bool silent = false}) {
     String errorMessage = '';
     if (e is DioException) {
       // 根据DioException的不同类型进行更细致的处理，比如网络连接错误、超时等
@@ -112,8 +113,12 @@ class ProductApi extends AppApi {
       debugPrintSynchronously('===== [ERROR] END =====');
     }
 
-    // 显示错误提示给用户
-    showToast(errorMessage);
+    // 显示错误提示给用户（silent 模式跳过，由调用方决定是否 toast）
+    if (!silent) {
+      showToast(errorMessage);
+    } else {
+      logger.w('[silent] API 异常已静默: $errorMessage');
+    }
   }
 
   // 入段列车查询
@@ -943,7 +948,7 @@ class ProductApi extends AppApi {
       return JcTypeList.fromJson(json);
     } catch (e, stackTrace) {
       logger.e(e.toString(), e, stackTrace);
-      _handleException(e, stackTrace);
+      _handleException(e, stackTrace: stackTrace);
       return JcTypeList();
     }
   }
@@ -961,7 +966,7 @@ class ProductApi extends AppApi {
       _logLargeTagged('[机统28车号查询接口][RAW_RESPONSE]', r.data);
       return RepairPlanList.fromJson((r.data['data'])['data']);
     } catch (e, stackTrace) {
-      _handleException(e, stackTrace);
+      _handleException(e, stackTrace: stackTrace);
       return RepairPlanList();
     }
   }
@@ -969,6 +974,7 @@ class ProductApi extends AppApi {
   // 修程查询
   Future<RepairProcList> getRepairProc({
     Map<String, dynamic>? queryParametrs,
+    bool silentError = false,
   }) async {
     try {
       var r = await AppApi.dio.get(
@@ -978,7 +984,7 @@ class ProductApi extends AppApi {
       logger.i((r.data['data'])['data']);
       return RepairProcList.fromJson((r.data['data'])['data']);
     } catch (e) {
-      _handleException(e);
+      _handleException(e, silent: silentError);
       return RepairProcList();
     }
   }
@@ -1325,6 +1331,7 @@ class ProductApi extends AppApi {
   /// 用于判断当前用户角色是否有权发布检修过程故障处置单
   Future<List<Map<String, dynamic>>> getShuntingRoleList({
     int shuntingType = 25,
+    bool silentError = false,
   }) async {
     try {
       debugPrintSynchronously(
@@ -1361,7 +1368,7 @@ class ProductApi extends AppApi {
       return result;
     } catch (e) {
       debugPrintSynchronously('[调车角色查询] 请求失败 error=$e');
-      _handleException(e);
+      _handleException(e, silent: silentError);
       return <Map<String, dynamic>>[];
     }
   }
@@ -1794,7 +1801,7 @@ class ProductApi extends AppApi {
   // /dispatch/trainEntry/getTrainEntryAndDynamics
   // 查询检修调令
   Future<List<RepairGroup>> getTrainEntryAndDynamics(
-      Map<String, dynamic>? queryParametrs) async {
+      Map<String, dynamic>? queryParametrs, {bool silentError = false}) async {
     try {
       var r = await AppApi.dio.get(
         '/dispatch/trainEntry/getTrainEntryAndDynamics',
@@ -1812,7 +1819,7 @@ class ProductApi extends AppApi {
       }
       return repairGroups;
     } catch (e) {
-      _handleException(e);
+      _handleException(e, silent: silentError);
       return const [];
     }
   }
@@ -2107,7 +2114,7 @@ class ProductApi extends AppApi {
           .cast<Map<String, dynamic>>()
           .toList();
     } catch (e, stackTrace) {
-      _handleException(e, stackTrace);
+      _handleException(e, stackTrace: stackTrace);
       return const <Map<String, dynamic>>[];
     }
   }
@@ -2801,7 +2808,7 @@ class ProductApi extends AppApi {
       return inner ?? outer;
     } catch (e, stackTrace) {
       logger.e(e.toString(), e, stackTrace);
-      _handleException(e, stackTrace);
+      _handleException(e, stackTrace: stackTrace);
       return null;
     }
   }
@@ -2863,7 +2870,7 @@ class ProductApi extends AppApi {
       return outer;
     } catch (e, stackTrace) {
       logger.e(e.toString(), e, stackTrace);
-      _handleException(e, stackTrace);
+      _handleException(e, stackTrace: stackTrace);
       return null;
     }
   }

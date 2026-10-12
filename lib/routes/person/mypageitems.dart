@@ -86,6 +86,7 @@ class _MyPageItems extends State<MyPageItems> {
                         onPressed: () async {
                           usermodel.accessToken = null;
                           Global.profile = Profile();
+                          Global.clearAllCache();
                          
                           var prefs = await SharedPreferences.getInstance();
                           prefs.remove('profile');

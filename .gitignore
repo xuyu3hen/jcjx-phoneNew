@@ -42,3 +42,9 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Debug/diff scratch files
+diff.txt
+diff2.txt
+fulldiff.txt
+old_page.dart
