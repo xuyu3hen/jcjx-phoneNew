@@ -46,6 +46,7 @@ class ZjcAssetPicker extends StatefulWidget {
     this.bgColor = _bgColor,
     this.callBack,
     required this.selectedAssets,
+    this.allowAlbum = true,
   }) : super(key: key);
 
   final AssetType assetType; // 资源类型
@@ -56,6 +57,7 @@ class ZjcAssetPicker extends StatefulWidget {
   final Color bgColor; // 背景色
   final Function(List<AssetEntity> assetEntityList)? callBack; // 选择回调
   final List<AssetEntity> selectedAssets;
+  final bool allowAlbum; // 是否允许从相册选择（某些表单场景只允许拍照）
 
   @override
   State<ZjcAssetPicker> createState() => _ZjcAssetPickerState();
@@ -245,7 +247,9 @@ class _ZjcAssetPickerState extends State<ZjcAssetPicker> {
     if (widget.assetType == AssetType.video || widget.assetType == AssetType.imageAndVideo) {
       items.add('录像');
     }
-    items.add('从相册选择');
+    if (widget.allowAlbum) {
+      items.add('从相册选择');
+    }
     ZjcBottomSheet.showText(context, dataArr: items, title: '请选择', clickCallback: (index, str) async {
       if (str == '拍照') {
         _openCameraForPhoto(context);

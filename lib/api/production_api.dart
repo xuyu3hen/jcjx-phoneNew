@@ -500,8 +500,7 @@ class ProductApi extends AppApi {
   }) async {
     try {
       final body = queryParametrs ?? {};
-      logger.i(
-          'getMessageInfo 请求开始: ${AppApi.dio.options.baseUrl}/jcjxsystem/message/getMessageInfo');
+      // 15秒轮询接口，不打日志避免刷屏
       var r = await AppApi.dio.post(
         '/jcjxsystem/message/getMessageInfo',
         data: body,
@@ -510,7 +509,6 @@ class ProductApi extends AppApi {
           receiveTimeout: const Duration(seconds: 30),
         ),
       );
-      logger.i(r.data['data']);
       return ((r.data['data'])['data']);
     } catch (e) {
       _handleException(e);
@@ -527,7 +525,6 @@ class ProductApi extends AppApi {
         '/dispatch/shuntingNotice/selectAll',
         queryParameters: queryParametrs,
       );
-      logger.i(((r.data)['data'])['data']);
       return ((r.data)['data'])['data'];
     } catch (e) {
       _handleException(e);

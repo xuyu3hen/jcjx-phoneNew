@@ -1,10 +1,14 @@
 import 'dart:ui' show PlatformDispatcher;
-import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails;
+import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails, kDebugMode;
 import 'package:flutter/services.dart';
+import 'package:logger/logger.dart';
 import 'package:scan_gun/binding/scan_input_binding.dart';
 import 'index.dart';
 
 Future<void> main() async {
+    // release 构建静默 info/warning 级日志，只保留 error；debug 全开方便排查
+    Logger.level = kDebugMode ? Level.verbose : Level.error;
+
     // TextInputBinding 继承自 WidgetsFlutterBinding，创建即完成 binding 初始化
     TextInputBinding();
 

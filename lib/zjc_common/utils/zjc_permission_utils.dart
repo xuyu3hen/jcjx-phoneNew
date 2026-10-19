@@ -59,11 +59,21 @@ class ZjcPermissionUtils {
     Permission permission = Permission.photos;
     if (ZjcDeviceUtils.isAndroid) {
       AndroidDeviceInfo androidInfo = await DeviceInfoPlugin().androidInfo;
-      if (androidInfo.version.sdkInt < 33) {
+      final sdk = androidInfo.version.sdkInt;
+      // Android 13+ (API 33): READ_MEDIA_IMAGES 通过 Permission.photos 请求
+      // Android 12 及以下 (API 32-): READ_EXTERNAL_STORAGE 通过 Permission.storage 请求
+      if (sdk < 33) {
         permission = Permission.storage;
       }
+      debugPrint('[相册权限] Android SDK=$sdk, 使用 permission=${permission.toString()}');
+    }
+    final status = await permission.status;
+    debugPrint('[相册权限] 当前状态: $status');
+    if (status.isGranted || status.isLimited) {
+      return true;
     }
     bool isGranted = await _requestPermission(permission, message);
+    debugPrint('[相册权限] 请求后结果: $isGranted');
     return isGranted;
   }
 

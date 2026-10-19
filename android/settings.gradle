@@ -15,6 +15,7 @@ pluginManagement {
         maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
         maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
         maven { url 'https://mirrors.cloud.tencent.com/gradle/' }
+        maven { url 'https://storage.flutter-io.cn/download.flutter.io' }
         google()
         mavenCentral()
         gradlePluginPortal()
@@ -38,9 +39,9 @@ dependencyResolutionManagement {
         maven { url 'https://maven.aliyun.com/repository/public' }
         maven { url 'https://maven.aliyun.com/repository/jcenter' }
         maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
+        maven { url 'https://storage.flutter-io.cn/download.flutter.io' }
         google()
         mavenCentral()
         gradlePluginPortal()
-        maven { url 'https://storage.flutter-io.cn/download.flutter.io' }
     }
 }

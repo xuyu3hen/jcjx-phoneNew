@@ -124,7 +124,9 @@ static Future<void> init() async {
     dio2.interceptors.add(addPrefix);
     final logUrl = InterceptorsWrapper(
       onRequest: (options, handler) {
-        logger.i('REQ ${options.method} ${options.uri}');
+        if (kDebugMode) {
+          logger.i('REQ ${options.method} ${options.uri}');
+        }
         return handler.next(options);
       },
     );

@@ -4720,7 +4720,7 @@ class _FaultShuntingRowsPageState extends State<FaultShuntingRowsPage> {
                                         noticeCandidates: [_header],
                                         noticeType: 22,
                                         fillNoticeCode: widget.shuntingCode,
-                                        fillReadOnly: true,
+                                        fillReadOnly: true, // 机车总表详情进来的一律只读，只能看不能填
                                       ),
                                     ),
                                   );
@@ -5032,7 +5032,10 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
     return text.trim().isEmpty ? '-' : text.trim();
   }
 
-  bool get _signeeLockedByReceiveGroup => _selectedReceiveGroup != null;
+  // 只有回填模式（消息中心查看/填写）才锁签收人，
+  // 发布模式允许用户手动增删改签收人，不受签收组自动回写限制
+  bool get _signeeLockedByReceiveGroup =>
+      _isFillMode && _selectedReceiveGroup != null;
 
   String _jt28Label(Map<String, dynamic>? item) {
     return _pickFromItem(item, [
@@ -7363,7 +7366,6 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
         await ProductApi().getVUserRolePostDetailListByRoleIdList(roleIdList);
     final roleUserMap = _normalizeRoleUserMap(res);
     final nextSignees = <Map<String, dynamic>>[];
-    final rowIndexByKey = <String, int>{};
     for (final item in items) {
       final roleId = _parseId(item['id']);
       if (roleId == null) continue;
@@ -7394,30 +7396,8 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
               nameKeys: const ['nickName', 'userName'],
             ) ??
             user;
-        _logger.i(
-          '[修程通知单签收组] 回写签收人 dept=${signDept is Map ? signDept['deptName'] : ''} team=${signTeam is Map ? signTeam['deptName'] : ''} user=${_pickText(selectedUser, [
-                'nickName',
-                'userName',
-                'name'
-              ])}',
-        );
 
-        final rowKey =
-            '${_asText(signDept is Map ? signDept['deptId'] : '')}_${_asText(signTeam is Map ? signTeam['deptId'] : '')}';
-        final existingIndex = rowIndexByKey[rowKey];
-        if (existingIndex != null) {
-          final existingUsers = nextSignees[existingIndex]['signUsers']
-              as List<Map<String, dynamic>>;
-          final exists = existingUsers.any(
-            (e) => _asText(e['userId']) == _asText(selectedUser['userId']),
-          );
-          if (!exists) {
-            existingUsers.add(Map<String, dynamic>.from(selectedUser));
-          }
-          continue;
-        }
-
-        rowIndexByKey[rowKey] = nextSignees.length;
+        // 一人一行：不再按部门+分组合并多个用户
         nextSignees.add({
           'signDept':
               signDept is Map ? Map<String, dynamic>.from(signDept) : null,
@@ -8414,12 +8394,12 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
     }
   }
 
-  /// 默认签收组：发布模式选第二个（总成流转至技术科，跳过车间阶段0）；
+  /// 默认签收组：发布模式选第一个；
   /// 填写阶段1选第三个（技术科流转至安指）；
   /// 阶段2选「安指下发检修过程故障处置单」（按名称匹配，找不到则取第四个）
   Map<String, dynamic>? _defaultReceiveGroup(List<Map<String, dynamic>> rows) {
     if (rows.isEmpty) return null;
-    if (!_isFillMode) return rows.length > 1 ? rows[1] : rows[0];
+    if (!_isFillMode) return rows[0];
     // 阶段2：按名称匹配「安指下发」，避免后端列表顺序变化导致选错
     if (_activeFillStage == 2) {
       for (final r in rows) {
@@ -10236,13 +10216,11 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                   _activeFillStage == 2) ...[
                 // 阶段2：卡片式逐条编辑责任部门/工序节点/排程节点
                 ..._buildStage2Cards(),
-              ] else if ((_isFillMode && _fillReadOnly) ||
-                  (!_isFillMode && widget.noticeType == 22)) ...[
-                // 只读详情页：完整 13 列横向表格（对齐 Web 施修明细）
-                // 回填模式只读 或 发布模式 都显示只读详情
+              ] else if ((_isFillMode && _fillReadOnly)) ...[
+                // 回填模式只读：完整 13 列横向表格（对齐 Web 施修明细）
                 readOnlyFullTable(),
               ] else ...[
-                // 阶段0/1填写模式 或 发布模式：带展开折叠的表头+行
+                // 阶段0/1填写模式 或 发布模式（noticeType=22）：带展开折叠的表头+行
                 header,
                 ...rows,
               ],
@@ -10258,14 +10236,12 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                             : _receiveGroupLabel(_selectedReceiveGroup)),
                     hintText: _loadingReceiveGroup ? '签收组加载中...' : '请选择签收组',
                     onTap: () async {
-                      final readOnlyMode = (_isFillMode && _fillReadOnly) ||
-                          (!_isFillMode &&
-                              widget.noticeType == 22 &&
-                              !_fillEditable);
+                      // 只有回填模式只读详情时才锁定签收组选择；
+                      // 发布模式（noticeType=22）始终可选择签收组
+                      final readOnlyMode =
+                          _isFillMode && _fillReadOnly;
                       if (readOnlyMode) {
-                        showToast(_isFillMode
-                            ? '请点「$_fillActionButtonLabel」后再选择签收组'
-                            : '请点「提报」后再选择签收组');
+                        showToast('当前为只读详情，无法修改签收组');
                         return;
                       }
                       if (_loadingReceiveGroup) {
@@ -10313,27 +10289,6 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                           style: TextStyle(fontSize: 12, color: Colors.grey),
                         ),
                       ],
-                      const SizedBox(width: 8),
-                      if (!(_isFillMode && _fillReadOnly))
-                        IconButton(
-                          onPressed: () {
-                            if (_signeeLockedByReceiveGroup) {
-                              showToast('已按签收组自动回写签收人，不能手动新增');
-                              return;
-                            }
-                            setState(() {
-                              _signeeList.add({
-                                'signDept': null,
-                                'signTeam': null,
-                                'signUsers': <Map<String, dynamic>>[],
-                              });
-                            });
-                          },
-                          icon: const Icon(
-                            Icons.add_circle_outline,
-                            color: Colors.blue,
-                          ),
-                        ),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -10475,20 +10430,22 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                                 final userOptions =
                                     _usersByDeptId[targetDeptId] ??
                                         <Map<String, dynamic>>[];
-                                final selected = await _showMultiUserDialog(
-                                  users: userOptions,
-                                  initialSelectedIds:
-                                      users.map((e) => e['userId']).toList(),
+                                final selected =
+                                    await _showSearchableListDialog(
+                                  title: '选择签收人',
+                                  items: userOptions,
+                                  labelKey: 'nickName',
+                                  valueKey: 'userId',
                                 );
                                 if (selected == null || !mounted) return;
                                 setState(() {
-                                  signee['signUsers'] = selected;
+                                  signee['signUsers'] = [selected];
                                 });
                               },
                             ),
                           ),
-                          if (_signeeList.length > 1 &&
-                              !(_isFillMode && _fillReadOnly)) ...[
+                          // 删除按钮：除了只读详情态都可删
+                          if (!(_isFillMode && _fillReadOnly)) ...[
                             const SizedBox(width: 4),
                             IconButton(
                               onPressed: () {
@@ -10499,12 +10456,46 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                                   return;
                                 }
                                 setState(() {
-                                  _signeeList.removeAt(index);
+                                  if (_signeeList.length > 1) {
+                                    _signeeList.removeAt(index);
+                                  } else {
+                                    // 最后一行清空而不是删掉，避免空列表
+                                    signee['signDept'] = null;
+                                    signee['signTeam'] = null;
+                                    signee['signUsers'] =
+                                        <Map<String, dynamic>>[];
+                                  }
                                 });
                               },
                               icon: const Icon(
                                 Icons.remove_circle_outline,
                                 color: Colors.red,
+                              ),
+                            ),
+                          ],
+                          // "+" 按钮：只在最后一行显示，点了在末尾追加新行
+                          if (index == _signeeList.length - 1 &&
+                              !(_isFillMode && _fillReadOnly)) ...[
+                            const SizedBox(width: 4),
+                            IconButton(
+                              onPressed: () {
+                                if (_signeeLockedByReceiveGroup) {
+                                  showToast(
+                                    '已按签收组自动回写签收人，不能手动新增',
+                                  );
+                                  return;
+                                }
+                                setState(() {
+                                  _signeeList.add({
+                                    'signDept': null,
+                                    'signTeam': null,
+                                    'signUsers': <Map<String, dynamic>>[],
+                                  });
+                                });
+                              },
+                              icon: const Icon(
+                                Icons.add_circle_outline,
+                                color: Colors.blue,
                               ),
                             ),
                           ],
@@ -10603,7 +10594,105 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: ElevatedButton(
-                            onPressed: _canConfirm ? _submit : null,
+                            onPressed: _canConfirm && !_submitting
+                                ? () async {
+                                    // 构建签收人摘要
+                                    final signeeLines = <String>[];
+                                    for (final signee in _signeeList) {
+                                      final deptName = _pickText(
+                                          signee['signDept'], ['deptName']);
+                                      final teamName = _pickText(
+                                          signee['signTeam'], ['deptName']);
+                                      final users = (signee['signUsers']
+                                              as List?)
+                                          ?.whereType<Map>()
+                                          .map((e) => _pickText(
+                                              Map<String, dynamic>.from(e),
+                                              ['nickName', 'userName']))
+                                          .where((e) => e.isNotEmpty)
+                                          .toList() ??
+                                      <String>[];
+                                      for (final u in users) {
+                                        final parts = <String>[
+                                          if (deptName.isNotEmpty) deptName,
+                                          if (teamName.isNotEmpty) teamName,
+                                          u,
+                                        ];
+                                        signeeLines.add(parts.join(' / '));
+                                      }
+                                    }
+                                    final receiveGroupName =
+                                        _selectedReceiveGroup == null
+                                            ? '下一签收组'
+                                            : _receiveGroupLabel(
+                                                _selectedReceiveGroup);
+                                    final confirmed = await showDialog<bool>(
+                                      context: context,
+                                      builder: (ctx) => AlertDialog(
+                                        title: const Text('确认发布'),
+                                        content: SingleChildScrollView(
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                '确认发布检修过程故障处置单？\n'
+                                                '发布后将流转至「$receiveGroupName」',
+                                              ),
+                                              const SizedBox(height: 12),
+                                              const Text(
+                                                '签收人：',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w600,
+                                                  fontSize: 13,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 4),
+                                              if (signeeLines.isEmpty)
+                                                const Text(
+                                                  '（未选择）',
+                                                  style: TextStyle(
+                                                    color: Colors.grey,
+                                                    fontSize: 13,
+                                                  ),
+                                                )
+                                              else
+                                                ...signeeLines.map(
+                                                  (line) => Padding(
+                                                    padding:
+                                                        const EdgeInsets
+                                                            .symmetric(
+                                                            vertical: 2),
+                                                    child: Text(
+                                                      '• $line',
+                                                      style: const TextStyle(
+                                                          fontSize: 13),
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, false),
+                                            child: const Text('取消'),
+                                          ),
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, true),
+                                            child: const Text('确认发布'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (confirmed == true && mounted) {
+                                      await _submit();
+                                    }
+                                  }
+                                : null,
                             child: Text(_submitting ? '发布中...' : '发布'),
                           ),
                         ),
@@ -10957,26 +11046,6 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                         style: TextStyle(fontSize: 12, color: Colors.grey),
                       ),
                     ],
-                    const SizedBox(width: 8),
-                    IconButton(
-                      onPressed: () {
-                        if (_signeeLockedByReceiveGroup) {
-                          showToast('已按签收组自动回写签收人，不能手动新增');
-                          return;
-                        }
-                        setState(() {
-                          _signeeList.add({
-                            'signDept': null,
-                            'signTeam': null,
-                            'signUsers': <Map<String, dynamic>>[],
-                          });
-                        });
-                      },
-                      icon: const Icon(
-                        Icons.add_circle_outline,
-                        color: Colors.blue,
-                      ),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -11082,33 +11151,69 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                               final userOptions =
                                   _usersByDeptId[targetDeptId] ??
                                       <Map<String, dynamic>>[];
-                              final selected = await _showMultiUserDialog(
-                                users: userOptions,
-                                initialSelectedIds:
-                                    users.map((e) => e['userId']).toList(),
+                              final selected =
+                                  await _showSearchableListDialog(
+                                title: '选择签收人',
+                                items: userOptions,
+                                labelKey: 'nickName',
+                                valueKey: 'userId',
                               );
                               if (selected == null || !mounted) return;
                               setState(() {
-                                signee['signUsers'] = selected;
+                                signee['signUsers'] = [selected];
                               });
                             },
                           ),
                         ),
-                        if (_signeeList.length > 1) ...[
+                        // 删除按钮：除了只读详情态都可删
+                        if (!(_isFillMode && _fillReadOnly)) ...[
                           const SizedBox(width: 4),
                           IconButton(
                             onPressed: () {
                               if (_signeeLockedByReceiveGroup) {
-                                showToast('已按签收组自动回写签收人，不能手动删除');
+                                showToast(
+                                    '已按签收组自动回写签收人，不能手动删除');
                                 return;
                               }
                               setState(() {
-                                _signeeList.removeAt(index);
+                                if (_signeeList.length > 1) {
+                                  _signeeList.removeAt(index);
+                                } else {
+                                  signee['signDept'] = null;
+                                  signee['signTeam'] = null;
+                                  signee['signUsers'] =
+                                      <Map<String, dynamic>>[];
+                                }
                               });
                             },
                             icon: const Icon(
                               Icons.remove_circle_outline,
                               color: Colors.red,
+                            ),
+                          ),
+                        ],
+                        // "+" 按钮：只在最后一行显示，点了在末尾追加新行
+                        if (index == _signeeList.length - 1 &&
+                            !(_isFillMode && _fillReadOnly)) ...[
+                          const SizedBox(width: 4),
+                          IconButton(
+                            onPressed: () {
+                              if (_signeeLockedByReceiveGroup) {
+                                showToast(
+                                    '已按签收组自动回写签收人，不能手动新增');
+                                return;
+                              }
+                              setState(() {
+                                _signeeList.add({
+                                  'signDept': null,
+                                  'signTeam': null,
+                                  'signUsers': <Map<String, dynamic>>[],
+                                });
+                              });
+                            },
+                            icon: const Icon(
+                              Icons.add_circle_outline,
+                              color: Colors.blue,
                             ),
                           ),
                         ],

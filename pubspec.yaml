@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.2.7+2026101201
+version: 1.2.9+2026101602
 
 environment:
   sdk: '>=3.0.5 <4.0.0'
@@ -116,6 +116,12 @@ dev_dependencies:
   flutter_lints: ^2.0.0
   # 多版本发布
   flutter_flavorizr: ^2.2.0
+
+# extended_image 8.x 用了 Flutter 3.23+ 才有的 ImageTilingInfo，
+# Flutter 3.22 只能用 7.x 系列
+dependency_overrides:
+  extended_image: 8.1.2
+  http: 1.2.0
     
 
 # For information on the generic Dart part of this file, see the

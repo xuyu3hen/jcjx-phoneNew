@@ -950,6 +950,7 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
                           assetType: APC.AssetType.imageAndVideo,
                           maxAssets: 9,
                           selectedAssets: assestPics,
+                          allowAlbum: false, // 机统28-处置只允许拍照/录像，禁用相册
                           // bgColor: Colors.grey,
                           callBack: (assetEntityList) async {
                             logger.i('assetEntityList-------------');
