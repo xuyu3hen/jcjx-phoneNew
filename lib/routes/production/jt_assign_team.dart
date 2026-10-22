@@ -552,7 +552,7 @@ class _JtShowPageState extends State<JtWorkAssignTeam> {
                                                                   title: Text(
                                                                       '图片${photoList.indexOf(photo) + 1}点击查看'),
                                                                   onTap: () {
-                                                                    // TODO: 实现图片预览功能
+                                                              
                                                                     // 这里可以导航到图片预览页面或者显示图片预览对话框
                                                                     _previewImage(
                                                                         photo);
@@ -644,7 +644,7 @@ class _JtShowPageState extends State<JtWorkAssignTeam> {
                                 height: 120,
                                 child: ElevatedButton(
                                   onPressed: () async {
-                                    // TODO: 实现派工逻辑
+                                 
                                     final result = await Navigator.push(
                                       context,
                                       MaterialPageRoute(

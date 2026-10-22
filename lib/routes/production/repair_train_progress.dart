@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:jcjx_phone/models/progress.dart';
 
 import '../../index.dart';
@@ -461,7 +462,7 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('检修作业进度'),
+        title: const Text('检修调令'),
         backgroundColor: Colors.white,
         elevation: 1,
         actions: [
@@ -3595,7 +3596,7 @@ class _TrainEntryDetailPageState extends State<TrainEntryDetailPage> {
         return;
       }
       final r = await ProductApi().getTrainRepairDynamics(
-          queryParametrs: {'trainEntryCode': trainEntryCode, 'pageNum': 1, 'pageSize': 10});
+          queryParametrs: {'trainEntryCode': trainEntryCode, 'pageNum': 0, 'pageSize': 0});
       final rows = (r is List)
           ? r
               .whereType<Map>()
@@ -4720,7 +4721,8 @@ class _FaultShuntingRowsPageState extends State<FaultShuntingRowsPage> {
                                         noticeCandidates: [_header],
                                         noticeType: 22,
                                         fillNoticeCode: widget.shuntingCode,
-                                        fillReadOnly: true, // 机车总表详情进来的一律只读，只能看不能填
+                                        fillReadOnly: true,
+                                        forceReadOnly: true, // 机车总表详情进来：强制只读，禁止填写
                                       ),
                                     ),
                                   );
@@ -4746,24 +4748,29 @@ class _FaultShuntingRowsPageState extends State<FaultShuntingRowsPage> {
   }
 
   Widget _pair(String label, String value) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          '$label：',
-          style: const TextStyle(fontSize: 13.5, color: Color(0xFF64748B)),
-        ),
-        Expanded(
-          child: Text(
-            value.isEmpty ? '—' : value,
-            style: const TextStyle(
-              fontSize: 13.5,
-              color: Color(0xFF0F172A),
-              fontWeight: FontWeight.w500,
+    return SizedBox(
+      height: 22,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Text(
+            '$label：',
+            style: const TextStyle(fontSize: 13.5, color: Color(0xFF64748B)),
+          ),
+          Expanded(
+            child: Text(
+              value.isEmpty ? '—' : value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: Color(0xFF0F172A),
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -4780,6 +4787,10 @@ class RepairProcessNoticePage extends StatefulWidget {
   /// 回填模式是否只读：true=仅查看明细（消息中心详情），false=可填写建议施修方案并发送
   final bool fillReadOnly;
 
+  /// 强制只读：来自机车总表/明细列表时传 true，完全隐藏底部按钮禁止填写；
+  /// 仅 fillReadOnly=true 但 forceReadOnly=false 时（消息中心），底部仍显示「填写」按钮允许进入编辑
+  final bool forceReadOnly;
+
   const RepairProcessNoticePage({
     super.key,
     required this.item,
@@ -4787,6 +4798,7 @@ class RepairProcessNoticePage extends StatefulWidget {
     this.noticeType = 13,
     this.fillNoticeCode,
     this.fillReadOnly = false,
+    this.forceReadOnly = false,
   });
 
   @override
@@ -4794,7 +4806,8 @@ class RepairProcessNoticePage extends StatefulWidget {
       _RepairProcessNoticePageState();
 }
 
-class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
+class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
+    with WidgetsBindingObserver {
   final _logger = AppLogger.logger;
   final Map<int, List<Map<String, dynamic>>> _teamsByDeptId = {};
   final Map<int, List<Map<String, dynamic>>> _usersByDeptId = {};
@@ -4873,15 +4886,23 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
   bool _showFillButton = true;
   bool get _fillReadOnly => widget.fillReadOnly && !_fillEditable;
 
+  /// 编辑模式下 fillStatus 变化自动回查定时器（30秒）
+  Timer? _fillStatusPollTimer;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _selectedNotice = widget.noticeCandidates.isNotEmpty
         ? Map<String, dynamic>.from(widget.noticeCandidates.first)
         : <String, dynamic>{};
     if (_isFillMode) {
       // 只回查单据本身；签收组仅在进入填写模式后才懒加载
       _loadFillNotice();
+      // 编辑模式：每 30 秒静默回查 fillStatus，检测是否被同签收组其他人抢先提交
+      _fillStatusPollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (_isFillMode && !_submitting) _pollFillStatusSilently();
+      });
       return;
     }
     _workBlocks.add(_createWorkBlock());
@@ -4902,6 +4923,9 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _fillStatusPollTimer?.cancel();
+    _fillStatusPollTimer = null;
     for (final block in _workBlocks) {
       block.dispose();
     }
@@ -4912,6 +4936,72 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
       controller.dispose();
     }
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    // 页面从后台切回前台时，静默回查 fillStatus 是否变化
+    if (state == AppLifecycleState.resumed && _isFillMode && !_submitting) {
+      _pollFillStatusSilently();
+    }
+  }
+
+  /// 静默回查 fillStatus：编辑模式下定期/切回前台时调用，
+  /// 若检测到 fillStatus 已被其他端推进，自动刷新为只读详情并 toast 提示。
+  Future<void> _pollFillStatusSilently() async {
+    if (!_isFillMode ||
+        widget.fillNoticeCode == null ||
+        widget.fillNoticeCode!.isEmpty ||
+        _loadingFillNotice) return;
+    try {
+      final latest = await ProductApi().getRepairProcessFaultShuntingSelectAll(
+        queryParametrs: {
+          'code': widget.fillNoticeCode!.trim(),
+          'pageNum': 0,
+          'pageSize': 0,
+        },
+      );
+      if (!mounted) return;
+      List? latestRows;
+      if (latest is Map) {
+        latestRows = latest['rows'] is List ? latest['rows'] as List : null;
+      }
+      final latestHeader = (latestRows != null &&
+              latestRows.isNotEmpty &&
+              latestRows.first is Map)
+          ? Map<String, dynamic>.from(latestRows.first as Map)
+          : null;
+      final latestFs = _asText(latestHeader?['fillStatus']);
+      final currentFs = _asText(_fillHeader['fillStatus']);
+      if (latestHeader == null || latestFs.isEmpty || latestFs == currentFs) return;
+      // fillStatus 变了！说明被同签收组的其他人抢先提交了
+      _logger.i('[故障处置单] 检测到 fillStatus 变化: $currentFs → $latestFs，自动刷新为只读');
+      final detailRows = <Map<String, dynamic>>[];
+      final details = latestHeader['detailList'];
+      if (details is List) {
+        for (final e in details) {
+          if (e is Map) {
+            final row = Map<String, dynamic>.from(e);
+            row['jt28DisplayText'] = _jt28Label(row);
+            detailRows.add(row);
+          }
+        }
+      }
+      _syncStage2VjtFromDetail(detailRows);
+      _rebuildStage2Selections(detailRows);
+      setState(() {
+        _fillHeader = Map<String, dynamic>.from(latestHeader);
+        _jt28Options = detailRows;
+        _applyFillNoticeSignees(_fillHeader);
+        _fillEditable = false;
+        _showFillButton = _computeShowFillButton(latestHeader);
+      });
+      showToast('该单据已流转至「${_fillStatusText(latestFs)}」，已自动刷新');
+    } catch (e) {
+      // 静默失败，不打扰用户
+      _logger.w('[故障处置单] 静默回查 fillStatus 失败: $e');
+    }
   }
 
   String _asText(dynamic value) {
@@ -5176,7 +5266,6 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
       'repairProgram',
       'repairPlanContent',
       'workContent',
-      'repairScheme',
       'faultInformation',
       'repairContentDetail',
       'repairLongContent',
@@ -6423,10 +6512,9 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
         }
         _logger.i('[故障处置单回填] detailList[0]字段结束');
       }
-      // fillStatus=0/1/2 分别对应三个填写阶段，显示填写按钮
-      final fs = _asText(header['fillStatus']);
+      // fillStatus=0/1/2 且当前用户属于签收组才显示填写按钮，避免串阶段
       setState(() {
-        _showFillButton = fs == '0' || fs == '1' || fs == '2' || fs.isEmpty;
+        _showFillButton = _computeShowFillButton(header);
       });
       // 只有 code 没有 name 时，按工序节点反查排程名称补全（异步，不阻塞详情展示）
       await _backfillStage2SchedNames();
@@ -8144,7 +8232,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
   Widget _selectField({
     required String label,
     required String value,
-    required VoidCallback onTap,
+    required Function() onTap,
     String hintText = '请选择',
     int maxLines = 1,
   }) {
@@ -8153,7 +8241,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
       children: [
         _fieldLabel(label),
         InkWell(
-          onTap: onTap,
+          onTap: () => onTap(),
           child: Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
@@ -8265,6 +8353,30 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
       ..addAll(rows);
   }
 
+  /// 判断当前登录用户是否在该单据的签收组中（shuntingNoticeList）。
+  /// 不在签收组就无权填写/派工，底部按钮不显示。
+  bool _isCurrentUserInReceiverGroup(Map<String, dynamic> header) {
+    final me = Global.profile.permissions?.user;
+    if (me == null) return false;
+    final myUid = _asText(me.userId);
+    if (myUid.isEmpty) return false;
+    final rawList = header['shuntingNoticeList'];
+    if (rawList is! List) return false;
+    for (final e in rawList) {
+      if (e is Map && _asText(e['auditUserId']) == myUid) return true;
+    }
+    return false;
+  }
+
+  /// 根据 fillStatus + 当前用户是否在签收组，计算是否显示底部按钮。
+  /// fillStatus=0/1/2 且当前用户属于签收组 → 显示；否则隐藏（避免串阶段）。
+  bool _computeShowFillButton(Map<String, dynamic> header) {
+    final fs = _asText(header['fillStatus']);
+    if (fs != '0' && fs != '1' && fs != '2' && fs.isNotEmpty) return false;
+    if (fs.isEmpty) return false; // fillStatus 为空说明是发布模式，不走这里
+    return _isCurrentUserInReceiverGroup(header);
+  }
+
   /// 只读详情页签收组字段文本：签收部门去重拼接
   String _fillSignDeptText() {
     final names = <String>[];
@@ -8368,6 +8480,72 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
     );
   }
 
+  /// 发布模式（noticeType=22）的机车基本信息卡片
+  Widget _buildPublishInfoCard() {
+    final item = widget.item;
+    final items = <List<String>>[
+      ['机型', item.typeName ?? ''],
+      ['车号', formatTrainNumWithEnds(item.trainNum, item.ends)],
+      ['修程', item.repairProcName ?? ''],
+      ['修次', item.repairTimes ?? ''],
+      ['工序节点', item.repairMainNodeName ?? ''],
+      ['排程节点', item.scheduleNodeName ?? ''],
+      ['配属段', item.assignSegmentName ?? ''],
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: _sectionCard(
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 4,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2563EB),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Text(
+                '机车信息',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 18,
+            runSpacing: 10,
+            children: items.map((e) {
+              final hasValue = e[1].isNotEmpty;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('${e[0]}：',
+                      style: const TextStyle(
+                          fontSize: 13, color: Color(0xFF64748B))),
+                  Text(hasValue ? e[1] : '—',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: hasValue
+                            ? const Color(0xFF0F172A)
+                            : const Color(0xFF94A3B8),
+                      )),
+                ],
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// 只读详情页点「填写」：切为可编辑模式（不跳页面，直接改状态）
   /// stage=1 施修方案（fillStatus=1，总成流转至技术科，跳过车间阶段0）；
   /// stage=2 编辑责任部门/完成节点（fillStatus=2）
@@ -8394,9 +8572,11 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
     }
   }
 
-  /// 默认签收组：发布模式选第一个；
-  /// 填写阶段1选第三个（技术科流转至安指）；
-  /// 阶段2选「安指下发检修过程故障处置单」（按名称匹配，找不到则取第四个）
+  /// 默认签收组（索引全部前移一个）：
+  /// 发布模式选第一个；
+  /// 阶段0（总成）选第一个（总成→技术科）；
+  /// 阶段1（技术科）选第二个（技术科→安指）；
+  /// 阶段2（安指）按名称匹配「安指下发」，找不到则取第三个
   Map<String, dynamic>? _defaultReceiveGroup(List<Map<String, dynamic>> rows) {
     if (rows.isEmpty) return null;
     if (!_isFillMode) return rows[0];
@@ -8408,9 +8588,10 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
           return r;
         }
       }
+      return rows.length > 2 ? rows[2] : rows.last;
     }
-    final idx = _activeFillStage + 1;
-    return rows.length > idx ? rows[idx] : rows[rows.length - 1];
+    // 阶段0 → rows[0]，阶段1 → rows[1]
+    return rows.length > _activeFillStage ? rows[_activeFillStage] : rows.last;
   }
 
   /// 选中并回写默认签收组（仅当前未选时）
@@ -8459,12 +8640,128 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
   Future<void> _submitFill({required bool send}) async {
     if (_submitting) return;
 
-    // 确认弹窗防止误触
+    // ========== 提交前必填校验（拦截不通过的，不弹确认框） ==========
+    if (_activeFillStage == 0) {
+      for (int i = 0; i < _jt28Options.length; i++) {
+        final text = _fillSchemeControllers[i]?.text.trim() ?? '';
+        if (text.isEmpty) {
+          showToast('第${i + 1}行请填写建议施修方案');
+          return;
+        }
+      }
+    }
+    if (_activeFillStage == 1) {
+      for (int i = 0; i < _jt28Options.length; i++) {
+        final text = _fillPlanControllers[i]?.text.trim() ?? '';
+        if (text.isEmpty) {
+          showToast('第${i + 1}行请填写施修方案');
+          return;
+        }
+      }
+    }
+    if (_activeFillStage == 2) {
+      for (int i = 0; i < _jt28Options.length; i++) {
+        final sel = _fillStage2Sel[i];
+        if (sel == null) {
+          showToast('第${i + 1}行数据异常，请重新进入页面');
+          return;
+        }
+        if ((sel['deptCode'] ?? '').isEmpty || (sel['deptName'] ?? '').isEmpty) {
+          showToast('第${i + 1}行请选择责任部门');
+          return;
+        }
+        if ((sel['mainNodeCode'] ?? '').isEmpty || (sel['mainNodeName'] ?? '').isEmpty) {
+          showToast('第${i + 1}行请选择工序节点');
+          return;
+        }
+        if ((sel['schedNodeCode'] ?? '').isEmpty || (sel['schedNodeName'] ?? '').isEmpty) {
+          showToast('第${i + 1}行请选择排程节点');
+          return;
+        }
+      }
+    }
+    // 发送时必须选签收人
+    if (send) {
+      final allUsers = <Map<String, dynamic>>[];
+      for (final signee in _signeeList) {
+        final users = signee['signUsers'];
+        if (users is List) {
+          for (final e in users) {
+            if (e is Map) allUsers.add(Map<String, dynamic>.from(e));
+          }
+        }
+      }
+      if (allUsers.isEmpty) {
+        showToast('请选择签收人');
+        return;
+      }
+    }
+
+    // ========== 确认弹窗（展示签收组 + 签收人列表） ==========
+    final receiveGroupName = _selectedReceiveGroup == null
+        ? '（未选择）'
+        : _receiveGroupLabel(_selectedReceiveGroup);
+    final signeeLines = <String>[];
+    for (final signee in _signeeList) {
+      final dept = signee['signDept'];
+      final team = signee['signTeam'];
+      final users = signee['signUsers'];
+      final deptName = dept is Map
+          ? _pickText(Map<String, dynamic>.from(dept), ['deptName'])
+          : '';
+      final teamName = team is Map
+          ? _pickText(Map<String, dynamic>.from(team), ['teamName', 'groupName'])
+          : '';
+      if (users is List) {
+        for (final u in users) {
+          if (u is Map) {
+            final uname = _pickText(
+                Map<String, dynamic>.from(u), ['nickName', 'userName', 'name']);
+            final parts = <String>[
+              if (deptName.isNotEmpty) deptName,
+              if (teamName.isNotEmpty) teamName,
+              if (uname.isNotEmpty) uname,
+            ];
+            if (parts.isNotEmpty) signeeLines.add(parts.join(' / '));
+          }
+        }
+      }
+    }
+
+    final stageLabel = _activeFillStage == 0
+        ? '建议施修方案'
+        : (_activeFillStage == 1 ? '施修方案' : '责任部门/完成节点');
+    final actionLabel = send ? '发送' : '保存';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(send ? '确认发送' : '确认保存'),
-        content: Text(send ? '确认发送该故障处置单？发送后不可撤回。' : '确认保存当前填写内容？'),
+        title: Text('确认$actionLabel'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '确认$actionLabel该故障处置单（阶段${_activeFillStage + 1}：$stageLabel）？',
+              ),
+              if (send) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '签收组：$receiveGroupName',
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                ),
+                const SizedBox(height: 4),
+                if (signeeLines.isEmpty)
+                  const Text('（未选择签收人）', style: TextStyle(color: Colors.grey, fontSize: 13))
+                else
+                  ...signeeLines.map((line) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Text('• $line', style: const TextStyle(fontSize: 13)),
+                      )),
+              ],
+            ],
+          ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -8475,7 +8772,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
             style: TextButton.styleFrom(
               foregroundColor: send ? Colors.blue : Colors.orange,
             ),
-            child: Text(send ? '发送' : '保存'),
+            child: Text(actionLabel),
           ),
         ],
       ),
@@ -8547,14 +8844,12 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
         // 加载映射后重建阶段2每行的责任部门/工序节点/排程节点选中值
         _syncStage2VjtFromDetail(detailRows);
         _rebuildStage2Selections(detailRows);
-        final newFs = _asText(latestHeader['fillStatus']);
         setState(() {
           _fillHeader = Map<String, dynamic>.from(latestHeader);
           _jt28Options = detailRows;
           _applyFillNoticeSignees(_fillHeader);
           _fillEditable = false;
-          _showFillButton =
-              newFs == '0' || newFs == '1' || newFs == '2' || newFs.isEmpty;
+          _showFillButton = _computeShowFillButton(latestHeader);
           _submitting = false;
         });
         return;
@@ -8572,31 +8867,6 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
     //    阶段1 → vjtWebSearch.maintenanceNotice；
     //    阶段2 → responsibleDept/repairMainNode/scheduleNode 嵌套对象
     //            + repairMainNodeCode/Name、scheduleNodeName 标量
-    // 阶段2必填校验：每行责任部门/工序节点/排程节点缺一拦截
-    if (_activeFillStage == 2) {
-      for (int i = 0; i < _jt28Options.length; i++) {
-        final sel = _fillStage2Sel[i];
-        if (sel == null) {
-          showToast('第${i + 1}行数据异常，请重新进入页面');
-          return;
-        }
-        if ((sel['deptCode'] ?? '').isEmpty ||
-            (sel['deptName'] ?? '').isEmpty) {
-          showToast('第${i + 1}行请选择责任部门');
-          return;
-        }
-        if ((sel['mainNodeCode'] ?? '').isEmpty ||
-            (sel['mainNodeName'] ?? '').isEmpty) {
-          showToast('第${i + 1}行请选择工序节点');
-          return;
-        }
-        if ((sel['schedNodeCode'] ?? '').isEmpty ||
-            (sel['schedNodeName'] ?? '').isEmpty) {
-          showToast('第${i + 1}行请选择排程节点');
-          return;
-        }
-      }
-    }
     for (int i = 0; i < _jt28Options.length; i++) {
       if (_activeFillStage == 0) {
         final schemeText = _fillSchemeControllers[i]?.text.trim() ?? '';
@@ -10192,8 +10462,11 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                   ),
                 ],
               ),
-              // 机型/车号等信息卡仅只读详情展示；填写页直接显示故障现象表格
-              if (_isFillMode && _fillReadOnly) _buildFillHeaderInfoCard(),
+              // 机型/车号等信息卡：发布模式显示基本信息卡，回填只读显示完整信息卡
+              if (!_isFillMode && widget.noticeType == 22)
+                _buildPublishInfoCard()
+              else if (_isFillMode && _fillReadOnly)
+                _buildFillHeaderInfoCard(),
               if (_loadingJt28 || _loadingFillNotice)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 36),
@@ -10216,11 +10489,11 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                   _activeFillStage == 2) ...[
                 // 阶段2：卡片式逐条编辑责任部门/工序节点/排程节点
                 ..._buildStage2Cards(),
-              ] else if ((_isFillMode && _fillReadOnly)) ...[
-                // 回填模式只读：完整 13 列横向表格（对齐 Web 施修明细）
+              ] else if ((_isFillMode && _fillReadOnly) || (!_isFillMode && widget.noticeType == 22)) ...[
+                // 回填模式只读 或 发布模式（noticeType=22）：完整 13 列横向表格（对齐 Web 施修明细）
                 readOnlyFullTable(),
               ] else ...[
-                // 阶段0/1填写模式 或 发布模式（noticeType=22）：带展开折叠的表头+行
+                // 阶段0/1填写模式：带展开折叠的表头+行
                 header,
                 ...rows,
               ],
@@ -10512,32 +10785,30 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
               child: _isFillMode
-                  ? (_fillReadOnly
-                      ? Row(
-                          children: [
-                            if (_showFillButton) ...[
-                              Expanded(
-                                child: OutlinedButton(
-                                  onPressed: _submitting
-                                      ? null
-                                      : () {
-                                          // 按当前处理状态进入对应填写阶段：
-                                          // 0=建议施修方案 1=施修方案
-                                          // 2=责任部门/完成节点（安指派工）
-                                          final fs = _asText(
-                                              _fillHeader['fillStatus']);
-                                          _gotoFillEditable(fs == '2'
-                                              ? 2
-                                              : (fs == '1' ? 1 : 0));
-                                        },
-                                  // 安全生产指挥中心（fillStatus=2）按钮显示「派工」
-                                  child: Text(_fillActionButtonLabel),
-                                ),
-                              ),
-                            ],
-                          ],
-                        )
-                      : Row(
+                  ? (widget.forceReadOnly
+                      ? const SizedBox.shrink() // 强制只读（机车总表/明细列表进来）：底部完全空
+                      : (_fillReadOnly
+                          ? Row(
+                              children: [
+                                if (_showFillButton) ...[
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      onPressed: _submitting
+                                          ? null
+                                          : () {
+                                              final fs = _asText(
+                                                  _fillHeader['fillStatus']);
+                                              _gotoFillEditable(fs == '2'
+                                                  ? 2
+                                                  : (fs == '1' ? 1 : 0));
+                                            },
+                                      child: Text(_fillActionButtonLabel),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            )
+                          : Row(
                           children: [
                             Expanded(
                               child: OutlinedButton(
@@ -10580,7 +10851,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage> {
                               ),
                             ),
                           ],
-                        ))
+                        )))
                   : Row(
                       children: [
                         Expanded(

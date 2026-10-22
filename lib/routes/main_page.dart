@@ -458,7 +458,7 @@ class _MainPage extends State<MainPage> with SingleTickerProviderStateMixin {
         'packageviewer': (context) => const PackageViewer(),
         'preDispatchWork': (context) => const PreDispatchWork(),
         'getWorkPackage': (context) => const GetWorkPackage(),
-        'searchWorkPackage': (context) =>  SearchWorkPackage(),
+        'searchWorkPackage': (context) =>  const SearchWorkPackage(),
         'preTrainWork': (context) => const PreTrainWork(),
         'temporaryRepairInfoPage': (context) => const TemporaryRepairInfoPage(),
         'repairProgress': (context) => const RepairProgress(),

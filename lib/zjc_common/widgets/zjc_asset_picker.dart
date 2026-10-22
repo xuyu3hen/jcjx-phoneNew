@@ -36,7 +36,7 @@ enum AssetType {
 }
 
 class ZjcAssetPicker extends StatefulWidget {
-  ZjcAssetPicker({
+  const ZjcAssetPicker({
     Key? key,
     this.assetType = AssetType.image,
     this.maxAssets = _maxAssets,

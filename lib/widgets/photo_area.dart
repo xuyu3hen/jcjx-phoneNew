@@ -4,7 +4,7 @@ import '../index.dart';
 class PhotoArea extends StatefulWidget{
   final File? _image;
 
-  PhotoArea(this._image,{Key? key}) :super(key: key);
+  const PhotoArea(this._image,{Key? key}) :super(key: key);
 
   @override
   State createState() => _PhotoArea();

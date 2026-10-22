@@ -1,7 +1,6 @@
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails, kDebugMode;
 import 'package:flutter/services.dart';
-import 'package:logger/logger.dart';
 import 'package:scan_gun/binding/scan_input_binding.dart';
 import 'index.dart';
 

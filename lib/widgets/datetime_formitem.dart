@@ -1,6 +1,6 @@
 import '../index.dart';
 class DatetimeFormitem extends StatefulWidget {
-  DatetimeFormitem({
+  const DatetimeFormitem({
     super.key,
     required this.type,
     required this.datetime,

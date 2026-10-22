@@ -244,7 +244,7 @@ class _JtShowPageState extends State<ApplyList> {
                     subtitle: const Text('查看系统消息与通知'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () {
-                      // TODO: 跳转到消息中心页面
+                      
                       showToast('消息中心');
                     },
                   ),

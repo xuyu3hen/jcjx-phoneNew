@@ -2326,7 +2326,7 @@ class InspectionVertexPage extends StatefulWidget {
   //count代表完成的第几个
   final int count;
 
-  InspectionVertexPage(
+  const InspectionVertexPage(
       {super.key,
       required this.packageInfo,
       required this.locoInfo,

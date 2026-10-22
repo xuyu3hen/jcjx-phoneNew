@@ -398,7 +398,7 @@ class InspectionVertexOnePage extends StatefulWidget {
   final Map<String, dynamic>? packageInfo;
   final Map<String, dynamic>? locoInfo;
 
-  InspectionVertexOnePage(
+  const InspectionVertexOnePage(
       {super.key, required this.packageInfo, required this.locoInfo});
 
   @override
