@@ -4845,6 +4845,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
   bool _loadingRiskLevel = false;
   bool _loadingConfig = false;
   bool _loadingReceiveGroup = false;
+  bool _loadingSignees = false;
   bool _submitting = false;
   final Set<int> _faultCardExpanded = <int>{};
 
@@ -5122,10 +5123,10 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
     return text.trim().isEmpty ? '-' : text.trim();
   }
 
-  // 只有回填模式（消息中心查看/填写）才锁签收人，
-  // 发布模式允许用户手动增删改签收人，不受签收组自动回写限制
+  // 签收人区域锁定：只在回填模式 + 只读详情状态下锁定（防止误操作）；
+  // 进入编辑模式后解锁，允许用户自由增删改签收人
   bool get _signeeLockedByReceiveGroup =>
-      _isFillMode && _selectedReceiveGroup != null;
+      _isFillMode && _fillReadOnly && _selectedReceiveGroup != null;
 
   String _jt28Label(Map<String, dynamic>? item) {
     return _pickFromItem(item, [
@@ -7447,63 +7448,68 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
     if (roleIdList.isEmpty) {
       return;
     }
-    if (_deptList.isEmpty) {
-      await _loadDepts();
-    }
-    final res =
-        await ProductApi().getVUserRolePostDetailListByRoleIdList(roleIdList);
-    final roleUserMap = _normalizeRoleUserMap(res);
-    final nextSignees = <Map<String, dynamic>>[];
-    for (final item in items) {
-      final roleId = _parseId(item['id']);
-      if (roleId == null) continue;
-      final roleUsers = roleUserMap[roleId] ?? const <Map<String, dynamic>>[];
-      for (final roleUser in roleUsers) {
-        final user = Map<String, dynamic>.from(roleUser);
-        _logger.i(
-          '[修程通知单签收组] 角色用户 userId=${user['userId']} deptId=${user['deptId']} nickName=${_pickText(user, [
-                'nickName',
-                'userName',
-                'name'
-              ])}',
-        );
-        final relation = await _resolveSigneeDeptTeam(user);
-        final signDept = relation['signDept'];
-        final signTeam = relation['signTeam'];
-        final targetDeptId = relation['targetDeptId'] as int?;
-        if (targetDeptId == null) continue;
-
-        await _loadUsersForDept(targetDeptId);
-        final userOptions =
-            _usersByDeptId[targetDeptId] ?? const <Map<String, dynamic>>[];
-        final selectedUser = _findOptionByIdOrName(
-              userOptions,
-              id: user['userId'],
-              name: _pickText(user, ['nickName', 'userName', 'name']),
-              idKeys: const ['userId'],
-              nameKeys: const ['nickName', 'userName'],
-            ) ??
-            user;
-
-        // 一人一行：不再按部门+分组合并多个用户
-        nextSignees.add({
-          'signDept':
-              signDept is Map ? Map<String, dynamic>.from(signDept) : null,
-          'signTeam':
-              signTeam is Map ? Map<String, dynamic>.from(signTeam) : null,
-          'signUsers': <Map<String, dynamic>>[
-            Map<String, dynamic>.from(selectedUser)
-          ],
-        });
+    setState(() => _loadingSignees = true);
+    try {
+      if (_deptList.isEmpty) {
+        await _loadDepts();
       }
+      final res =
+          await ProductApi().getVUserRolePostDetailListByRoleIdList(roleIdList);
+      final roleUserMap = _normalizeRoleUserMap(res);
+      final nextSignees = <Map<String, dynamic>>[];
+      for (final item in items) {
+        final roleId = _parseId(item['id']);
+        if (roleId == null) continue;
+        final roleUsers = roleUserMap[roleId] ?? const <Map<String, dynamic>>[];
+        for (final roleUser in roleUsers) {
+          final user = Map<String, dynamic>.from(roleUser);
+          _logger.i(
+            '[修程通知单签收组] 角色用户 userId=${user['userId']} deptId=${user['deptId']} nickName=${_pickText(user, [
+                  'nickName',
+                  'userName',
+                  'name'
+                ])}',
+          );
+          final relation = await _resolveSigneeDeptTeam(user);
+          final signDept = relation['signDept'];
+          final signTeam = relation['signTeam'];
+          final targetDeptId = relation['targetDeptId'] as int?;
+          if (targetDeptId == null) continue;
+
+          await _loadUsersForDept(targetDeptId);
+          final userOptions =
+              _usersByDeptId[targetDeptId] ?? const <Map<String, dynamic>>[];
+          final selectedUser = _findOptionByIdOrName(
+                userOptions,
+                id: user['userId'],
+                name: _pickText(user, ['nickName', 'userName', 'name']),
+                idKeys: const ['userId'],
+                nameKeys: const ['nickName', 'userName'],
+              ) ??
+              user;
+
+          // 一人一行：不再按部门+分组合并多个用户
+          nextSignees.add({
+            'signDept':
+                signDept is Map ? Map<String, dynamic>.from(signDept) : null,
+            'signTeam':
+                signTeam is Map ? Map<String, dynamic>.from(signTeam) : null,
+            'signUsers': <Map<String, dynamic>>[
+              Map<String, dynamic>.from(selectedUser)
+            ],
+          });
+        }
+      }
+      if (!mounted || nextSignees.isEmpty) return;
+      setState(() {
+        _signeeList
+          ..clear()
+          ..addAll(nextSignees);
+      });
+      _logger.i('[修程通知单签收组] 已回写签收人 rows=${nextSignees.length}');
+    } finally {
+      if (mounted) setState(() => _loadingSignees = false);
     }
-    if (!mounted || nextSignees.isEmpty) return;
-    setState(() {
-      _signeeList
-        ..clear()
-        ..addAll(nextSignees);
-    });
-    _logger.i('[修程通知单签收组] 已回写签收人 rows=${nextSignees.length}');
   }
 
   Future<void> _loadReceiveGroupOptions() async {
@@ -7512,22 +7518,17 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
       setState(() => _loadingReceiveGroup = true);
     }
     try {
-      Map<String, dynamic> receiveGroupQuery;
-      if (widget.noticeType == 22) {
-        _logger.i('[检修过程故障处置单签收组] 开始查询签收组 shuntingType=25');
-        receiveGroupQuery = const {
-          'pageNum': 0,
-          'pageSize': 0,
-          'shuntingType': 25,
-        };
-      } else {
-        _logger.i('[修程通知单签收组] 开始查询签收组 shuntingType=13');
-        receiveGroupQuery = const {
-          'pageNum': 0,
-          'pageSize': 0,
-          'shuntingType': 13,
-        };
-      }
+      // 故障处置单（发布 noticeType=22 或 回填 _isFillMode）都用 shuntingType=25
+      final isFaultShunting =
+          widget.noticeType == 22 || _isFillMode;
+      final shuntingType = isFaultShunting ? 25 : 13;
+      _logger.i(
+          '[检修过程故障处置单签收组] 开始查询签收组 shuntingType=$shuntingType');
+      final receiveGroupQuery = {
+        'pageNum': 0,
+        'pageSize': 0,
+        'shuntingType': shuntingType,
+      };
       final res = await ProductApi().getShuntingReceiveGroup(
         queryParametrs: receiveGroupQuery,
       );
@@ -7796,6 +7797,38 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: children,
+        ),
+      ),
+    );
+  }
+
+  /// 内联 loading 遮罩：局部覆盖签收人区域，阻止用户误操作
+  Widget _buildInlineLoadingOverlay() {
+    return Positioned.fill(
+      child: Container(
+        color: Colors.white.withOpacity(0.6),
+        child: const Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  valueColor: AlwaysStoppedAnimation(Color(0xFF2563EB)),
+                ),
+              ),
+              SizedBox(width: 8),
+              Text(
+                '签收人加载中...',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -8353,8 +8386,9 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
       ..addAll(rows);
   }
 
-  /// 判断当前登录用户是否在该单据的签收组中（shuntingNoticeList）。
-  /// 不在签收组就无权填写/派工，底部按钮不显示。
+  /// 判断当前登录用户是否在该单据当前阶段的签收组中。
+  /// 匹配条件：auditUserId == 当前用户 AND shuntingStep == 当前 fillStatus。
+  /// 只有当前阶段的签收人才能看到填写/派工按钮，过了阶段就只剩查看权限。
   bool _isCurrentUserInReceiverGroup(Map<String, dynamic> header) {
     final me = Global.profile.permissions?.user;
     if (me == null) return false;
@@ -8362,8 +8396,13 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
     if (myUid.isEmpty) return false;
     final rawList = header['shuntingNoticeList'];
     if (rawList is! List) return false;
+    final currentFs = _asText(header['fillStatus']);
     for (final e in rawList) {
-      if (e is Map && _asText(e['auditUserId']) == myUid) return true;
+      if (e is! Map) continue;
+      if (_asText(e['auditUserId']) != myUid) continue;
+      final step = _asText(e['shuntingStep']);
+      // shuntingStep 和 fillStatus 一致（或者旧数据没 shuntingStep 则降级只比 userId）
+      if (step.isEmpty || step == currentFs) return true;
     }
     return false;
   }
@@ -8572,26 +8611,16 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
     }
   }
 
-  /// 默认签收组（索引全部前移一个）：
-  /// 发布模式选第一个；
-  /// 阶段0（总成）选第一个（总成→技术科）；
-  /// 阶段1（技术科）选第二个（技术科→安指）；
-  /// 阶段2（安指）按名称匹配「安指下发」，找不到则取第三个
+  /// 默认签收组：
+  /// 发布模式（noticeType=22）选第一个；
+  /// 阶段1（技术科填施修方案）选第二个；
+  /// 阶段2（安指派工，编辑责任部门/完成节点）选第三个
   Map<String, dynamic>? _defaultReceiveGroup(List<Map<String, dynamic>> rows) {
     if (rows.isEmpty) return null;
     if (!_isFillMode) return rows[0];
-    // 阶段2：按名称匹配「安指下发」，避免后端列表顺序变化导致选错
-    if (_activeFillStage == 2) {
-      for (final r in rows) {
-        final name = _receiveGroupLabel(r);
-        if (name.contains('安指') || name.contains('下发')) {
-          return r;
-        }
-      }
-      return rows.length > 2 ? rows[2] : rows.last;
-    }
-    // 阶段0 → rows[0]，阶段1 → rows[1]
-    return rows.length > _activeFillStage ? rows[_activeFillStage] : rows.last;
+    // 阶段1 → rows[1]，阶段2 → rows[2]
+    final idx = _activeFillStage;
+    return rows.length > idx ? rows[idx] : rows.last;
   }
 
   /// 选中并回写默认签收组（仅当前未选时）
@@ -8992,6 +9021,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
             'auditUserName': auditUserName,
             'shuntingType': 25,
             'status': 0,
+            'shuntingStep': _activeFillStage + 1,
             if (trainEntryCode.isNotEmpty) 'trainEntryCode': trainEntryCode,
           });
         }
@@ -9122,6 +9152,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
             'auditUserName': auditUserName,
             'shuntingType': 25,
             'status': 0,
+            'shuntingStep': 1,
             if (trainEntryCode.isNotEmpty) 'trainEntryCode': trainEntryCode,
           });
         }
@@ -9821,6 +9852,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                             : _fillPlanControllers[i],
                         minLines: 3,
                         maxLines: 6,
+                        textInputAction: TextInputAction.done,
                         style: const TextStyle(
                           fontSize: 14,
                           color: Color(0xFF0F172A),
@@ -10398,9 +10430,12 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
             backgroundColor: Colors.white,
             elevation: 1,
           ),
-          body: ListView(
-            padding: const EdgeInsets.all(12),
-            children: [
+          body: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => FocusScope.of(context).unfocus(),
+            child: ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
               _sectionCard(
                 children: [
                   Center(
@@ -10498,8 +10533,12 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                 ...rows,
               ],
               // 签收组/签收人：发布模式与回填模式都显示；回填只读时禁用编辑
-              _sectionCard(
+              Stack(
                 children: [
+                  AbsorbPointer(
+                    absorbing: _loadingSignees || _loadingReceiveGroup,
+                    child: _sectionCard(
+                      children: [
                   _selectField(
                     label: '签收组',
                     value: _isFillMode && _fillReadOnly
@@ -10776,12 +10815,18 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                       ),
                     );
                   }),
+                      ],
+                    ),
+                  ),
+                  if (_loadingSignees || _loadingReceiveGroup)
+                    _buildInlineLoadingOverlay(),
                 ],
               ),
               const SizedBox(height: 12),
             ],
           ),
-          bottomNavigationBar: SafeArea(
+        ),
+        bottomNavigationBar: SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
               child: _isFillMode

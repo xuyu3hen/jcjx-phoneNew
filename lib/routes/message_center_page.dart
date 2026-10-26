@@ -319,6 +319,43 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
   int? _shuntingReadTotal;
   late final ShuntingNoticeApi _shuntingApi;
 
+  // 查询条件
+  int? _queryType;
+  final TextEditingController _queryTrainNumCtrl = TextEditingController();
+
+  final Map<int, String> _noticeMap = {
+    0: '调车调令',
+    1: '检修计划',
+    2: '临修调令',
+    3: '机车配置签收',
+    4: '调查清单',
+    5: '机车入段调令',
+    6: '机务段下发调令',
+    7: '作业人员修改调令',
+    8: '转序调令',
+    9: '轮径修改调令',
+    10: '轮径尺寸调令',
+    11: '轮径镟削调令',
+    12: '修改派工单',
+    13: '售后修程通知单',
+    14: '放行调令',
+    15: '放行申请',
+    16: '计划排产调令',
+    17: '售后通知单',
+    18: '工人工装变更通知单',
+    19: '材料工艺变更通知单',
+    20: 'jt28提报单',
+    22: '机车入段通知书',
+    24: '填写质量见证单',
+    25: '机车检修过程故障处置单',
+  };
+
+  @override
+  void dispose() {
+    _queryTrainNumCtrl.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -333,6 +370,32 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     if (_shuntingStatus == status) return;
     setState(() {
       _shuntingStatus = status;
+      _shuntingLoading = true;
+      _shuntingLoadingMore = false;
+      _shuntingPageNum = 1;
+      _shuntingTotal = null;
+      _shuntingRows = [];
+    });
+    await _loadShuntingNotice();
+  }
+
+  Future<void> _onSearch() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _shuntingLoading = true;
+      _shuntingLoadingMore = false;
+      _shuntingPageNum = 1;
+      _shuntingTotal = null;
+      _shuntingRows = [];
+    });
+    await _loadShuntingNotice();
+  }
+
+  Future<void> _onClear() async {
+    FocusScope.of(context).unfocus();
+    _queryTrainNumCtrl.clear();
+    setState(() {
+      _queryType = null;
       _shuntingLoading = true;
       _shuntingLoadingMore = false;
       _shuntingPageNum = 1;
@@ -393,9 +456,11 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
         'auditUserName': user?.nickName ?? user?.userName ?? '',
         'auditUserId': user?.userId ?? '',
         'status': _shuntingStatus,
-        // 'type': [21],
         'pageNum': 1,
         'pageSize': _pageSize,
+        if (_queryType != null) 'shuntingType': _queryType,
+        if (_queryTrainNumCtrl.text.trim().isNotEmpty)
+          'trainNum': _queryTrainNumCtrl.text.trim(),
       };
       logger.i(queryParametrs);
       final res = await _shuntingApi.getShuntingNotice(
@@ -443,9 +508,11 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
         'auditUserName': user?.nickName ?? user?.userName ?? '',
         'auditUserId': user?.userId ?? '',
         'status': _shuntingStatus,
-        'type': [21],
         'pageNum': nextPage,
         'pageSize': _pageSize,
+        if (_queryType != null) 'shuntingType': _queryType,
+        if (_queryTrainNumCtrl.text.trim().isNotEmpty)
+          'trainNum': _queryTrainNumCtrl.text.trim(),
       };
       final res = await _shuntingApi.getShuntingNotice(
         queryParametrs: queryParametrs,
@@ -470,12 +537,6 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final message = widget.message;
-    final title = message['model'] ??
-        message['messageTitle'] ??
-        message['title'] ??
-        '消息详情';
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('消息详情'),
@@ -485,38 +546,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
         onNotification: _onScrollNotification,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Card(
-                margin: EdgeInsets.zero,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title.toString(),
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-
-                    ],
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 8),
-              _buildShuntingNoticeSection(),
-            ],
-          ),
+          padding: const EdgeInsets.all(12),
+          child: _buildShuntingNoticeSection(),
         ),
       ),
     );
@@ -536,27 +567,6 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
   }
 
   Widget _buildShuntingNoticeSection() {
-    if (_shuntingLoading) {
-      return const Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Center(child: CircularProgressIndicator()),
-        ),
-      );
-    }
-    if (_shuntingRows.isEmpty && _shuntingTotal == null) {
-      return Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text(
-            '暂无调车通知数据',
-            style: TextStyle(fontSize: 14, color: Colors.grey[600]),
-          ),
-        ),
-      );
-    }
     final totalNum = _shuntingTotal ?? 0;
     final hasMore = totalNum > _shuntingRows.length;
     final unreadText = _shuntingUnreadTotal == null
@@ -567,6 +577,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // 未读/已读切换（置顶）
         Card(
           margin: EdgeInsets.zero,
           child: Padding(
@@ -589,7 +600,125 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
           ),
         ),
         const SizedBox(height: 8),
-        if (_shuntingRows.isEmpty)
+        // 查询条件区：调令类型（下拉）+ 车号（输入框）+ 查询 + 清空
+        Container(
+          color: Colors.white,
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: Row(
+            children: [
+              // 调令类型下拉
+              Expanded(
+                flex: 4,
+                child: Container(
+                  height: 38,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFCBD5E1)),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<int?>(
+                      value: _queryType,
+                      isExpanded: true,
+                      style: const TextStyle(
+                          fontSize: 14, color: Color(0xFF0F172A)),
+                      items: [
+                        const DropdownMenuItem<int?>(
+                          value: null,
+                          child: Text('调令类型：全部'),
+                        ),
+                        ..._noticeMap.entries
+                            .map((e) => DropdownMenuItem<int?>(
+                                  value: e.key,
+                                  child: Text(
+                                    '${e.key} ${e.value}',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                )),
+                      ],
+                      onChanged: (v) {
+                        setState(() => _queryType = v);
+                      },
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              // 车号输入框
+              Expanded(
+                flex: 3,
+                child: Container(
+                  height: 38,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFCBD5E1)),
+                  ),
+                  child: TextField(
+                    controller: _queryTrainNumCtrl,
+                    style: const TextStyle(
+                        fontSize: 14, color: Color(0xFF0F172A)),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: '车号',
+                      hintStyle: TextStyle(
+                          fontSize: 14, color: Color(0xFF94A3B8)),
+                      border: InputBorder.none,
+                    ),
+                    onSubmitted: (_) => _onSearch(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              // 查询按钮
+              SizedBox(
+                height: 38,
+                child: ElevatedButton(
+                  onPressed: _onSearch,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.blue,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    elevation: 0,
+                  ),
+                  child: const Text('查询',
+                      style: TextStyle(fontSize: 14)),
+                ),
+              ),
+              const SizedBox(width: 6),
+              // 清空按钮
+              SizedBox(
+                height: 38,
+                child: TextButton(
+                  onPressed: _onClear,
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF64748B),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('清空',
+                      style: TextStyle(fontSize: 14)),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (_shuntingLoading)
+          const Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          )
+        else if (_shuntingRows.isEmpty)
           Card(
             margin: EdgeInsets.zero,
             child: Padding(
@@ -636,14 +765,35 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: () => _onViewShunting(itemMap),
+        onTap: () => _onTapViewShunting(itemMap),
         borderRadius: BorderRadius.circular(12),
         child: _shuntingNoticeCard(itemMap),
       ),
     );
   }
 
-  Future<void> _onViewShunting(Map<String, dynamic> itemMap) async {
+  /// 点击卡片/查看按钮：无论该调令类型是否有对应业务页面，
+  /// 一律先标记为已读（未读时），再进入对应处理页面（如有）；
+  /// 从业务页面退出后，统一刷新列表与已读/未读数量。
+  Future<void> _onTapViewShunting(Map<String, dynamic> itemMap) async {
+    if (_shuntingStatus == 0) {
+      await _onCompleteShunting(itemMap);
+    }
+    final navigated = await _onViewShunting(itemMap);
+    if (!navigated || !mounted) return;
+    // 从业务页面返回：重新刷新当前列表、已读/未读数量及外层消息角标
+    await _loadShuntingNotice();
+    await _loadShuntingCounts();
+    if (!mounted) return;
+    context
+        .findAncestorStateOfType<_MessageCenterPageState>()
+        ?._fetchMessageData();
+  }
+
+  /// 按调令类型进入对应的业务处理/编辑页面；
+  /// 返回 true 表示已跳转，false 表示该类型无对应页面。
+  /// 退出后的列表刷新由调用方 [_onTapViewShunting] 统一处理。
+  Future<bool> _onViewShunting(Map<String, dynamic> itemMap) async {
     final st = itemMap['shuntingType'];
     final isInvestigate = st == 4 || st == '4';
     final isAfterSaleService = st == 17 || st == '17';
@@ -656,7 +806,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     if (isFaultHandle && shuntingCode?.isNotEmpty == true) {
       // 机车检修过程故障处置单：用消息自带 code 回查完整单据，复用调令页的
       // 故障处置单展示与填写能力（只读详情，页内可点「填写」进入编辑）
-      final changed = await Navigator.of(context).push<bool>(
+      await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (context) => RepairProcessNoticePage(
             item: RepairItem(code: itemMap['trainEntryCode']?.toString()),
@@ -667,21 +817,11 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
           ),
         ),
       );
-      if (changed == true) {
-        await _loadShuntingNotice();
-        await _loadShuntingCounts();
-        if (mounted) {
-          final state = context.findAncestorStateOfType<_MessageCenterPageState>();
-          if (state != null) {
-            state._fetchMessageData();
-          }
-        }
-      }
-      return;
+      return true;
     }
 
     if (isRepairProc && shuntingCode?.isNotEmpty == true) {
-      final changed = await Navigator.of(context).push<bool>(
+      await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (context) => RepairProcessNoticeDetailPage(
             shuntingCode: shuntingCode ?? '',
@@ -689,21 +829,11 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
           ),
         ),
       );
-      if (changed == true) {
-        await _loadShuntingNotice();
-        await _loadShuntingCounts();
-        if (mounted) {
-          final state = context.findAncestorStateOfType<_MessageCenterPageState>();
-          if (state != null) {
-            state._fetchMessageData();
-          }
-        }
-      }
-      return;
+      return true;
     }
 
     if (isInvestigate && shuntingCode != null && shuntingCode.isNotEmpty) {
-      Navigator.of(context).push(
+      await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (context) => PlanListPage(
             repairItem: RepairItem(),
@@ -711,18 +841,18 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
           ),
         ),
       );
-      return;
+      return true;
     }
     if (isAfterSaleService && shuntingCode != null && shuntingCode.isNotEmpty) {
-      Navigator.of(context).push(
+      await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (context) => AfterSaleServiceNoticePage(shuntingCode: shuntingCode),
         ),
       );
-      return;
+      return true;
     }
     if (isAfterSaleFault && shuntingCode?.isNotEmpty == true) {
-      final changed = await Navigator.of(context).push(
+      await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (context) => AfterSaleFaultNoticePage(
             shuntingCode: shuntingCode ?? '',
@@ -730,20 +860,10 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
           ),
         ),
       );
-      if (changed == true) {
-        await _loadShuntingNotice();
-        await _loadShuntingCounts();
-        if (mounted) {
-          final state = context.findAncestorStateOfType<_MessageCenterPageState>();
-          if (state != null) {
-            state._fetchMessageData();
-          }
-        }
-      }
-      return;
+      return true;
     }
     if (isChangeMainNode && shuntingCode != null && shuntingCode.isNotEmpty) {
-      final changed = await Navigator.of(context).push<bool>(
+      await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (context) => ChangeMainNodeShuntingPage(
             shuntingCode: shuntingCode,
@@ -751,25 +871,18 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
           ),
         ),
       );
-      if (changed == true) {
-        await _loadShuntingNotice();
-        await _loadShuntingCounts();
-        if (mounted) {
-          final state = context.findAncestorStateOfType<_MessageCenterPageState>();
-          if (state != null) {
-            state._fetchMessageData();
-          }
-        }
-      }
-      return;
+      return true;
     }
     if (st == 0 || st == '0') {
-      Navigator.of(context).push(
+      await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (context) => const TrainShuntingPackagePage(),
         ),
       );
+      return true;
     }
+    // 该调令类型没有对应的业务处理页面
+    return false;
   }
 
   Future<void> _onCompleteShunting(Map<String, dynamic> itemMap) async {
@@ -878,6 +991,13 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     '25': '机车检修过程故障处置单',
   };
 
+  String _asText(dynamic v) {
+    if (v == null) return '';
+    final s = v.toString().trim();
+    if (s == 'null' || s == '[]' || s == '{}') return '';
+    return s;
+  }
+
   String _formatShuntingValue(String key, dynamic v) {
     final isEmpty = v == null || v.toString().trim().isEmpty;
     if (isEmpty && _shuntingAlwaysShowFields.contains(key)) return '-';
@@ -904,68 +1024,83 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
   }
 
   Widget _shuntingNoticeCard(Map<String, dynamic> map) {
-    final entries = <String, dynamic>{};
-    for (final k in map.keys) {
-      final v = map[k];
-      if (v != null && v.toString().isNotEmpty) {
-        entries[k.toString()] = v;
-      }
-    }
-    for (final k in _shuntingAlwaysShowFields) {
-      if (!entries.containsKey(k)) {
-        entries[k] = null;
-      }
-    }
-    if (entries.isEmpty) {
-      return Card(
-        margin: EdgeInsets.zero,
-        elevation: 1,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                map.toString(),
-                style: const TextStyle(fontSize: 14),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.blue,
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: () => _onViewShunting(map),
-                    child: const Text('查看'),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.green,
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: _shuntingStatus == 0
-                        ? () => _confirmCompleteShunting(map)
-                        : null,
-                    child: const Text('已读'),
-                  ),
-                ],
-              ),
-            ],
-          ),
+    final content = _asText(map['content']);
+    final status = _asText(map['status']);
+    final shuntingType = _asText(map['shuntingType']);
+    final typeName = _asText(map['typeName']);
+    final trainNum = _asText(map['trainNum']);
+    final applyUserName = _asText(map['applyUserName']);
+    final applyTime = _asText(map['applyTime']);
+    final auditUserName = _asText(map['auditUserName']);
+    final auditDeptName = _asText(map['auditDeptName']);
+    final auditTime = _asText(map['auditTime']);
+
+    final statusLabel = status == '0'
+        ? '未完成'
+        : (status == '1' ? '已完成' : status == '2' ? '已取消' : status);
+    final statusColor = status == '0'
+        ? const Color(0xFFF59E0B)
+        : (status == '1' ? const Color(0xFF10B981) : const Color(0xFFEF4444));
+    final statusBg = status == '0'
+        ? const Color(0xFFFFF7ED)
+        : (status == '1'
+            ? const Color(0xFFECFDF5)
+            : const Color(0xFFFEF2F2));
+
+    final typeLabel = _shuntingTypeLabels[shuntingType] ?? '调令';
+
+    const sectionTitleStyle = TextStyle(
+      fontSize: 12,
+      color: Color(0xFF94A3B8),
+      fontWeight: FontWeight.w600,
+      letterSpacing: 0.5,
+    );
+    const rowLabelStyle = TextStyle(
+      fontSize: 12.5,
+      color: Color(0xFF64748B),
+    );
+    const rowValueStyle = TextStyle(
+      fontSize: 12.5,
+      color: Color(0xFF0F172A),
+      fontWeight: FontWeight.w500,
+    );
+
+    Widget _kv(String label, String value) {
+      return RichText(
+        text: TextSpan(
+          children: [
+            TextSpan(text: '$label：', style: rowLabelStyle),
+            TextSpan(text: value.isEmpty ? '—' : value, style: rowValueStyle),
+          ],
         ),
       );
     }
-    final orderedKeys = <String>[];
-    for (final k in _shuntingFieldOrder) {
-      if (entries.containsKey(k)) orderedKeys.add(k);
+
+    Widget _sideSection(
+        Color barColor, String title, List<Widget> children) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 3,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: barColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(title, style: sectionTitleStyle),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ...children,
+        ],
+      );
     }
+
     return Card(
       margin: EdgeInsets.zero,
       elevation: 1,
@@ -973,76 +1108,148 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
         borderRadius: BorderRadius.circular(12),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ...orderedKeys.map<Widget>((k) {
-              final label = _shuntingFieldLabels[k] ?? k;
-              final value = _formatShuntingValue(k, entries[k]);
-              final rawVal = entries[k]?.toString() ?? '';
-              Color? valueColor;
-              if (k == 'status') {
-                if (rawVal == '0') {
-                  valueColor = Colors.orange;
-                } else if (rawVal == '1') valueColor = Colors.green;
-                else if (rawVal == '2') valueColor = Colors.red;
-              } else if (k == 'shuntingType') {
-                valueColor = Colors.blue;
-              }
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: 88,
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: Colors.grey[600],
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        value,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: valueColor ?? Colors.black87,
-                          height: 1.4,
-                          fontWeight: valueColor != null ? FontWeight.w500 : null,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }),
-            const SizedBox(height: 12),
+            // ====== 第一行：类型徽标（放大） + 状态徽标 ======
             Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    typeLabel,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF1D4ED8),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: statusBg,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    statusLabel,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: statusColor,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            // ====== 第二行：车型车号（单独一行） ======
+            Row(
+              children: [
+                const Text('车号', style: rowLabelStyle),
+                const SizedBox(width: 4),
+                Text(
+                  trainNum.isEmpty ? '—' : trainNum,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF1D4ED8),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Container(
+                  width: 1,
+                  height: 18,
+                  color: const Color(0xFFCBD5E1),
+                ),
+                const SizedBox(width: 12),
+                const Text('机型', style: rowLabelStyle),
+                const SizedBox(width: 4),
+                Text(
+                  typeName.isEmpty ? '—' : typeName,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ],
+            ),
+            // ====== 调令名称（单独一行，完整展示） ======
+            if (content.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                content,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF0F172A),
+                  height: 1.3,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+            const SizedBox(height: 10),
+
+            // ====== 发布（左） + 签收（右）并排 ======
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _sideSection(
+                    const Color(0xFF64748B),
+                    '发 布',
+                    [
+                      _kv('发布调令人', applyUserName),
+                      const SizedBox(height: 4),
+                      _kv('发布时间', applyTime),
+                    ],
+                  ),
+                ),
+                Container(
+                  width: 1,
+                  height: 50,
+                  margin: const EdgeInsets.symmetric(horizontal: 8),
+                  color: const Color(0xFFE2E8F0),
+                ),
+                Expanded(
+                  child: _sideSection(
+                    const Color(0xFF10B981),
+                    '签 收',
+                    [
+                      _kv('签收部门', auditDeptName),
+                      const SizedBox(height: 4),
+                      _kv('签收人', auditUserName),
+                      const SizedBox(height: 4),
+                      _kv('签收时间', auditTime),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // ====== 底部按钮（左对齐） ======
+            Row(
+              mainAxisAlignment: MainAxisAlignment.start,
               children: [
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.blue,
+                    backgroundColor: const Color(0xFF2563EB),
                     foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+                    minimumSize: const Size(0, 0),
                   ),
-                  onPressed: () => _onViewShunting(map),
-                  child: const Text('查看'),
-                ),
-                const SizedBox(width: 8),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: _shuntingStatus == 0
-                      ? () => _confirmCompleteShunting(map)
-                      : null,
-                  child: const Text('已读'),
+                  onPressed: () => _onTapViewShunting(map),
+                  child: const Text('查看', style: TextStyle(fontSize: 13)),
                 ),
               ],
             ),
@@ -1050,29 +1257,6 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
         ),
       ),
     );
-  }
-
-  Future<void> _confirmCompleteShunting(Map<String, dynamic> itemMap) async {
-    final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('确认已读'),
-            content: const Text('是否确认将该通知单标记为已读？'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(false),
-                child: const Text('取消'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(true),
-                child: const Text('确认'),
-              ),
-            ],
-          ),
-        ) ??
-        false;
-    if (!confirmed) return;
-    await _onCompleteShunting(itemMap);
   }
 }
 
