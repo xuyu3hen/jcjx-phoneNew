@@ -7582,13 +7582,27 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
       }
       _logger.i('[修程通知单签收组] 页面收到签收组 rows=${rows.length}');
       _logger.i('[修程通知单签收组] 签收组原始数据=$rows');
+
+      // 按流程阶段过滤签收组：只保留 step == _activeFillStage + 1 的签收组
+      // 发布模式 _activeFillStage=0 → step=1（下一阶段）
+      // 回填模式 _activeFillStage=fillStatus → step=fillStatus+1（当前阶段之后）
+      final targetStep = _activeFillStage + 1;
+      final stepFiltered = rows.where((r) {
+        final step = _parseId(r['step']) ?? _parseId(r['shuntingStep']);
+        return step == null || step == targetStep;
+      }).toList();
+      // 如果过滤后为空（接口没 step 字段等情况），兜底用原始 rows
+      final finalRows = stepFiltered.isNotEmpty ? stepFiltered : rows;
+      _logger.i(
+          '[检修过程故障处置单签收组] 按 step=$targetStep 过滤后=${finalRows.length} 个（原始=${rows.length}）');
+
       if (!mounted) return;
       setState(() {
-        _receiveGroupOptions = rows;
+        _receiveGroupOptions = finalRows;
         _loadingReceiveGroup = false;
       });
       // 自动选中默认签收组（按当前填写阶段）
-      await _applyDefaultReceiveGroupIfNeeded(rows);
+      await _applyDefaultReceiveGroupIfNeeded(finalRows);
     } catch (e) {
       _logger.w('[修程通知单签收组] 加载失败 error=$e');
       if (!mounted) return;
@@ -8448,6 +8462,170 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
     }
   }
 
+  /// 只读详情页的签收流程表格（对齐 Web 端格式）
+  /// 5 列：调令发布人 | 发布时间 | 签收部门 | 签收人 | 签收时间
+  Widget _buildShuntingNoticeFlowTable() {
+    const lineColor = Color(0xFFE5E7EB);
+    const headerBg = Color(0xFFF8FAFC);
+    const columns = <(String, double)>[
+      ('调令发布人', 72),
+      ('发布时间', 118),
+      ('签收部门', 72),
+      ('签收人', 68),
+      ('签收时间', 118),
+    ];
+
+    Widget headerCell(String title, double width) => Container(
+          width: width,
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          alignment: Alignment.centerLeft,
+          decoration: const BoxDecoration(
+            color: headerBg,
+            border: Border(right: BorderSide(color: lineColor, width: 1)),
+          ),
+          child: Text(title,
+              style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF475569))),
+        );
+
+    Widget bodyCell(String v, double width) => Container(
+          width: width,
+          constraints: const BoxConstraints(minHeight: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          alignment: Alignment.centerLeft,
+          decoration: const BoxDecoration(
+            border: Border(right: BorderSide(color: lineColor, width: 1)),
+          ),
+          child: Text(
+            v.isEmpty ? '—' : v,
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.4,
+              color: v.isEmpty
+                  ? const Color(0xFF94A3B8)
+                  : const Color(0xFF0F172A),
+            ),
+          ),
+        );
+
+    final rawList = _fillHeader['shuntingNoticeList'];
+    final notices = rawList is List
+        ? rawList.whereType<Map>().toList()
+        : const <Map>[].toList();
+
+    final allRows = <Widget>[
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < columns.length; i++)
+            headerCell(columns[i].$1, columns[i].$2),
+        ],
+      ),
+      Container(height: 1, color: lineColor),
+      if (notices.isEmpty)
+        Container(
+          width: columns.fold<double>(
+                  0, (sum, c) => sum + c.$2) +
+              4, // 右边框 + 一点余量防溢出
+          height: 48,
+          alignment: Alignment.center,
+          child: const Text('暂无签收记录',
+              style: TextStyle(fontSize: 13, color: Color(0xFF94A3B8))),
+        )
+      else
+        for (int i = 0; i < notices.length; i++) ...[
+          () {
+            final m = Map<String, dynamic>.from(notices[i]);
+            final publisher = _pickText(m, ['applyUserName', 'createdBy']);
+            final publishTime = _pickText(m, [
+              'applyTime',
+              'createDate',
+              'createdTime',
+              'startTime',
+            ]);
+            final auditDept = _pickText(m, ['auditDeptName']);
+            final auditor = _pickText(m, ['auditUserName']);
+            final auditTime = _pickText(m, [
+              'auditTime',
+              'updateDate',
+              'updatedTime',
+            ]);
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                bodyCell(publisher, columns[0].$2),
+                bodyCell(publishTime, columns[1].$2),
+                bodyCell(auditDept, columns[2].$2),
+                bodyCell(auditor, columns[3].$2),
+                bodyCell(auditTime, columns[4].$2),
+              ],
+            );
+          }(),
+          if (i < notices.length - 1)
+            Container(height: 1, color: const Color(0xFFF1F5F9)),
+        ],
+    ];
+
+    return _sectionCard(
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 4,
+              height: 16,
+              decoration: BoxDecoration(
+                color: const Color(0xFF2563EB),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Text(
+              '签收流程',
+              style: TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+            const Spacer(),
+            Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '共 ${notices.length} 条',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF1D4ED8),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Container(
+          decoration: BoxDecoration(
+            border: Border.all(color: lineColor, width: 1),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: allRows,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   /// 回填表头信息卡：机型/车号/修程修次/工序节点/排程节点/处理状态/发布时间
   Widget _buildFillHeaderInfoCard() {
     String timeText(dynamic v) {
@@ -8592,23 +8770,17 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
     setState(() {
       _activeFillStage = stage;
       _fillEditable = true;
-      // 进入编辑模式时收起所有展开的故障卡片，避免只读详情的展开内容残留
       _faultCardExpanded.clear();
-      // 重置签收组与签收人，按新阶段重新选择默认组
+      // 重置签收组与签收人，按新阶段重新加载（step 过滤依赖 _activeFillStage）
       _selectedReceiveGroup = null;
+      _receiveGroupOptions = [];
       _applyFillNoticeSignees(_fillHeader);
     });
     if (stage == 2) {
-      // 阶段2额外准备：责任部门 + 工序节点选项
       _ensureStage2Options();
     }
-    if (_receiveGroupOptions.isEmpty) {
-      // 首次进入：懒加载签收组（加载完自动选默认组）
-      _loadReceiveGroupOptions();
-    } else {
-      // 已加载过：直接按新阶段选默认组
-      _applyDefaultReceiveGroupIfNeeded(_receiveGroupOptions);
-    }
+    // 每次切阶段都重新加载签收组（不同阶段 step 不同）
+    _loadReceiveGroupOptions();
   }
 
   /// 默认签收组：
@@ -8617,10 +8789,8 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
   /// 阶段2（安指派工，编辑责任部门/完成节点）选第三个
   Map<String, dynamic>? _defaultReceiveGroup(List<Map<String, dynamic>> rows) {
     if (rows.isEmpty) return null;
-    if (!_isFillMode) return rows[0];
-    // 阶段1 → rows[1]，阶段2 → rows[2]
-    final idx = _activeFillStage;
-    return rows.length > idx ? rows[idx] : rows.last;
+    // rows 已按 step 过滤，直接取第一个
+    return rows.first;
   }
 
   /// 选中并回写默认签收组（仅当前未选时）
@@ -10532,7 +10702,10 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                 header,
                 ...rows,
               ],
-              // 签收组/签收人：发布模式与回填模式都显示；回填只读时禁用编辑
+              // 签收流程：只读详情展示完整表格（对齐 Web）；其余模式展示签收组+签收人编辑
+              if (_isFillMode && _fillReadOnly)
+                _buildShuntingNoticeFlowTable()
+              else
               Stack(
                 children: [
                   AbsorbPointer(

@@ -13,21 +13,40 @@ class WorkProgressPage extends StatefulWidget {
 class _WorkProgressPageState extends State<WorkProgressPage> {
   var logger = AppLogger.logger;
 
-  // 部门进度数据
   List<DeptProgress> deptProgressList = [];
-
-  // 是否正在加载部门进度
   bool _isLoadingDeptProgress = false;
 
-  // 用于追踪部门进度展开状态
-  final Map<int, bool> _deptExpansionStates = {};
+  /// 所有主节点名称（跨部门取并集，按首次出现顺序）
+  final List<String> _mainNodeNames = [];
 
+  /// PageController：让顶部 tab 与 PageView 联动
+  late final PageController _pageController;
+
+  int _currentPage = 0;
 
   @override
   void initState() {
     super.initState();
-  
+    _pageController = PageController();
     getWorkProgress();
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _extractMainNodeNames() {
+    final seen = <String>{};
+    for (final dept in deptProgressList) {
+      for (final node in dept.repairMainNodeProgressList ?? const []) {
+        final name = node.repairMainNodeName;
+        if (name != null && name.isNotEmpty && seen.add(name)) {
+          _mainNodeNames.add(name);
+        }
+      }
+    }
   }
 
   void getWorkProgress() async {
@@ -37,15 +56,14 @@ class _WorkProgressPageState extends State<WorkProgressPage> {
       });
       logger.i(widget.trainInfo.toString());
       Map<String, dynamic> queryParametrs = {};
-      queryParametrs['deptIdList'] = [230,231,232,233,234,235,236,237];
+      queryParametrs['deptIdList'] = [230, 231, 232, 233, 234, 235, 236, 237];
       queryParametrs['repairProcCode'] = widget.trainInfo?['repairProcCode'];
       queryParametrs['trainEntryCode'] = widget.trainInfo?['code'];
       queryParametrs['trainNum'] = widget.trainInfo?['trainNum'];
       queryParametrs['typeCode'] = widget.trainInfo?['typeCode'];
       queryParametrs['workShop'] = true;
       var r = await ProductApi().getWorkProgress(queryParametrs: queryParametrs);
-      
-      // 解析返回的数据
+
       if (r != null && r is List) {
         List<DeptProgress> deptList = [];
         for (var item in r) {
@@ -57,9 +75,15 @@ class _WorkProgressPageState extends State<WorkProgressPage> {
             }
           }
         }
+        _mainNodeNames.clear();
+        deptProgressList = deptList;
+        _extractMainNodeNames();
+        _currentPage = 0;
+        if (_pageController.hasClients) {
+          _pageController.jumpToPage(0);
+        }
         if (mounted) {
           setState(() {
-            deptProgressList = deptList;
             _isLoadingDeptProgress = false;
           });
         }
@@ -80,331 +104,695 @@ class _WorkProgressPageState extends State<WorkProgressPage> {
     }
   }
 
-  // 刷新数据
   Future<void> _refreshData() async {
     getWorkProgress();
+  }
+
+  String? get _currentMainNode =>
+      (_currentPage >= 0 && _currentPage < _mainNodeNames.length)
+          ? _mainNodeNames[_currentPage]
+          : null;
+
+  RepairMainNodeProgress? _findNode(DeptProgress dept) {
+    final name = _currentMainNode;
+    if (name == null) return null;
+    try {
+      return dept.repairMainNodeProgressList?.firstWhere(
+        (n) => n.repairMainNodeName == name,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: const Color(0xFFF4F6FA),
       appBar: AppBar(
         title: const Text('作业进度'),
         backgroundColor: Colors.white,
-        elevation: 1,
+        foregroundColor: const Color(0xFF0F172A),
+        elevation: 0,
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: _refreshData,
+            onPressed: _isLoadingDeptProgress ? null : _refreshData,
             tooltip: '刷新',
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _refreshData,
-        child: _buildContent(),
-      ),
+      body: _buildBody(),
     );
   }
 
-  // 构建内容
-  Widget _buildContent() {
-    if (_isLoadingDeptProgress) {
+  Widget _buildBody() {
+    if (_isLoadingDeptProgress && deptProgressList.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-
-    if (deptProgressList.isEmpty) {
+    if (deptProgressList.isEmpty || _mainNodeNames.isEmpty) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.inbox_outlined,
-              size: 64,
-              color: Colors.grey[400],
-            ),
-            const SizedBox(height: 16),
+            Icon(Icons.inbox_outlined, size: 56, color: Colors.grey[400]),
+            const SizedBox(height: 12),
             Text(
-              '暂无部门进度数据',
-              style: TextStyle(
-                fontSize: 16,
-                color: Colors.grey[600],
-              ),
+              '暂无作业进度数据',
+              style: TextStyle(fontSize: 15, color: Colors.grey[600]),
             ),
           ],
         ),
       );
     }
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(0, 0, 0, 8),
-          child: Text(
-            '部门进度',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Colors.grey[800],
-            ),
+        _buildNodeTabs(),
+        Expanded(
+          child: PageView.builder(
+            controller: _pageController,
+            onPageChanged: (i) => setState(() => _currentPage = i),
+            itemCount: _mainNodeNames.length,
+            itemBuilder: (context, pageIndex) {
+              return _buildDeptList();
+            },
           ),
         ),
-        ...deptProgressList.asMap().entries.map((entry) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: _buildDeptProgressCard(entry.value, entry.key),
-          );
-        }).toList(),
       ],
     );
   }
 
-
-  // 构建部门进度卡片
-  Widget _buildDeptProgressCard(DeptProgress dept, int index) {
-    bool isExpanded = _deptExpansionStates[index] ?? false;
-
-    return Card(
-      elevation: 2,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+  /// 顶部主节点横向切换栏（当前页高亮，点击切页，与 PageView 双向联动）
+  Widget _buildNodeTabs() {
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: SizedBox(
+        height: 36,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          itemCount: _mainNodeNames.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 8),
+          itemBuilder: (context, index) {
+            final name = _mainNodeNames[index];
+            final selected = index == _currentPage;
+            return GestureDetector(
+              onTap: () {
+                _pageController.animateToPage(
+                  index,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOut,
+                );
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? const Color(0xFF2563EB)
+                      : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: selected
+                        ? const Color(0xFF2563EB)
+                        : const Color(0xFFE2E8F0),
+                  ),
+                  boxShadow: selected
+                      ? [
+                          BoxShadow(
+                            color: const Color(0xFF2563EB).withOpacity(0.35),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Text(
+                  name,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight:
+                        selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? Colors.white : const Color(0xFF475569),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
       ),
+    );
+  }
+
+  Widget _buildDeptList() {
+    return RefreshIndicator(
+      onRefresh: _refreshData,
+      child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+        itemCount: deptProgressList.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        itemBuilder: (context, index) {
+          final dept = deptProgressList[index];
+          return _buildDeptCard(dept);
+        },
+      ),
+    );
+  }
+
+  Widget _buildDeptCard(DeptProgress dept) {
+    final node = _findNode(dept);
+    final totalArr = node == null
+        ? null
+        : (node.totalSelfInspectionCount ?? 0) +
+            (node.totalMutualInspectionCount ?? 0) +
+            (node.totalJt28Count ?? 0);
+    final completeArr = node == null
+        ? null
+        : (node.completeSelfInspectionCount ?? 0) +
+            (node.completeMutualInspectionCount ?? 0) +
+            (node.completeJt28Count ?? 0);
+    final allDone = node != null &&
+        totalArr != null &&
+        totalArr > 0 &&
+        completeArr == totalArr;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 部门标题栏
-          InkWell(
-            onTap: () {
-              setState(() {
-                _deptExpansionStates[index] = !isExpanded;
-              });
-            },
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Colors.green[400]!, Colors.green[600]!],
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
+          // 部门头（左侧彩色竖条 + 部门名 + 合计）
+          IntrinsicHeight(
+            child: Row(
+              children: [
+                Container(
+                  width: 4,
+                  color: allDone
+                      ? const Color(0xFF10B981)
+                      : const Color(0xFF2563EB),
                 ),
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(12),
-                ),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.business,
-                    color: Colors.white,
-                    size: 24,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    child: Row(
                       children: [
-                        Text(
-                          dept.deptName ?? '未知部门',
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
+                        Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: allDone
+                                ? const Color(0xFFECFDF5)
+                                : const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Icon(
+                            Icons.business_outlined,
+                            size: 16,
+                            color: allDone
+                                ? const Color(0xFF059669)
+                                : const Color(0xFF2563EB),
                           ),
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            dept.deptName ?? '未知部门',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                        ),
+                        if (node == null)
+                          const Text(
+                            '未安排',
+                            style: TextStyle(
+                                fontSize: 12, color: Color(0xFF94A3B8)),
+                          )
+                        else ...[
+                          Text(
+                            '$completeArr/$totalArr',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: allDone
+                                  ? const Color(0xFF059669)
+                                  : const Color(0xFF64748B),
+                            ),
+                          ),
+                          if (allDone) ...[
+                            const SizedBox(width: 4),
+                            const Icon(Icons.check_circle,
+                                size: 16, color: Color(0xFF10B981)),
+                          ],
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(
+            height: 1,
+            thickness: 1,
+            color: Color(0xFFF1F5F9),
+          ),
+          // 三种进度（每行可点击）
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+            child: node == null
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Center(
+                      child: Text(
+                        '该主节点暂无安排',
+                        style:
+                            TextStyle(fontSize: 13, color: Color(0xFF94A3B8)),
+                      ),
+                    ),
+                  )
+                : Column(
+                    children: [
+                      _buildClickableProgressTile(
+                        dept: dept,
+                        node: node,
+                        kind: _ProgressKind.self,
+                      ),
+                      const SizedBox(height: 6),
+                      _buildClickableProgressTile(
+                        dept: dept,
+                        node: node,
+                        kind: _ProgressKind.mutual,
+                      ),
+                      const SizedBox(height: 6),
+                      _buildClickableProgressTile(
+                        dept: dept,
+                        node: node,
+                        kind: _ProgressKind.jt28,
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildClickableProgressTile({
+    required DeptProgress dept,
+    required RepairMainNodeProgress node,
+    required _ProgressKind kind,
+  }) {
+    final meta = _kindMeta(kind);
+    final complete = meta.completeOf(node);
+    final total = meta.totalOf(node);
+    final pct = total > 0 ? complete / total : 0.0;
+    final done = total > 0 && complete == total;
+    final color = done ? const Color(0xFF10B981) : meta.color;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: total == 0 ? null : () => _showProgressDetail(dept, node, kind),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFEEF2F7)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Icon(meta.icon, size: 14, color: color),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
                         Text(
-                          '${dept.repairMainNodeProgressList?.length ?? 0} 个主节点',
+                          meta.label,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '${(pct * 100).toStringAsFixed(0)}%',
                           style: TextStyle(
-                            fontSize: 14,
-                            color: Colors.white.withOpacity(0.9),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: color,
                           ),
                         ),
                       ],
                     ),
+                    const SizedBox(height: 4),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: LinearProgressIndicator(
+                        value: pct,
+                        backgroundColor: const Color(0xFFE2E8F0),
+                        valueColor: AlwaysStoppedAnimation<Color>(color),
+                        minHeight: 5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    total == 0 ? '—' : '$complete/$total',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: color,
+                    ),
                   ),
-                  Icon(
-                    isExpanded ? Icons.expand_less : Icons.expand_more,
-                    color: Colors.white,
-                  ),
+                  if (total > 0)
+                    const Icon(Icons.chevron_right,
+                        size: 16, color: Color(0xFF94A3B8)),
                 ],
               ),
-            ),
+            ],
           ),
-          // 展开的主节点列表
-          if (isExpanded && dept.repairMainNodeProgressList != null)
-            ...dept.repairMainNodeProgressList!.map((node) => _buildMainNodeItem(node)).toList(),
-        ],
+        ),
       ),
     );
   }
 
-  // 构建主节点项
-  Widget _buildMainNodeItem(RepairMainNodeProgress node) {
-    // 自检进度
-    int selfComplete = node.completeSelfInspectionCount ?? 0;
-    int selfTotal = node.totalSelfInspectionCount ?? 0;
-    double selfProgress = selfTotal > 0 ? selfComplete / selfTotal : 0.0;
+  void _showProgressDetail(
+    DeptProgress dept,
+    RepairMainNodeProgress node,
+    _ProgressKind kind,
+  ) {
+    final meta = _kindMeta(kind);
+    final complete = meta.completeOf(node);
+    final total = meta.totalOf(node);
+    final pct = total > 0 ? complete / total : 0.0;
+    final done = total > 0 && complete == total;
+    final color = done ? const Color(0xFF10B981) : meta.color;
 
-    // 互检进度
-    int mutualComplete = node.completeMutualInspectionCount ?? 0;
-    int mutualTotal = node.totalMutualInspectionCount ?? 0;
-    double mutualProgress = mutualTotal > 0 ? mutualComplete / mutualTotal : 0.0;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: const [
+              BoxShadow(
+                color: Colors.black12,
+                blurRadius: 20,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE2E8F0),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: color.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(meta.icon, size: 20, color: color),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${dept.deptName ?? ''} · ${meta.label}',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            node.repairMainNodeName ?? '',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                      icon: const Icon(Icons.close,
+                          size: 20, color: Color(0xFF94A3B8)),
+                      style: IconButton.styleFrom(
+                        backgroundColor: const Color(0xFFF1F5F9),
+                        minimumSize: const Size(32, 32),
+                        padding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Center(
+                  child: SizedBox(
+                    width: 140,
+                    height: 140,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        SizedBox(
+                          width: 140,
+                          height: 140,
+                          child: CircularProgressIndicator(
+                            value: pct,
+                            backgroundColor: const Color(0xFFE2E8F0),
+                            valueColor: AlwaysStoppedAnimation<Color>(color),
+                            strokeWidth: 10,
+                          ),
+                        ),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${(pct * 100).toStringAsFixed(0)}%',
+                              style: TextStyle(
+                                fontSize: 26,
+                                fontWeight: FontWeight.w700,
+                                color: color,
+                              ),
+                            ),
+                            const Text(
+                              '完成率',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildStatBox(
+                        label: '已完成',
+                        value: '$complete',
+                        color: const Color(0xFF10B981),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _buildStatBox(
+                        label: '总数',
+                        value: '$total',
+                        color: const Color(0xFF2563EB),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _buildStatBox(
+                        label: '待完成',
+                        value: '${total - complete}',
+                        color: const Color(0xFFF59E0B),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                SizedBox(
+                  width: double.infinity,
+                  height: 44,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: color,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      elevation: 0,
+                    ),
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                    child: const Text('知道了',
+                        style: TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.w600)),
+                  ),
+                ),
+                if (total - complete > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Center(
+                      child: Text(
+                        '当前接口仅返回计数，待完成明细（具体哪个工序/哪条记录）需后端提供后可对接',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.grey[500],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 
-    // 机统28进度
-    int jt28Complete = node.completeJt28Count ?? 0;
-    int jt28Total = node.totalJt28Count ?? 0;
-    double jt28Progress = jt28Total > 0 ? jt28Complete / jt28Total : 0.0;
-
+  Widget _buildStatBox({
+    required String label,
+    required String value,
+    required Color color,
+  }) {
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: BoxDecoration(
-        color: Colors.grey[50],
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.grey[200]!),
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 主节点名称
           Text(
-            node.repairMainNodeName ?? '未知主节点',
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
+            value,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              color: color,
             ),
           ),
-          const SizedBox(height: 16),
-          // 自检进度
-          if (selfTotal > 0) ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.check_circle_outline, size: 16, color: Colors.blue[700]),
-                    const SizedBox(width: 4),
-                    const Text(
-                      '自检',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-                Text(
-                  '$selfComplete/$selfTotal',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.blue[700],
-                  ),
-                ),
-              ],
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11,
+              color: Color(0xFF64748B),
             ),
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: selfProgress,
-                backgroundColor: Colors.grey[200],
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  selfProgress == 1.0 ? Colors.green : Colors.blue,
-                ),
-                minHeight: 6,
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-          // 互检进度
-          if (mutualTotal > 0) ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.people_outline, size: 16, color: Colors.orange[700]),
-                    const SizedBox(width: 4),
-                    const Text(
-                      '互检',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-                Text(
-                  '$mutualComplete/$mutualTotal',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.orange[700],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: mutualProgress,
-                backgroundColor: Colors.grey[200],
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  mutualProgress == 1.0 ? Colors.green : Colors.orange,
-                ),
-                minHeight: 6,
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-          // 机统28进度
-          if (jt28Total > 0) ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.build_outlined, size: 16, color: Colors.purple[700]),
-                    const SizedBox(width: 4),
-                    const Text(
-                      '机统28',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-                Text(
-                  '$jt28Complete/$jt28Total',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.purple[700],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: jt28Progress,
-                backgroundColor: Colors.grey[200],
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  jt28Progress == 1.0 ? Colors.green : Colors.purple,
-                ),
-                minHeight: 6,
-              ),
-            ),
-          ],
+          ),
         ],
       ),
     );
   }
-
 }
 
+enum _ProgressKind { self, mutual, jt28 }
+
+class _ProgressKindMeta {
+  final String label;
+  final IconData icon;
+  final Color color;
+  final int Function(RepairMainNodeProgress) completeOf;
+  final int Function(RepairMainNodeProgress) totalOf;
+  const _ProgressKindMeta({
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.completeOf,
+    required this.totalOf,
+  });
+}
+
+_ProgressKindMeta _kindMeta(_ProgressKind k) {
+  switch (k) {
+    case _ProgressKind.self:
+      return _ProgressKindMeta(
+        label: '自检',
+        icon: Icons.check_circle_outline,
+        color: const Color(0xFF2563EB),
+        completeOf: (n) => n.completeSelfInspectionCount ?? 0,
+        totalOf: (n) => n.totalSelfInspectionCount ?? 0,
+      );
+    case _ProgressKind.mutual:
+      return _ProgressKindMeta(
+        label: '互检',
+        icon: Icons.people_outline,
+        color: const Color(0xFFF59E0B),
+        completeOf: (n) => n.completeMutualInspectionCount ?? 0,
+        totalOf: (n) => n.totalMutualInspectionCount ?? 0,
+      );
+    case _ProgressKind.jt28:
+      return _ProgressKindMeta(
+        label: '机统28',
+        icon: Icons.build_outlined,
+        color: const Color(0xFF8B5CF6),
+        completeOf: (n) => n.completeJt28Count ?? 0,
+        totalOf: (n) => n.totalJt28Count ?? 0,
+      );
+  }
+}

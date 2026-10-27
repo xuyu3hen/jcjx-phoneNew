@@ -355,10 +355,21 @@ class _NormalMainPageState extends State<NormalMainPage> {
       child: Column(
         children: [
           const SizedBox(height: 30),
-          const ListTile(
-            title: Text('检修进度',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '检修进度',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+            ),
           ),
+          const SizedBox(height: 8),
           _buildFeatureRows(visibleWidgets),
           const Divider(height: 10, indent: 10, endIndent: 10),
         ],
