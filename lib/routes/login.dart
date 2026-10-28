@@ -199,202 +199,250 @@ class _LoginRouteState extends State<LoginRoute> {
 
   @override
   Widget build(BuildContext context) {
-    // UserModel usermodel = Provider.of<UserModel>(context, listen: false);
     return Scaffold(
       body: Stack(
         children: [
           // 背景图片
           Positioned.fill(
             child: Image.asset(
-              'assets/login1.png',
+              'assets/login2.png',
               fit: BoxFit.cover,
             ),
           ),
-          // 登录表单
-          Padding(
-            padding: const EdgeInsets.only(top: 100.0),
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  child: Form(
-                    key: _formKey,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        TextFormField(
-                          controller: _unameController,
-                          decoration: InputDecoration(
-                            labelText: '请输入用户名',
-                            hintText: '请输入用户名',
-                            prefixIcon: const Icon(Icons.person),
-                            filled: true,
-                            fillColor: Colors.white.withOpacity(0.8),
-                          ),
-                          validator: (v) {
-                            return v == null || v.trim().isNotEmpty
-                                ? null
-                                : '用户名不能为空';
-                          },
-                          autofocus: _nameAutoFouce,
-                        ),
-                        const SizedBox(height: 16),
-                        TextFormField(
-                          controller: _pwdController,
-                          autofocus: !_nameAutoFouce,
-                          decoration: InputDecoration(
-                            labelText: '密码',
-                            hintText: '密码',
-                            prefixIcon: const Icon(Icons.lock),
-                            suffixIcon: IconButton(
-                              icon: Icon(pwdShow
-                                  ? Icons.visibility_off
-                                  : Icons.visibility),
-                              onPressed: () {
-                                setState(() {
-                                  pwdShow = !pwdShow;
-                                });
-                              },
-                            ),
-                            filled: true,
-                            fillColor: Colors.white.withOpacity(0.8),
-                          ),
-                          obscureText: !pwdShow,
-                          validator: (v) {
-                            return v == null || v.trim().isNotEmpty
-                                ? null
-                                : '密码不能为空！';
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 25),
-                          child: ConstrainedBox(
-                            constraints:
-                                const BoxConstraints.expand(height: 55.0),
-                            child: ElevatedButton(
-                              onPressed: _loginIn,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF1E5EB7),
-                                foregroundColor: Colors.white,
-                                elevation: 3,
-                                shadowColor: Colors.black26,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
+          // 主体：表单可滚动 + 离线模式固定底部，键盘弹出时表单自动上推
+          SafeArea(
+            child: Column(
+              children: [
+                // 表单区（可滚动，键盘弹出时自动避让）
+                Expanded(
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.only(
+                        top: 240, left: 28, right: 28),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 440),
+                        child: Form(
+                          key: _formKey,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              TextFormField(
+                                controller: _unameController,
+                                decoration: _inputDeco(
+                                  label: '用户名',
+                                  hint: '请输入用户名',
+                                  icon: Icons.person_rounded,
+                                ),
+                                validator: (v) =>
+                                    v == null || v.trim().isNotEmpty
+                                        ? null
+                                        : '用户名不能为空',
+                                autofocus: _nameAutoFouce,
+                              ),
+                              const SizedBox(height: 18),
+                              TextFormField(
+                                controller: _pwdController,
+                                autofocus: !_nameAutoFouce,
+                                decoration: _inputDeco(
+                                  label: '密码',
+                                  hint: '请输入密码',
+                                  icon: Icons.lock_rounded,
+                                  suffix: IconButton(
+                                    icon: Icon(pwdShow
+                                        ? Icons.visibility_off_rounded
+                                        : Icons.visibility_rounded),
+                                    onPressed: () {
+                                      setState(() {
+                                        pwdShow = !pwdShow;
+                                      });
+                                    },
+                                  ),
+                                ),
+                                obscureText: !pwdShow,
+                                validator: (v) =>
+                                    v == null || v.trim().isNotEmpty
+                                        ? null
+                                        : '密码不能为空',
+                              ),
+                              const SizedBox(height: 32),
+                              // 登录按钮：与输入框同宽（都在 ConstrainedBox maxWidth:440 内）
+                              SizedBox(
+                                width: double.infinity,
+                                height: 50,
+                                child: ElevatedButton(
+                                  onPressed: _loginIn,
+                                  style: ElevatedButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    padding: EdgeInsets.zero,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  child: Ink(
+                                    width: double.infinity,
+                                    height: double.infinity,
+                                    decoration: const BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.centerLeft,
+                                        end: Alignment.centerRight,
+                                        colors: [
+                                          Color(0xFF2C5F9E),
+                                          Color(0xFF3A7BC4),
+                                          Color(0xFF6BA9E8),
+                                        ],
+                                      ),
+                                      borderRadius: BorderRadius.all(
+                                        Radius.circular(12),
+                                      ),
+                                    ),
+                                    child: const Center(
+                                      child: Text(
+                                        '登  录',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: 2,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
-                              child: const Text(
-                                '登录',
-                                style: TextStyle(
-                                  fontSize: 17,
+                              const SizedBox(height: 16),
+                              TextButton(
+                                onPressed: _showHistoryLoginSheet,
+                                child: const Text(
+                                  '历史账号',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: Color(0xFF1E5EB7),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                // 离线模式：最底部（键盘弹出时不会被推走）
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: _gotoOfflineMode,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.85),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFDBEAFE)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(9),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.cloud_off_rounded,
+                              size: 24,
+                              color: Color(0xFF3B82F6),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '离线模式',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF0F172A),
+                                  ),
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  '未登录或无网络也可提报',
+                                  style: TextStyle(
+                                      fontSize: 11,
+                                      color: Color(0xFF64748B)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if ((_pendingCount ?? 0) > 0)
+                            Container(
+                              margin: const EdgeInsets.only(right: 6),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: Colors.orange,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                '待同步 $_pendingCount',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Center(
-                          child: TextButton(
-                            onPressed: _showHistoryLoginSheet,
-                            child: const Text('历史账号'),
-                          ),
-                        ),
-                        // 离线模式入口：放在页面底部远离登录按钮，避免误触
-                        const SizedBox(height: 90),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: _gotoOfflineMode,
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(14),
-                              gradient: LinearGradient(
-                                colors: [
-                                  Colors.lightBlue.shade50,
-                                  Colors.lightBlue.shade100.withOpacity(0.6),
-                                ],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                              ),
-                              border: Border.all(color: Colors.lightBlue.shade200),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.04),
-                                  blurRadius: 6,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Icon(
-                                    Icons.cloud_off_rounded,
-                                    size: 28,
-                                    color: Colors.lightBlue.shade400,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                const Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        '离线模式',
-                                        style: TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      SizedBox(height: 2),
-                                      Text(
-                                        '未登录/无网络也可提报，联网后自动同步',
-                                        style: TextStyle(
-                                            fontSize: 11,
-                                            color: Colors.black54),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if ((_pendingCount ?? 0) > 0)
-                                  Container(
-                                    margin: const EdgeInsets.only(right: 6),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: Colors.orange,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      '待同步 $_pendingCount',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                Icon(Icons.chevron_right,
-                                    color: Colors.grey.shade400, size: 22),
-                              ],
-                            ),
-                          ),
-                        )
-                      ],
+                          const Icon(Icons.chevron_right,
+                              color: Color(0xFFCBD5E1), size: 22),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// 统一的输入框样式
+  InputDecoration _inputDeco({
+    required String label,
+    required String hint,
+    required IconData icon,
+    Widget? suffix,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      labelStyle: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+      hintText: hint,
+      hintStyle: const TextStyle(fontSize: 14, color: Color(0xFF94A3B8)),
+      prefixIcon: Icon(icon, size: 20, color: const Color(0xFF64748B)),
+      suffixIcon: suffix,
+      filled: true,
+      fillColor: Colors.white.withOpacity(0.85),
+      contentPadding:
+          const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Color(0xFF1E5EB7), width: 1.5),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Colors.redAccent),
       ),
     );
   }

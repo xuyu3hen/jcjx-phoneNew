@@ -773,7 +773,10 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
   /// 一律先标记为已读（未读时），再进入对应处理页面（如有）；
   /// 从业务页面退出后，统一刷新列表与已读/未读数量。
   Future<void> _onTapViewShunting(Map<String, dynamic> itemMap) async {
-    if (_shuntingStatus == 0) {
+    final st = itemMap['shuntingType'];
+    final needsCompletion =
+        st == 25 || st == '25' || st == 13 || st == '13';
+    if (_shuntingStatus == 0 && !needsCompletion) {
       await _onCompleteShunting(itemMap);
     }
     final navigated = await _onViewShunting(itemMap);
@@ -803,6 +806,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     if (isFaultHandle && shuntingCode?.isNotEmpty == true) {
       // 机车检修过程故障处置单：用消息自带 code 回查完整单据，复用调令页的
       // 故障处置单展示与填写能力（只读详情，页内可点「填写」进入编辑）
+      // 提交发送成功后，RepairProcessNoticePage 会自动调 updateShuntingNotice
+      // 把这条消息置 status=1（已读），不再需要在"查看"时提前标记。
       await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (context) => RepairProcessNoticePage(
@@ -811,6 +816,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
             noticeType: 22,
             fillNoticeCode: shuntingCode,
             fillReadOnly: true,
+            markReadAfterSubmit: true,
           ),
         ),
       );

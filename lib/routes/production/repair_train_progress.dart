@@ -4791,6 +4791,10 @@ class RepairProcessNoticePage extends StatefulWidget {
   /// 仅 fillReadOnly=true 但 forceReadOnly=false 时（消息中心），底部仍显示「填写」按钮允许进入编辑
   final bool forceReadOnly;
 
+  /// 提交发送成功后，是否自动调 updateShuntingNotice 把消息中心那条记录标记为已读。
+  /// true 时从 [noticeCandidates.first] 取原始记录 id + 置 status=1。
+  final bool markReadAfterSubmit;
+
   const RepairProcessNoticePage({
     super.key,
     required this.item,
@@ -4799,6 +4803,7 @@ class RepairProcessNoticePage extends StatefulWidget {
     this.fillNoticeCode,
     this.fillReadOnly = false,
     this.forceReadOnly = false,
+    this.markReadAfterSubmit = false,
   });
 
   @override
@@ -4860,6 +4865,9 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
 
   /// 阶段1（技术科）施修方案输入控制器：写入 maintenanceNotice
   final Map<int, TextEditingController> _fillPlanControllers = {};
+
+  /// 阶段1（技术科）每行选中的风险等级文本（从 tech_risk_level 字典查询）
+  final Map<int, String> _fillRiskLevelText = {};
 
   /// 阶段2（安指）每行选中：责任部门/工序节点/排程节点的 code、name（UI展示与校验用）
   final Map<int, Map<String, String>> _fillStage2Sel = {};
@@ -6359,6 +6367,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
         if (!mounted) return;
         _fillSchemeControllers.clear();
         _fillPlanControllers.clear();
+        _fillRiskLevelText.clear();
         for (int i = 0; i < list.length; i++) {
           _fillSchemeControllers[i] = TextEditingController(
             text: _suggestedRepairSchemeLabel(list[i]),
@@ -6366,6 +6375,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
           _fillPlanControllers[i] = TextEditingController(
             text: _pickFromItem(list[i], ['maintenanceNotice']),
           );
+          _fillRiskLevelText[i] = _riskLevelLabel(list[i]);
         }
         setState(() {
           _jt28Options = list;
@@ -6481,6 +6491,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
         c.dispose();
       }
       _fillPlanControllers.clear();
+      _fillRiskLevelText.clear();
       for (int i = 0; i < detailRows.length; i++) {
         _fillSchemeControllers[i] = TextEditingController(
           text: _suggestedRepairSchemeLabel(detailRows[i]),
@@ -6488,6 +6499,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
         _fillPlanControllers[i] = TextEditingController(
           text: _pickFromItem(detailRows[i], ['maintenanceNotice']),
         );
+        _fillRiskLevelText[i] = _riskLevelLabel(detailRows[i]);
       }
       // 加载映射：嵌套对象 → vjtWebSearch（与 Web 展示逻辑一致），再重建选中值
       _syncStage2VjtFromDetail(detailRows);
@@ -8582,7 +8594,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
             ),
             const SizedBox(width: 8),
             const Text(
-              '签收流程',
+              '签收情况',
               style: TextStyle(
                   fontSize: 16, fontWeight: FontWeight.w600),
             ),
@@ -9230,6 +9242,18 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
       if (!mounted) return;
       if (success) {
         showToast(send ? '发送成功' : '保存成功');
+        // 只有发送（send=true）才算完成。消息中心入口传了 markReadAfterSubmit=true，
+        // 这里自动调 updateShuntingNotice 把那条记录置 status=1（已读）。
+        if (send && widget.markReadAfterSubmit && widget.noticeCandidates.isNotEmpty) {
+          try {
+            final noticeMap = Map<String, dynamic>.from(widget.noticeCandidates.first);
+            noticeMap['status'] = 1;
+            await ProductApi().updateShuntingNotice([noticeMap]);
+            _logger.i('[故障处置单] 发送成功，已标记消息中心记录为已读');
+          } catch (e) {
+            _logger.w('[故障处置单] 标记已读失败（不影响主流程）: $e');
+          }
+        }
         Navigator.of(context).pop(true);
       } else {
         showToast(
@@ -10021,6 +10045,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                         minLines: 3,
                         maxLines: 6,
                         textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => FocusScope.of(context).unfocus(),
                         style: const TextStyle(
                           fontSize: 14,
                           color: Color(0xFF0F172A),
@@ -10050,7 +10075,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                           ),
                         ),
                       ),
-                      flex: _activeFillStage == 1 ? 1.1 : 2.2,
+                      flex: 2.2,
                       align: Alignment.centerLeft,
                     ),
                   ] else
@@ -10619,48 +10644,6 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                       ),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      const SizedBox(width: 4),
-                      Container(
-                        width: 4,
-                        height: 14,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF2563EB),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Text(
-                        '故障明细',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF0F172A),
-                        ),
-                      ),
-                      const Spacer(),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFEFF6FF),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '共 ${_jt28Options.length} 条',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: Color(0xFF1D4ED8),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
                 ],
               ),
               // 机型/车号等信息卡：发布模式显示基本信息卡，回填只读显示完整信息卡
@@ -10692,7 +10675,30 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                 ..._buildStage2Cards(),
               ] else if ((_isFillMode && _fillReadOnly) || (!_isFillMode && widget.noticeType == 22)) ...[
                 // 回填模式只读 或 发布模式（noticeType=22）：完整 13 列横向表格（对齐 Web 施修明细）
-                readOnlyFullTable(),
+                _sectionCard(
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 4,
+                          height: 16,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          '施修明细',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    readOnlyFullTable(),
+                  ],
+                ),
               ] else ...[
                 // 阶段0/1填写模式：带展开折叠的表头+行
                 header,
