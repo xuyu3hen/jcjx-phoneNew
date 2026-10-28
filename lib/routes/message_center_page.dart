@@ -251,8 +251,6 @@ class _MessageCenterPageState extends State<MessageCenterPage> {
                                                   fontWeight: FontWeight.w500,
                                                   fontSize: 15,
                                                 ),
-                                                maxLines: 2,
-                                                overflow: TextOverflow.ellipsis,
                                               ),
                                               if (number
                                                   .toString()
@@ -632,8 +630,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                             .map((e) => DropdownMenuItem<int?>(
                                   value: e.key,
                                   child: Text(
-                                    '${e.key} ${e.value}',
-                                    overflow: TextOverflow.ellipsis,
+                                    e.value,
                                   ),
                                 )),
                       ],
@@ -1066,13 +1063,18 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     );
 
     Widget _kv(String label, String value) {
-      return RichText(
-        text: TextSpan(
-          children: [
-            TextSpan(text: '$label：', style: rowLabelStyle),
-            TextSpan(text: value.isEmpty ? '—' : value, style: rowValueStyle),
-          ],
-        ),
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$label：', style: rowLabelStyle),
+          const SizedBox(width: 2),
+          Expanded(
+            child: Text(
+              value.isEmpty ? '—' : value,
+              style: rowValueStyle,
+            ),
+          ),
+        ],
       );
     }
 
@@ -1193,8 +1195,6 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                   color: Color(0xFF0F172A),
                   height: 1.3,
                 ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
               ),
             ],
             const SizedBox(height: 10),

@@ -8500,13 +8500,11 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
             border: Border(right: BorderSide(color: lineColor, width: 1)),
           ),
           child: Text(
-            v.isEmpty ? '—' : v,
-            style: TextStyle(
+            v,
+            style: const TextStyle(
               fontSize: 12.5,
               height: 1.4,
-              color: v.isEmpty
-                  ? const Color(0xFF94A3B8)
-                  : const Color(0xFF0F172A),
+              color: Color(0xFF0F172A),
             ),
           ),
         );
@@ -8548,11 +8546,11 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
             ]);
             final auditDept = _pickText(m, ['auditDeptName']);
             final auditor = _pickText(m, ['auditUserName']);
-            final auditTime = _pickText(m, [
-              'auditTime',
-              'updateDate',
-              'updatedTime',
-            ]);
+            // 只有真正签收了（auditUserName 不为空）才显示 auditTime；
+            // 绝不回退到 updateDate/updatedTime —— 那是记录修改时间，不是签收时间
+            final auditTime = auditor.isNotEmpty
+                ? _pickText(m, ['auditTime'])
+                : '';
             return Row(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -10479,14 +10477,12 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
             );
 
         Widget bodyText(String v) => Text(
-              v.isEmpty ? '—' : v,
-              style: TextStyle(
-                  fontSize: 12.5,
-                  height: 1.4,
-                  color: v.isEmpty
-                      ? const Color(0xFF94A3B8)
-                      : const Color(0xFF0F172A),
-                  fontWeight: v.isEmpty ? FontWeight.w400 : FontWeight.w500),
+              v,
+              style: const TextStyle(
+                fontSize: 12.5,
+                height: 1.4,
+                color: Color(0xFF0F172A),
+              ),
             );
 
         final allRows = <Widget>[
