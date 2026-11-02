@@ -1125,6 +1125,11 @@ class PreparationDetailPage extends StatefulWidget {
 class _PreparationDetailPageState extends State<PreparationDetailPage> {
   Map<String, dynamic> numberInfo = {};
 
+  // 批量派工用的 dept/team 缓存
+  final List<Map<String, dynamic>> _deptList = [];
+  final Map<int, List<Map<String, dynamic>>> _teamsByDeptId = {};
+  bool _loadingDept = false;
+
   //获取待作业数量
   void getNumber() async {
     Map<String, dynamic> params = {
@@ -1146,6 +1151,245 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
     } catch (e) {
       // 处理错误情况
       print('Error fetching package and inspection statistics: $e');
+    }
+  }
+
+  // ===== 批量派工相关 =====
+
+  Future<void> _loadDepts() async {
+    if (_loadingDept || _deptList.isNotEmpty) return;
+    _loadingDept = true;
+    try {
+      final res = await ProductApi().getDeptTreeByParentIdList(
+        queryParametrs: {'parentIdList': 101},
+      );
+      if (res is List && res.isNotEmpty) {
+        final children = res.first['children'];
+        if (children is List) {
+          for (final e in children) {
+            if (e is Map) _deptList.add(Map<String, dynamic>.from(e));
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('加载车间失败: $e');
+    } finally {
+      _loadingDept = false;
+    }
+  }
+
+  Future<void> _loadTeamsForDept(int deptId) async {
+    if (_teamsByDeptId.containsKey(deptId)) return;
+    try {
+      final res = await ProductApi().getDeptTreeByParentIdList(
+        queryParametrs: {'parentIdList': deptId},
+      );
+      final teams = <Map<String, dynamic>>[];
+      if (res is List && res.isNotEmpty) {
+        final children = res.first['children'];
+        if (children is List) {
+          for (final e in children) {
+            if (e is Map) teams.add(Map<String, dynamic>.from(e));
+          }
+        }
+      }
+      _teamsByDeptId[deptId] = teams;
+    } catch (e) {
+      _teamsByDeptId[deptId] = [];
+      debugPrint('加载班组失败: $e');
+    }
+  }
+
+  /// 简化版搜索选择弹窗
+  Future<Map<String, dynamic>?> _pickFromList({
+    required String title,
+    required List<Map<String, dynamic>> items,
+    required String labelKey,
+  }) async {
+    if (items.isEmpty) {
+      SmartDialog.showToast('无可选项');
+      return null;
+    }
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) {
+        String keyword = '';
+        List<Map<String, dynamic>> filtered = List.from(items);
+        return StatefulBuilder(
+          builder: (ctx2, setDialog) {
+            return AlertDialog(
+              title: Text(title),
+              content: SizedBox(
+                width: double.maxFinite,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      decoration: const InputDecoration(
+                        hintText: '搜索',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      onChanged: (v) {
+                        setDialog(() {
+                          keyword = v.trim();
+                          filtered = keyword.isEmpty
+                              ? List.from(items)
+                              : items.where((e) {
+                                  final n = e[labelKey]?.toString() ?? '';
+                                  return n.contains(keyword);
+                                }).toList();
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: filtered.length,
+                        itemBuilder: (_, i) {
+                          final item = filtered[i];
+                          return ListTile(
+                            title: Text(item[labelKey]?.toString() ?? ''),
+                            onTap: () => Navigator.pop(ctx, item),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('取消'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  /// 批量派工：选车间→班组，把当前机车所有待派工的机统28派给该班组
+  Future<void> _batchDispatchJt28() async {
+    // 1. 拉车间列表
+    if (_deptList.isEmpty) {
+      SmartDialog.showLoading(msg: '加载车间');
+      await _loadDepts();
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      if (!mounted) return;
+      if (_deptList.isEmpty) {
+        SmartDialog.showToast('暂无车间数据');
+        return;
+      }
+    }
+
+    // 2. 选车间
+    final dept = await _pickFromList(
+      title: '选择车间',
+      items: _deptList,
+      labelKey: 'deptName',
+    );
+    if (dept == null || !mounted) return;
+    final deptId = int.tryParse(dept['deptId']?.toString() ?? '');
+    if (deptId == null) {
+      SmartDialog.showToast('车间数据异常');
+      return;
+    }
+
+    // 3. 拉班组
+    SmartDialog.showLoading(msg: '加载班组');
+    await _loadTeamsForDept(deptId);
+    SmartDialog.dismiss(status: SmartStatus.loading);
+    if (!mounted) return;
+    final teams = _teamsByDeptId[deptId] ?? const <Map<String, dynamic>>[];
+    if (teams.isEmpty) {
+      SmartDialog.showToast('${dept['deptName']} 下暂无班组');
+      return;
+    }
+
+    // 4. 选班组
+    final team = await _pickFromList(
+      title: '班组选择',
+      items: teams,
+      labelKey: 'deptName',
+    );
+    if (team == null || !mounted) return;
+
+    // 5. 查当前机车所有待派工的机统28（status=1 待派工）
+    SmartDialog.showLoading(msg: '查询待派工机统28');
+    List codes = [];
+    try {
+      final r = await ProductApi().selectRepairSys28(queryParametrs: {
+        'pageNum': 0,
+        'pageSize': 500,
+        'status': 1,
+        'trainEntryCode': widget.locoInfo?['code'] ?? '',
+        'trainType': widget.locoInfo?['typeName'] ?? '',
+      });
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      if (r is Map) {
+        final rows = r['rows'] ?? r['data'] ?? [];
+        if (rows is List) codes = rows;
+      }
+    } catch (e) {
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      SmartDialog.showToast('查询机统28失败');
+      return;
+    }
+    if (!mounted) return;
+    if (codes.isEmpty) {
+      SmartDialog.showToast('当前机车暂无待派工的机统28');
+      return;
+    }
+
+    // 6. 构造批量派工参数
+    final teamId = team['deptId']?.toString() ?? '';
+    final teamName = team['deptName']?.toString() ?? '';
+    final queryParameters = <Map<String, dynamic>>[];
+    for (final row in codes) {
+      if (row is! Map) continue;
+      final code = row['code']?.toString() ?? '';
+      if (code.isEmpty) continue;
+      queryParameters.add({
+        'code': code,
+        'completeStatus': 0,
+        'repairPersonnel': {
+          'deptId': teamId,
+          'deptName': teamName,
+        },
+      });
+    }
+    if (queryParameters.isEmpty) {
+      SmartDialog.showToast('无有效派工数据');
+      return;
+    }
+
+    // 7. 提交派工
+    SmartDialog.showLoading(msg: '派工中');
+    try {
+      final submit = await JtApi().dispatchJt28(
+        queryParametrs: queryParameters,
+      );
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      if (!mounted) return;
+      bool success = false;
+      if (submit is Map) {
+        final c = submit['code']?.toString() ?? '';
+        success = c.isEmpty || c == 'S_T_S003';
+      } else {
+        success = true;
+      }
+      if (success) {
+        SmartDialog.showToast('已派工 ${queryParameters.length} 条给 $teamName');
+        getNumber(); // 刷新计数
+      } else {
+        SmartDialog.showToast('派工失败');
+      }
+    } catch (e) {
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      SmartDialog.showToast('派工失败：$e');
     }
   }
 
@@ -1276,14 +1520,12 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
                   },
                 ),
                 TaskCard(
-                  title: '机统28作业查询',
+                  title: '机统28班组派工',
                   subtitle: '机车机统28作业清单',
                   count:
-                      '${numberInfo['hasDispatchedJt28Count'] ?? 0}/${numberInfo['totalJt28Count'] ?? 0}',
-                  locoInfo: widget.locoInfo, // 将locoInfo传递给TaskCard
+                      '${numberInfo['hasDispatchedTeamJt28Count'] ?? 0}/${numberInfo['totalTeamJt28Count'] ?? 0}',
+                  locoInfo: widget.locoInfo,
                   onTap: () {
-                    // List<String>? roles = Global.profile.permissions?.roles;
-                    // 在这里处理待作业的点击事件
                     Navigator.push(
                       context,
                       MaterialPageRoute(
@@ -1367,7 +1609,8 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
             ),
             Text(
               widget.locoInfo != null &&
-                      widget.locoInfo!['arrivePlatformTime'] != null
+                      widget.locoInfo!['arrivePlatformTime'] != null &&
+                      widget.locoInfo!['arrivePlatformTime'].toString().trim().isNotEmpty
                   ? '入段:${timeFormat.format(DateTime.parse(widget.locoInfo!['arrivePlatformTime']))}'
                   : '入段:',
               style: const TextStyle(
@@ -1404,7 +1647,8 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
         _InfoItem(
             label: '工序转入时间',
             value: widget.locoInfo != null &&
-                    widget.locoInfo!['mainNodeChangeTime'] != null
+                    widget.locoInfo!['mainNodeChangeTime'] != null &&
+                    widget.locoInfo!['mainNodeChangeTime'].toString().trim().isNotEmpty
                 ? timeFormat.format(
                     DateTime.parse(widget.locoInfo!['mainNodeChangeTime']))
                 : '无'),
@@ -1412,7 +1656,8 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
         _InfoItem(
             label: '工序转出时间',
             value: widget.locoInfo != null &&
-                    widget.locoInfo!['theoreticEndTime'] != null
+                    widget.locoInfo!['theoreticEndTime'] != null &&
+                    widget.locoInfo!['theoreticEndTime'].toString().trim().isNotEmpty
                 ? timeFormat.format(
                     DateTime.parse(widget.locoInfo!['theoreticEndTime']))
                 : '无'),
@@ -1779,7 +2024,8 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
             ),
             Text(
               widget.locoInfo != null &&
-                      widget.locoInfo!['arrivePlatformTime'] != null
+                      widget.locoInfo!['arrivePlatformTime'] != null &&
+                      widget.locoInfo!['arrivePlatformTime'].toString().trim().isNotEmpty
                   ? '入段:${timeFormat.format(DateTime.parse(widget.locoInfo!['arrivePlatformTime']))}'
                   : '入段:',
               style: const TextStyle(
@@ -1815,7 +2061,8 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         _InfoItem(
             label: '工序转入时间',
             value: widget.locoInfo != null &&
-                    widget.locoInfo!['mainNodeChangeTime'] != null
+                    widget.locoInfo!['mainNodeChangeTime'] != null &&
+                    widget.locoInfo!['mainNodeChangeTime'].toString().trim().isNotEmpty
                 ? timeFormat.format(
                     DateTime.parse(widget.locoInfo!['mainNodeChangeTime']))
                 : '无'),
@@ -1823,7 +2070,8 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         _InfoItem(
             label: '工序转出时间',
             value: widget.locoInfo != null &&
-                    widget.locoInfo!['theoreticEndTime'] != null
+                    widget.locoInfo!['theoreticEndTime'] != null &&
+                    widget.locoInfo!['theoreticEndTime'].toString().trim().isNotEmpty
                 ? timeFormat.format(
                     DateTime.parse(widget.locoInfo!['theoreticEndTime']))
                 : '无'),

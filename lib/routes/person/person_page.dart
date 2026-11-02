@@ -136,35 +136,26 @@ class _PersonPageState extends State<PersonPage> {
 
 
     if (usermodel.isLogin) {
-      if (Global.parentDeptName != null) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${Global.profile.permissions?.user.nickName}',
-              style: AppConstants.textStylePerson,
-            ),
-            Text(
-              '${Global.parentDeptName} -${Global.profile.permissions?.user.dept?.deptName}',
-              style: AppConstants.textStylePerson,
-            ),
-          ],
-        );
-      } else {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${Global.profile.permissions?.user.nickName}',
-              style: AppConstants.textStylePerson,
-            ),
-            Text(
-              '${Global.profile.permissions?.user.dept?.deptName}',
-              style: AppConstants.textStylePerson,
-            ),
-          ],
-        );
-      }
+      // dept.parentName = 车间，dept.deptName = 班组
+      final parentName = Global.parentDeptName ??
+          Global.profile.permissions?.user.dept?.parentName ?? '';
+      final childName = Global.profile.permissions?.user.dept?.deptName ?? '';
+      final deptDisplay = parentName.isNotEmpty && childName.isNotEmpty
+          ? '$parentName - $childName'
+          : (parentName.isNotEmpty ? parentName : childName);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${Global.profile.permissions?.user.nickName}',
+            style: AppConstants.textStylePerson,
+          ),
+          Text(
+            deptDisplay,
+            style: AppConstants.textStylePerson,
+          ),
+        ],
+      );
     } else {
       return const Text(
         '未登录',

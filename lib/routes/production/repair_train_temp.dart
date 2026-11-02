@@ -1155,7 +1155,7 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
                   },
                 ),
                 TaskCard(
-                  title: '机统28作业查询',
+                  title: '机统28班组派工',
                   onTap: () {
                     // List<String>? roles = Global.profile.permissions?.roles;
                     // 在这里处理待作业的点击事件

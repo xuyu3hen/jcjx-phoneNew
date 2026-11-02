@@ -1072,6 +1072,24 @@ class ProductApi extends AppApi {
     }
   }
 
+  Future<dynamic> selectRepairSys28ByConfigCodeList({
+    Map<String, dynamic>? queryParametrs,
+    Map<String, dynamic>? data,
+  }) async {
+    try {
+      var r = await AppApi.dio.post(
+        '/tasks/vJtWebSearch/selectAllByConfigCodeList',
+        queryParameters: queryParametrs,
+        data: data,
+      );
+      logger.i('selectAllByConfigCodeList: ${r.data}');
+      return r.data;
+    } catch (e, stackTrace) {
+      logger.e(e.toString(), e, stackTrace);
+      return null;
+    }
+  }
+
   // 机统28派工 tasks/locomotiveMaitenanceLogDO/getNeedToDispatchJt28
   Future<dynamic> getNeedToDispatchJt28({
     Map<String, dynamic>? queryParametrs,

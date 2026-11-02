@@ -37,6 +37,11 @@ class _JtShowPageState extends State<JtSearch> {
   // 机统28信息
   late List<dynamic> sys28List = [];
 
+  // 单条派工用的 dept/team 缓存
+  final List<Map<String, dynamic>> _deptList = [];
+  final Map<int, List<Map<String, dynamic>>> _teamsByDeptId = {};
+  bool _loadingDept = false;
+
   // 零件信息
   late Map<String, dynamic> faultPart = {};
 
@@ -88,29 +93,64 @@ class _JtShowPageState extends State<JtSearch> {
       isLoading = true;
     });
 
+    // Query String 参数（只有分页）
     Map<String, dynamic> queryParameters = {
       'pageNum': pageNum,
       'pageSize': pageSize,
-      'status': 0,
-      'trainEntryCode': widget.trainEntryCode,
- 
-      'trainType': widget.typeName
-      // 'completeStatus': 1,
-      // 'deptId': Global.profile.permissions?.user.dept?.deptId
     };
 
+    // POST Body 参数（对齐 Web 截图 + 部门过滤）
+    // 注意：dept.deptId=班组，dept.parentId=部门/车间
+    final userDeptId = Global.profile.permissions?.user.dept?.parentId;
+    final userDeptName = Global.profile.permissions?.user.dept?.parentName;
+    final machineModel = jcTypeListSelected['code']?.toString() ?? widget.typeCode;
+    final trainType = jcTypeListSelected['name']?.toString() ?? widget.typeName;
+    Map<String, dynamic> bodyData = {
+      'code': null,
+      'trainType': trainType,
+      'machineModel': machineModel,
+      'faultyComponent': '',
+      'queryConfigCodeList': [],
+      'queryRoleId': null,
+      'queryStartTime': null,
+      'queryEndTime': null,
+      'repairPerson': null,
+      'trainEntryCode': widget.trainEntryCode,
+      'deptId': userDeptId,
+      'deptName': userDeptName,
+    };
 
-    logger.i(widget.trainNumCode);
-    logger.i(widget.trainNum);
-    logger.i(widget.typeName);
-    logger.i(widget.typeCode);
-
+    logger.i('[JT28查询] ===== 请求开始 =====');
+    logger.i('[JT28查询] Query String: $queryParameters');
+    logger.i('[JT28查询] Body: $bodyData');
+    logger.i('[JT28查询] deptId=$userDeptId, deptName=$userDeptName');
+    logger.i('[JT28查询] trainEntryCode=${widget.trainEntryCode}');
+    logger.i('[JT28查询] trainType=$trainType, machineModel=$machineModel');
     try {
-      var r = await ProductApi()
-          .selectRepairSys28(queryParametrs: queryParameters);
+      var r = await ProductApi().selectRepairSys28ByConfigCodeList(
+        queryParametrs: queryParameters,
+        data: bodyData,
+      );
+      logger.i('[JT28查询] ===== 返回原始 =====');
+      logger.i('[JT28查询] $r');
+      // 兼容新旧两种返回结构
+      Map? data;
+      if (r is Map) {
+        final inner = r['data'];
+        if (inner is Map) {
+          final inner2 = inner['data'];
+          if (inner2 is Map) {
+            data = inner2;
+          } else {
+            data = inner;
+          }
+        } else {
+          data = r;
+        }
+      }
       setState(() {
-        sys28List = r['rows'];
-        total = r['total'];
+        sys28List = data?['rows'] ?? [];
+        total = data?['total'] ?? 0;
         isLoading = false;
       });
     } catch (e) {
@@ -127,13 +167,213 @@ class _JtShowPageState extends State<JtSearch> {
     }
   }
 
-// ... existing code ...
+  // ===== 单条班组派工 =====
+
+  Future<void> _loadDepts() async {
+    if (_loadingDept || _deptList.isNotEmpty) return;
+    _loadingDept = true;
+    try {
+      final res = await ProductApi().getDeptTreeByParentIdList(
+        queryParametrs: {'parentIdList': 101},
+      );
+      if (res is List && res.isNotEmpty) {
+        final children = res.first['children'];
+        if (children is List) {
+          for (final e in children) {
+            if (e is Map) _deptList.add(Map<String, dynamic>.from(e));
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('加载车间失败: $e');
+    } finally {
+      _loadingDept = false;
+    }
+  }
+
+  Future<void> _loadTeamsForDept(int deptId) async {
+    if (_teamsByDeptId.containsKey(deptId)) return;
+    try {
+      final res = await ProductApi().getDeptTreeByParentIdList(
+        queryParametrs: {'parentIdList': deptId},
+      );
+      final teams = <Map<String, dynamic>>[];
+      if (res is List && res.isNotEmpty) {
+        final children = res.first['children'];
+        if (children is List) {
+          for (final e in children) {
+            if (e is Map) teams.add(Map<String, dynamic>.from(e));
+          }
+        }
+      }
+      _teamsByDeptId[deptId] = teams;
+    } catch (e) {
+      _teamsByDeptId[deptId] = [];
+      debugPrint('加载班组失败: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>?> _pickFromList({
+    required String title,
+    required List<Map<String, dynamic>> items,
+    required String labelKey,
+  }) async {
+    if (items.isEmpty) {
+      SmartDialog.showToast('无可选项');
+      return null;
+    }
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) {
+        String keyword = '';
+        List<Map<String, dynamic>> filtered = List.from(items);
+        return StatefulBuilder(
+          builder: (ctx2, setDialog) {
+            return AlertDialog(
+              title: Text(title),
+              content: SizedBox(
+                width: double.maxFinite,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      decoration: const InputDecoration(
+                        hintText: '搜索',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      onChanged: (v) {
+                        setDialog(() {
+                          keyword = v.trim();
+                          filtered = keyword.isEmpty
+                              ? List.from(items)
+                              : items.where((e) {
+                                  final n = e[labelKey]?.toString() ?? '';
+                                  return n.contains(keyword);
+                                }).toList();
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: filtered.length,
+                        itemBuilder: (_, i) {
+                          final item = filtered[i];
+                          return ListTile(
+                            title: Text(item[labelKey]?.toString() ?? ''),
+                            onTap: () => Navigator.pop(ctx, item),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('取消'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _assignSingleItem(Map<String, dynamic> item) async {
+    final code = item['code']?.toString() ?? '';
+    if (code.isEmpty) {
+      SmartDialog.showToast('机统28编号为空');
+      return;
+    }
+
+    // 1. 拉车间
+    if (_deptList.isEmpty) {
+      SmartDialog.showLoading(msg: '加载车间');
+      await _loadDepts();
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      if (!mounted) return;
+      if (_deptList.isEmpty) {
+        SmartDialog.showToast('暂无车间数据');
+        return;
+      }
+    }
+
+    // 2. 选车间
+    final dept = await _pickFromList(
+      title: '选择车间',
+      items: _deptList,
+      labelKey: 'deptName',
+    );
+    if (dept == null || !mounted) return;
+    final deptId = int.tryParse(dept['deptId']?.toString() ?? '');
+    if (deptId == null) {
+      SmartDialog.showToast('车间数据异常');
+      return;
+    }
+
+    // 3. 拉班组
+    SmartDialog.showLoading(msg: '加载班组');
+    await _loadTeamsForDept(deptId);
+    SmartDialog.dismiss(status: SmartStatus.loading);
+    if (!mounted) return;
+    final teams = _teamsByDeptId[deptId] ?? const <Map<String, dynamic>>[];
+    if (teams.isEmpty) {
+      SmartDialog.showToast('${dept['deptName']} 下暂无班组');
+      return;
+    }
+
+    // 4. 选班组
+    final team = await _pickFromList(
+      title: '班组选择',
+      items: teams,
+      labelKey: 'deptName',
+    );
+    if (team == null || !mounted) return;
+
+    // 5. 提交派工
+    final teamIdNum = int.tryParse(team['deptId']?.toString() ?? '') ?? 0;
+    final teamName = team['deptName']?.toString() ?? '';
+    SmartDialog.showLoading(msg: '派工中');
+    final submitParams = {
+      'code': code,
+      'team': teamIdNum,
+    };
+    logger.i('[JT28派工] ===== 请求开始 =====');
+    logger.i('[JT28派工] 机统28 code: $code');
+    logger.i('[JT28派工] 班组 teamId: $teamIdNum');
+    logger.i('[JT28派工] 班组 teamName: $teamName');
+    logger.i('[JT28派工] 完整参数: $submitParams');
+    try {
+      final submit = await ProductApi().updateUserId(submitParams);
+      logger.i('[JT28派工] ===== 返回原始 =====');
+      logger.i('[JT28派工] $submit');
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      if (!mounted) return;
+      bool success = false;
+      if (submit is Map) {
+        final c = submit['code']?.toString() ?? '';
+        success = c.isEmpty || c == 'S_T_S003';
+      } else {
+        success = true;
+      }
+      if (success) {
+        SmartDialog.showToast('已派工给 $teamName');
+        getInfo(); // 刷新列表
+      } else {
+        SmartDialog.showToast('派工失败');
+      }
+    } catch (e) {
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      SmartDialog.showToast('派工失败：$e');
+    }
+  }
 
   @override
   void initState() {
-    //初始化动力类型
-    getDynamicType();
-
     // ✅ 初始化施修情况控制器
     repairDetailsController = TextEditingController();
 
@@ -143,10 +383,8 @@ class _JtShowPageState extends State<JtSearch> {
     total = 0;
     isLoading = false;
 
-    // 初始化时加载第一页数据
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      getInfo();
-    });
+    // 先拉机型列表，完成后自动选中，再查机统28
+    getDynamicType();
 
     super.initState();
   }
@@ -181,7 +419,23 @@ class _JtShowPageState extends State<JtSearch> {
       logger.i(r.toJson());
       setState(() {
         jcTypeList = r.toMapList();
+        // 自动匹配当前机车的机型
+        for (final jc in jcTypeList) {
+          if (jc['name']?.toString() == widget.typeName ||
+              jc['code']?.toString() == widget.typeCode) {
+            jcTypeListSelected = Map<String, dynamic>.from(jc);
+            logger.i('[JT28查询] 自动匹配机型: code=${jc['code']}, name=${jc['name']}');
+            break;
+          }
+        }
+        // 没匹配上就默认第一个
+        if (jcTypeListSelected.isEmpty && jcTypeList.isNotEmpty) {
+          jcTypeListSelected = Map<String, dynamic>.from(jcTypeList.first);
+          logger.i('[JT28查询] 未匹配到机型，用默认第一个: code=${jcTypeListSelected['code']}');
+        }
       });
+      // 机型确定后再查机统28列表
+      getInfo();
     } catch (e, stackTrace) {
       logger.e('getJcType 方法中发生异常: $e\n堆栈信息: $stackTrace');
     }
@@ -253,7 +507,7 @@ class _JtShowPageState extends State<JtSearch> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('机统28作业查询'),
+        title: const Text('机统28班组派工'),
       ),
       body: _buildBody(),
     );
@@ -311,19 +565,19 @@ class _JtShowPageState extends State<JtSearch> {
     if (statusCode != null && status[statusCode] != null) {
       statusText = status[statusCode]!;
 
-      // 根据状态设置不同颜色
+      // 根据状态设置不同颜色（按 completeStatus 文案映射）
       switch (statusCode) {
         case 0: // 待施修
           bgColor = Colors.orangeAccent;
           break;
         case 1: // 待派工
-          bgColor = Colors.blueAccent;
+          bgColor = Colors.yellowAccent.shade700;
           break;
         case 2: // 待互检
-          bgColor = Colors.purpleAccent;
+          bgColor = Colors.blueAccent;
           break;
         case 3: // 待专检
-          bgColor = Colors.indigoAccent;
+          bgColor = Colors.purpleAccent;
           break;
         case 4: // 已完成
           bgColor = Colors.green;
@@ -332,7 +586,7 @@ class _JtShowPageState extends State<JtSearch> {
           bgColor = Colors.teal;
           break;
         case 6: // 已开工
-          bgColor = Colors.lightBlue;
+          bgColor = Colors.lightBlueAccent;
           break;
         default:
           bgColor = Colors.grey;
@@ -458,7 +712,6 @@ class _JtShowPageState extends State<JtSearch> {
                           onViewMedia: item['repairPicture'] != null &&
                                   item['repairPicture'].toString().isNotEmpty
                               ? () {
-                                  // 使用新的对话框组件
                                   showDialog(
                                     context: context,
                                     builder: (BuildContext context) {
@@ -470,6 +723,7 @@ class _JtShowPageState extends State<JtSearch> {
                                   );
                                 }
                               : null,
+                          onAssign: () => _assignSingleItem(item),
                         );
                       },
                     ),
@@ -1434,6 +1688,7 @@ class Jt28ListItem extends StatelessWidget {
   final Map<int, String> statusMap;
   final Widget Function(int?) buildStatusBadge;
   final VoidCallback? onViewMedia;
+  final VoidCallback? onAssign; // 新增：派工按钮回调
 
   const Jt28ListItem({
     Key? key,
@@ -1441,6 +1696,7 @@ class Jt28ListItem extends StatelessWidget {
     required this.statusMap,
     required this.buildStatusBadge,
     this.onViewMedia,
+    this.onAssign,
   }) : super(key: key);
 
   String _getSafeText(String key, {String defaultValue = ''}) {
@@ -1451,6 +1707,9 @@ class Jt28ListItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // completeStatus != 0（工长派工）才需要右侧派工按钮
+    final needAssignBtn = onAssign != null && item['completeStatus'] != 0;
+
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: Colors.blue.shade300),
@@ -1458,78 +1717,116 @@ class Jt28ListItem extends StatelessWidget {
         color: Colors.white,
       ),
       margin: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
-      padding: const EdgeInsets.all(12.0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 故障现象和建议施修方案
-          _buildInfoRow(
-            [
-              _buildInfoItem('故障现象', _getSafeText('faultDescription')),
-              _buildInfoItem(
-                '建议施修方案',
-                _getSafeText(
-                  'maintenanceNotice',
-                  defaultValue: _getSafeText('repairScheme'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          // 查看媒体按钮
-          if (onViewMedia != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8.0),
-              child: SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: onViewMedia,
-                  icon: const Icon(Icons.photo_library, size: 18),
-                  label: const Text('查看故障视频及图片'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+          // 左侧内容
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.all(12.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 故障现象和建议施修方案
+                  _buildInfoRow(
+                    [
+                      _buildInfoItem('故障现象', _getSafeText('faultDescription')),
+                      _buildInfoItem(
+                        '建议施修方案',
+                        _getSafeText(
+                          'maintenanceNotice',
+                          defaultValue: _getSafeText('repairScheme'),
+                        ),
+                      ),
+                    ],
                   ),
+                  const SizedBox(height: 8),
+                  // 查看媒体按钮
+                  if (onViewMedia != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8.0),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          onPressed: onViewMedia,
+                          icon: const Icon(Icons.photo_library, size: 18),
+                          label: const Text('查看故障视频及图片'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.green,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                        ),
+                      ),
+                    ),
+                  // 提报信息
+                  _buildInfoRow(
+                    [
+                      _buildInfoItem('提报人', _getSafeText('reporterName')),
+                      _buildInfoItem('提报时间', _getSafeText('reportDate')),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  // 车间 / 班组 完整展示
+                  _buildInfoRow(
+                    [
+                      _buildInfoItem('车间', _getSafeText('deptName')),
+                      _buildInfoItem('班组', _getSafeText('teamName')),
+                      _buildInfoItem('主修', _getSafeText('repairName')),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  // 辅修、专检、互检、状态
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildInfoItem('辅修', _getSafeText('assistantName')),
+                      ),
+                      Expanded(
+                        child: _buildInfoItem('专检', _getSafeText('specialName')),
+                      ),
+                      Expanded(
+                        child: _buildInfoItem('互检', _getSafeText('mutualName')),
+                      ),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: buildStatusBadge(item['completeStatus'] as int?),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          // 右侧派工按钮（高度撑满卡片，文字竖排）
+          if (needAssignBtn)
+            GestureDetector(
+              onTap: onAssign,
+              child: Container(
+                width: 44,
+                decoration: BoxDecoration(
+                  color: Colors.redAccent.shade700,
+                  borderRadius: const BorderRadius.only(
+                    topRight: Radius.circular(8.0),
+                    bottomRight: Radius.circular(8.0),
+                  ),
+                ),
+                child: const Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text('班', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                    Text('组', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                    Text('派', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                    Text('工', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                  ],
                 ),
               ),
             ),
-          // 提报信息
-          _buildInfoRow(
-            [
-              _buildInfoItem('提报人', _getSafeText('reporterName')),
-              _buildInfoItem('提报时间', _getSafeText('reportDate')),
-              _buildInfoItem('部门', _getSafeText('deptName')),
-            ],
-          ),
-          const SizedBox(height: 8),
-          // 班组信息
-          _buildInfoRow(
-            [
-              _buildInfoItem('班组', _getSafeText('teamName')),
-              _buildInfoItem('主修', _getSafeText('repairName')),
-              _buildInfoItem('辅修', _getSafeText('assistantName')),
-            ],
-          ),
-          const SizedBox(height: 8),
-          // 专检、互检和状态
-          Row(
-            children: [
-              Expanded(
-                child: _buildInfoItem('专检', _getSafeText('specialName')),
-              ),
-              Expanded(
-                child: _buildInfoItem('互检', _getSafeText('mutualName')),
-              ),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: buildStatusBadge(item['status'] as int?),
-                ),
-              ),
-            ],
-          ),
         ],
+      ),
       ),
     );
   }

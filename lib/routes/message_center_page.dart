@@ -2,8 +2,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:jcjx_phone/routes/production/jt28_dispatch_page.dart';
 import 'package:jcjx_phone/routes/production/train_shunting_package_page.dart';
+import 'package:jcjx_phone/routes/production/repair_train_manage.dart' show PreparationDetailPage;
 
-import '../index.dart';
+import '../index.dart' hide PreparationDetailPage;
 import '../models/progress.dart';
 
 abstract class ShuntingNoticeApi {
@@ -317,6 +318,41 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
   int? _shuntingReadTotal;
   late final ShuntingNoticeApi _shuntingApi;
 
+  /// 防并发：多个方法同时需要 permissions 时只发一次 getpermissions
+  static Future? _permissionsLoading;
+
+  /// 确保 Global.profile.permissions 已加载。防并发 + 10 秒超时兜底。
+  Future<void> _ensurePermissions() async {
+    if (Global.profile.permissions != null) return;
+    // 已有别的方法在加载，等它就行（最多等 10 秒）
+    if (_permissionsLoading != null) {
+      await _permissionsLoading!.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () => null,
+      );
+      return;
+    }
+    // 我来加载
+    final fut = () async {
+      try {
+        final p = await LoginApi().getpermissions();
+        if (p.code == 200) {
+          Global.profile.permissions = p;
+        }
+      } catch (e) {
+        AppLogger.logger.w('[消息中心] 加载 permissions 失败: $e');
+      } finally {
+        _permissionsLoading = null;
+      }
+    }();
+    _permissionsLoading = fut;
+    // 最多等 10 秒，超时就继续走（permissions 可能还是 null）
+    await fut.timeout(
+      const Duration(seconds: 10),
+      onTimeout: () => null,
+    );
+  }
+
   // 查询条件
   int? _queryType;
   final TextEditingController _queryTrainNumCtrl = TextEditingController();
@@ -405,12 +441,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
 
   Future<void> _loadShuntingCounts() async {
     try {
-      if (Global.profile.permissions == null) {
-        final p = await LoginApi().getpermissions();
-        if (p.code == 200 && mounted) {
-          Global.profile.permissions = p;
-        }
-      }
+      await _ensurePermissions();
       final user = Global.profile.permissions?.user;
       final base = {
         'auditUserName': user?.nickName ?? user?.userName ?? '',
@@ -425,7 +456,10 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
         _shuntingApi.getShuntingNotice(
           queryParametrs: {...base, 'status': 1, 'type': [21]},
         ),
-      ]);
+      ]).timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => [null, null],
+      );
       if (!mounted) return;
       int? parseTotal(dynamic res) {
         final data = res is Map ? res : <String, dynamic>{};
@@ -443,12 +477,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
 
   Future<void> _loadShuntingNotice() async {
     try {
-      if (Global.profile.permissions == null) {
-        final p = await LoginApi().getpermissions();
-        if (p.code == 200 && mounted) {
-          Global.profile.permissions = p;
-        }
-      }
+      await _ensurePermissions();
       final user = Global.profile.permissions?.user;
       final queryParametrs = {
         'auditUserName': user?.nickName ?? user?.userName ?? '',
@@ -461,9 +490,12 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
           'trainNum': _queryTrainNumCtrl.text.trim(),
       };
       logger.i(queryParametrs);
-      final res = await _shuntingApi.getShuntingNotice(
-        queryParametrs: queryParametrs,
-      );
+      final res = await _shuntingApi
+          .getShuntingNotice(queryParametrs: queryParametrs)
+          .timeout(
+            const Duration(seconds: 15),
+            onTimeout: () => <String, dynamic>{},
+          );
       if (mounted) {
         final data = res is Map ? res : <String, dynamic>{};
         final rows = data['rows'];
@@ -804,10 +836,9 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     final shuntingCode = itemMap['shuntingCode']?.toString() ?? itemMap['code']?.toString();
 
     if (isFaultHandle && shuntingCode?.isNotEmpty == true) {
-      // 机车检修过程故障处置单：用消息自带 code 回查完整单据，复用调令页的
-      // 故障处置单展示与填写能力（只读详情，页内可点「填写」进入编辑）
-      // 提交发送成功后，RepairProcessNoticePage 会自动调 updateShuntingNotice
-      // 把这条消息置 status=1（已读），不再需要在"查看"时提前标记。
+      // 所有状态（包括已下发 fillStatus=3）统一进入故障处置单详情页；
+      // 已下发状态在详情页底部会显示「派工」按钮，由用户手动点击进入派工模式。
+      SmartDialog.dismiss();
       await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (context) => RepairProcessNoticePage(

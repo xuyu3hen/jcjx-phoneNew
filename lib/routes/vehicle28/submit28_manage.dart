@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer';
 
 import 'package:wechat_assets_picker/wechat_assets_picker.dart';
@@ -100,6 +101,10 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
   Map<dynamic, dynamic> dynamciTypeSelected = {};
 
   var logger = AppLogger.logger;
+
+  // ---- 车号列表缓存（机型name → 条目），避免重复请求 ----
+  static const Duration _trainNumCacheTTL = Duration(minutes: 10);
+  final Map<String, _TrainNumCacheEntry> _trainNumCache = {};
 
   @override
   void initState() {
@@ -277,8 +282,120 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
         setState(() {
           jcTypeList = r.toMapList();
         });
+        // 机型列表加载完，立即 fire-and-forget 预拉默认机型的车号
+        // 这样用户打开页面后，选机型时车号可能已经在内存里了
+        if (jcTypeList.isNotEmpty) {
+          _preloadTrainNumForType(jcTypeList.first);
+        }
       }
     }
+  }
+
+  /// 预拉指定机型的车号（fire-and-forget，不阻塞 UI）
+  Future<void> _preloadTrainNumForType(Map<String, dynamic> typeItem) async {
+    final typeName = typeItem['name']?.toString() ?? '';
+    if (typeName.isEmpty) return;
+    // 缓存命中则跳过
+    final cached = _trainNumCache[typeName];
+    if (cached != null && !cached.isExpired) return;
+    // 如果 Global 里有预加载的机车数据，先做本地筛选（超快）
+    final localRows = _filterTrainNumFromGlobal(typeName);
+    if (localRows.isNotEmpty && mounted) {
+      setState(() {
+        trainNumCodeList = localRows;
+      });
+    }
+    // 同时后台调后端刷新（带 SmartDialog 但因为是 fire-and-forget 不阻塞）
+    try {
+      await _fetchTrainNumFromBackend(typeName, showLoading: false);
+    } catch (e) {
+      logger.w('[机统28车号][预拉] 后台刷新失败: $e');
+    }
+  }
+
+  /// 从 Global 预加载数据里按机型筛选车号（毫秒级，零网络开销）
+  List<Map<String, dynamic>> _filterTrainNumFromGlobal(String typeName) {
+    if (!Global.isRepairProgressDataLoaded) return const [];
+    final result = <Map<String, dynamic>>[];
+    for (final group in Global.cachedRepairProgressData) {
+      final children = group.children;
+      if (children == null) continue;
+      for (final item in children) {
+        if (item.typeName == null ||
+            item.typeName!.isEmpty ||
+            item.trainNum == null ||
+            item.trainNum!.isEmpty) continue;
+        if (item.typeName != typeName) continue;
+        final train = item.trainNum ?? '';
+        final ends = item.ends ?? '';
+        final map = <String, dynamic>{
+          'code': item.code,
+          'trainNum': train,
+          'ends': ends,
+          'displayTrainNum': ends.isEmpty ? train : '$train$ends',
+          'repairProcCode': item.repairProcCode ?? group.repairProcCode ?? '',
+          'typeName': item.typeName,
+          'typeCode': item.typeCode,
+        };
+        result.add(map);
+      }
+    }
+    return result;
+  }
+
+  /// 调后端 getRepairPlanList 拉车号（内部方法，带 loading 控制）
+  Future<void> _fetchTrainNumFromBackend(String typeName,
+      {bool showLoading = true}) async {
+    final queryParameters = <String, dynamic>{
+      'typeName': typeName,
+      'pageNum': 0,
+      'pageSize': 100,
+      'complete': 0,
+    };
+    if (showLoading) SmartDialog.showLoading(msg: '加载车号中...');
+    try {
+      final r = await ProductApi()
+          .getRepairPlanList(queryParametrs: queryParameters);
+      final rows = r.toMapList();
+      if (showLoading) SmartDialog.dismiss();
+      final mapped = rows.map((e) {
+        final m = Map<String, dynamic>.from(e);
+        m['displayTrainNum'] =
+            _buildTrainNumDisplay(m['trainNum'], m['ends']);
+        return m;
+      }).toList();
+      // 更新缓存
+      _trainNumCache[typeName] =
+          _TrainNumCacheEntry(mapped, DateTime.now(), _trainNumCacheTTL);
+      if (mounted) {
+        setState(() {
+          trainNumCodeList = mapped;
+        });
+      }
+    } catch (e, stackTrace) {
+      if (showLoading) SmartDialog.dismiss();
+      logger.e('[机统28车号][管理] 后端请求失败: $e\n$stackTrace');
+      if (showLoading && mounted) showToast('获取车号失败，请重试');
+    }
+  }
+
+  /// 快路径加载车号（机型切换时调用）：
+  /// cache → Global 本地筛选 → 后台调后端刷新
+  Future<void> _loadTrainNumFast(String typeName) async {
+    if (typeName.isEmpty) return;
+    // 1. 缓存命中（10 分钟内同机型）→ 直接用，零等待
+    final cached = _trainNumCache[typeName];
+    if (cached != null && !cached.isExpired && cached.rows.isNotEmpty) {
+      if (mounted) setState(() => trainNumCodeList = cached.rows);
+      return;
+    }
+    // 2. Global 本地筛选（毫秒级）→ 先给用户看
+    final localRows = _filterTrainNumFromGlobal(typeName);
+    if (localRows.isNotEmpty && mounted) {
+      setState(() => trainNumCodeList = localRows);
+    }
+    // 3. 后台 fire-and-forget 调后端刷新（showLoading=false，不弹 loading 遮罩）
+    unawaited(_fetchTrainNumFromBackend(typeName, showLoading: false));
   }
 
   // 车号
@@ -611,14 +728,15 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
                                 childrenKey: 'children',
                                 title: '选择机型',
                                 clickCallBack: (selectItem, selectArr) {
+                                  logger.i(selectArr);
                                   setState(() {
-                                    logger.i(selectArr);
                                     jcTypeListSelected['name'] =
                                         selectItem['name'];
                                     jcTypeListSelected['code'] =
                                         selectItem['code'];
-                                    getTrainNumCodeList();
                                   });
+                                  // 快路径：cache → Global 本地筛选 → 后端刷新
+                                  _loadTrainNumFast(selectItem['name']?.toString() ?? '');
                                 },
                               );
                             }
@@ -1085,4 +1203,13 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
       return '';
     }
   }
+}
+
+/// 车号列表缓存条目
+class _TrainNumCacheEntry {
+  final List<Map<String, dynamic>> rows;
+  final DateTime fetchedAt;
+  final Duration ttl;
+  _TrainNumCacheEntry(this.rows, this.fetchedAt, this.ttl);
+  bool get isExpired => DateTime.now().difference(fetchedAt) > ttl;
 }

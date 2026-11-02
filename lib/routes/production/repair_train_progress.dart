@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:jcjx_phone/models/progress.dart';
 
-import '../../index.dart';
+import '../../index.dart' hide PreparationDetailPage;
+import 'package:jcjx_phone/routes/production/repair_train_manage.dart';
 import 'package:intl/intl.dart';
 
 class TrainRepairProgressPage extends StatefulWidget {
@@ -4828,6 +4830,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
   List<Map<String, dynamic>> _receiveGroupOptions = [];
   Map<String, dynamic>? _selectedReceiveGroup;
   List<Map<String, dynamic>> _jt28Options = [];
+
   List<Map<String, dynamic>> _processingMethodOptions = [];
   List<Map<String, dynamic>> _riskLevelOptions = [];
   List<Map<String, dynamic>> _configOptions = [];
@@ -4853,6 +4856,11 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
   bool _loadingSignees = false;
   bool _submitting = false;
   final Set<int> _faultCardExpanded = <int>{};
+
+  // ---- DEBUG 调试面板（debug 模式下点击 AppBar 标题 5 下触发）----
+  static const int _debugTapThreshold = 5;
+  int _debugTapCount = 0;
+  DateTime? _debugLastTap;
 
   // ---- 回填模式（消息中心：详情/填写建议施修方案） ----
   bool get _isFillMode =>
@@ -4931,6 +4939,12 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
   }
 
   @override
+  void reassemble() {
+    _fillEditable = false;
+    super.reassemble();
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _fillStatusPollTimer?.cancel();
@@ -4946,6 +4960,272 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
     }
     super.dispose();
   }
+
+  // ================================================================
+  // DEBUG 调试面板（仅 kDebugMode 生效）
+  // ================================================================
+
+  void _onDebugTapTitle() {
+    if (!kDebugMode) return;
+    final now = DateTime.now();
+    if (_debugLastTap == null ||
+        now.difference(_debugLastTap!) > const Duration(milliseconds: 1500)) {
+      _debugTapCount = 1;
+    } else {
+      _debugTapCount++;
+    }
+    _debugLastTap = now;
+    if (_debugTapCount >= _debugTapThreshold) {
+      _debugTapCount = 0;
+      _showDebugPanel();
+    }
+  }
+
+  void _showDebugPanel() {
+    if (!kDebugMode) return;
+    final currentFillStatus = _fillHeader['fillStatus'] ?? '?';
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey[300],
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text('🛠 调试面板',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text(
+                'fillStatus=$currentFillStatus  _activeFillStage=$_activeFillStage  行数=${_jt28Options.length}',
+                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+              ),
+              const SizedBox(height: 20),
+
+              _debugSectionTitle('① Mock 机统28 数据'),
+              _debugBtnRow([
+                _debugBtn('生成 4 行假数据', () {
+                  _debugMockJt28Rows(4);
+                  Navigator.pop(ctx);
+                }),
+                _debugBtn('生成 1 行假数据', () {
+                  _debugMockJt28Rows(1);
+                  Navigator.pop(ctx);
+                }),
+              ]),
+
+              _debugSectionTitle('② 切换 fillStatus（模拟流程推进）'),
+              _debugBtnRow([
+                _debugBtn('→ 0 总成', () => _debugMockSetFillStatus(0)),
+                _debugBtn('→ 1 技术科', () => _debugMockSetFillStatus(1)),
+                _debugBtn('→ 2 安指', () => _debugMockSetFillStatus(2)),
+                _debugBtn('→ 3 已发出', () => _debugMockSetFillStatus(3)),
+              ]),
+
+              _debugSectionTitle('③ 模拟：我是当前阶段签收人'),
+              _debugBtnRow([
+                _debugBtn('切到签收人视角', () {
+                  _debugMockBecomeReceiver();
+                  Navigator.pop(ctx);
+                }),
+              ]),
+
+              _debugSectionTitle('④ 一键跑通完整 Mock 流程'),
+              _debugBtnRow([
+                _debugBtn('阶段0→阶段1→阶段2→阶段3', () async {
+                  Navigator.pop(ctx);
+                  await _debugMockRunFullFlow();
+                }, accent: true),
+              ]),
+
+              const SizedBox(height: 8),
+              Center(
+                child: TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('关闭'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _debugSectionTitle(String t) => Padding(
+        padding: const EdgeInsets.only(top: 16, bottom: 8),
+        child: Text(t,
+            style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF1E5EB7))),
+      );
+
+  Widget _debugBtn(String label, VoidCallback onTap, {bool accent = false}) =>
+      Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: accent
+                  ? const Color(0xFFE74C3C)
+                  : const Color(0xFF3498DB),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8)),
+            ),
+            onPressed: onTap,
+            child: Text(label, style: const TextStyle(fontSize: 12)),
+          ),
+        ),
+      );
+
+  Widget _debugBtnRow(List<Widget> children) => Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Row(children: children),
+      );
+
+  // ---- Mock 实现 ----
+
+  void _debugMockJt28Rows(int count) {
+    final rows = <Map<String, dynamic>>[];
+    const faults = ['电机异响', '制动不良', '空调故障', '受电弓磨损', '照明不亮', '主断路器跳闸'];
+    for (int i = 0; i < count; i++) {
+      rows.add({
+        'encode': 'MOCK_${i + 1}',
+        'faultPhenomenon': faults[i % faults.length],
+        'vjtWebSearch': {
+          'repairScheme': '',
+          'processSuggestion': '',
+          'deptId': '',
+          'deptName': '',
+          'mainProcessPoint': '',
+          'processMainNode': '',
+          'scheduleNodeCode': '',
+          'scheduleNodeName': '',
+        },
+      });
+    }
+    setState(() {
+      _jt28Options = rows;
+      // controller 在卡片 build 时按行数自动创建，setState 后即重建
+      if (_activeFillStage == 2) _rebuildStage2Selections(rows);
+    });
+    showToast('✅ 已生成 $count 行假数据');
+  }
+
+  void _debugMockSetFillStatus(int status) {
+    // fillStatus 决定了 _activeFillStage，从而决定 UI 展示哪个阶段的卡片
+    // 这里直接改 _activeFillStage（页面状态），不用改 header fillStatus
+    // 因为 Mock 只是测试 UI 流转，不关心后端存储
+    setState(() {
+      _activeFillStage = status.clamp(0, 2);
+      _fillHeader['fillStatus'] = status;
+      _fillEditable = false; // 重置编辑状态，避免残留
+    });
+    final list = _fillHeader['shuntingNoticeList'];
+    if (list is List) {
+      for (final item in list) {
+        if (item is Map) {
+          item['shuntingStep'] = status;
+          item['status'] = status;
+        }
+      }
+    }
+    if (_activeFillStage == 2) {
+      _rebuildStage2Selections(_jt28Options);
+      _ensureStage2Options();
+    }
+    showToast('✅ fillStatus → $status（阶段${_activeFillStage + 1}）');
+  }
+
+  void _debugMockBecomeReceiver() {
+    final user = Global.profile.permissions?.user;
+    if (user == null) {
+      showToast('⚠ 未登录');
+      return;
+    }
+    final stage = _fillHeader['fillStatus'] ?? 0;
+    final deptName = stage == 0
+        ? '技术科'
+        : (stage == 1 ? '安指' : '总成车间');
+    final list = (_fillHeader['shuntingNoticeList'] as List?) ?? [];
+    list.add({
+      'applyUserId': 'mock_apply',
+      'applyUserName': '何博',
+      'auditDeptId': 'mock_dept_$stage',
+      'auditDeptName': deptName,
+      'auditUserId': user.userId,
+      'auditUserName': user.nickName ?? user.userName ?? '我',
+      'auditTime': DateTime.now().toString().substring(0, 19),
+      'shuntingStep': stage,
+      'status': stage,
+    });
+    _fillHeader['shuntingNoticeList'] = list;
+    setState(() {
+      _selectedReceiveGroup = null;
+    });
+    _loadReceiveGroupOptions();
+    showToast('✅ 已切换为签收人视角');
+  }
+
+  Future<void> _debugMockRunFullFlow() async {
+    if (!mounted) return;
+    if (_jt28Options.isEmpty) _debugMockJt28Rows(3);
+    _debugMockBecomeReceiver();
+    await Future.delayed(const Duration(milliseconds: 400));
+    if (!mounted) return;
+
+    // 阶段 0：填建议施修方案
+    for (final c in _fillSchemeControllers.values) {
+      c.text = '【Mock】建议：检查相关部件，必要时更换';
+    }
+    await Future.delayed(const Duration(milliseconds: 200));
+    _debugMockSetFillStatus(1);
+    await Future.delayed(const Duration(milliseconds: 400));
+    if (!mounted) return;
+
+    // 阶段 1：填施修方案
+    for (final c in _fillPlanControllers.values) {
+      c.text = '【Mock】施修：分解检查、清洁、更换磨损件、测试';
+    }
+    _debugMockSetFillStatus(2);
+    await Future.delayed(const Duration(milliseconds: 400));
+    if (!mounted) return;
+
+    // 阶段 2：选 mock 部门+节点
+    for (int i = 0; i < _jt28Options.length; i++) {
+      _fillStage2Sel[i] ??= <String, String>{};
+      _fillStage2Sel[i]!['deptCode'] = 'MOCK_DEPT_$i';
+      _fillStage2Sel[i]!['deptName'] = 'Mock 车间 ${i + 1}';
+      _fillStage2Sel[i]!['mainNodeCode'] = 'MAIN_$i';
+      _fillStage2Sel[i]!['mainNodeName'] = 'Mock 主节点 ${i + 1}';
+      _fillStage2Sel[i]!['schedNodeCode'] = 'SCHED_$i';
+      _fillStage2Sel[i]!['schedNodeName'] = 'Mock 排程节点 ${i + 1}';
+    }
+    setState(() {});
+    _debugMockSetFillStatus(3);
+    showToast('🎉 完整流程 Mock 完成（fillStatus=3）');
+  }
+
+  // ---- End DEBUG ----
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -8442,6 +8722,38 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
     return _isCurrentUserInReceiverGroup(header);
   }
 
+  /// fillStatus=3（已下发）且当前用户属于签收组 → 显示「派工」按钮
+  bool get _showDispatchButton {
+    if (!_isFillMode) return false;
+    if (widget.forceReadOnly) return false;
+    final fs = _asText(_fillHeader['fillStatus']);
+    if (fs != '3') return false;
+    return _isCurrentUserInReceiverGroup(_fillHeader);
+  }
+
+  /// fillStatus=3 已下发 → 点击「派工」跳转到检修作业-明细（派工）界面
+  Future<void> _enterDispatchMode() async {
+    // 从 _fillHeader（后端回查的故障处置单主表）拼 locoInfo，跳派工页
+    final h = _fillHeader;
+    final locoInfo = <String, dynamic>{
+      'code': h['trainEntryCode']?.toString() ?? '',
+      'trainNum': h['trainNum']?.toString() ?? '',
+      'trainNumCode': h['trainNumCode']?.toString() ?? '',
+      'typeName': h['typeName']?.toString() ?? '',
+      'typeCode': h['typeCode']?.toString() ?? '',
+      'ends': h['ends']?.toString() ?? '',
+      'repairMainNodeName': h['repairMainNodeName']?.toString() ?? '',
+      'scheduleNodeName': h['scheduleNodeName']?.toString() ?? '',
+      'stopPlace': h['stopPlace']?.toString() ?? '',
+      'arrivePlatformTime': h['arrivePlatformTime']?.toString() ?? '',
+    };
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => PreparationDetailPage(locoInfo: locoInfo),
+      ),
+    );
+  }
+
   /// 只读详情页签收组字段文本：签收部门去重拼接
   String _fillSignDeptText() {
     final names = <String>[];
@@ -8845,52 +9157,53 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
   }
 
   /// 可编辑模式「发送」：收集建议施修方案 + 下一签收人，调 manualPublish。
-  /// send=false 时仅保存明细（保存接口待确认后启用）。
+  /// send=false 时仅保存明细（允许部分保存，不强制所有项填满）。
   Future<void> _submitFill({required bool send}) async {
     if (_submitting) return;
 
-    // ========== 提交前必填校验（拦截不通过的，不弹确认框） ==========
-    if (_activeFillStage == 0) {
-      for (int i = 0; i < _jt28Options.length; i++) {
-        final text = _fillSchemeControllers[i]?.text.trim() ?? '';
-        if (text.isEmpty) {
-          showToast('第${i + 1}行请填写建议施修方案');
-          return;
-        }
-      }
-    }
-    if (_activeFillStage == 1) {
-      for (int i = 0; i < _jt28Options.length; i++) {
-        final text = _fillPlanControllers[i]?.text.trim() ?? '';
-        if (text.isEmpty) {
-          showToast('第${i + 1}行请填写施修方案');
-          return;
-        }
-      }
-    }
-    if (_activeFillStage == 2) {
-      for (int i = 0; i < _jt28Options.length; i++) {
-        final sel = _fillStage2Sel[i];
-        if (sel == null) {
-          showToast('第${i + 1}行数据异常，请重新进入页面');
-          return;
-        }
-        if ((sel['deptCode'] ?? '').isEmpty || (sel['deptName'] ?? '').isEmpty) {
-          showToast('第${i + 1}行请选择责任部门');
-          return;
-        }
-        if ((sel['mainNodeCode'] ?? '').isEmpty || (sel['mainNodeName'] ?? '').isEmpty) {
-          showToast('第${i + 1}行请选择工序节点');
-          return;
-        }
-        if ((sel['schedNodeCode'] ?? '').isEmpty || (sel['schedNodeName'] ?? '').isEmpty) {
-          showToast('第${i + 1}行请选择排程节点');
-          return;
-        }
-      }
-    }
-    // 发送时必须选签收人
+    // ========== 提交前必填校验 ==========
+    // 只有发送才强制所有项填满；保存允许部分填
     if (send) {
+      if (_activeFillStage == 0) {
+        for (int i = 0; i < _jt28Options.length; i++) {
+          final text = _fillSchemeControllers[i]?.text.trim() ?? '';
+          if (text.isEmpty) {
+            showToast('第${i + 1}行请填写建议施修方案');
+            return;
+          }
+        }
+      }
+      if (_activeFillStage == 1) {
+        for (int i = 0; i < _jt28Options.length; i++) {
+          final text = _fillPlanControllers[i]?.text.trim() ?? '';
+          if (text.isEmpty) {
+            showToast('第${i + 1}行请填写施修方案');
+            return;
+          }
+        }
+      }
+      if (_activeFillStage == 2) {
+        for (int i = 0; i < _jt28Options.length; i++) {
+          final sel = _fillStage2Sel[i];
+          if (sel == null) {
+            showToast('第${i + 1}行数据异常，请重新进入页面');
+            return;
+          }
+          if ((sel['deptCode'] ?? '').isEmpty || (sel['deptName'] ?? '').isEmpty) {
+            showToast('第${i + 1}行请选择责任部门');
+            return;
+          }
+          if ((sel['mainNodeCode'] ?? '').isEmpty || (sel['mainNodeName'] ?? '').isEmpty) {
+            showToast('第${i + 1}行请选择工序节点');
+            return;
+          }
+          if ((sel['schedNodeCode'] ?? '').isEmpty || (sel['schedNodeName'] ?? '').isEmpty) {
+            showToast('第${i + 1}行请选择排程节点');
+            return;
+          }
+        }
+      }
+      // 发送时必须选签收人
       final allUsers = <Map<String, dynamic>>[];
       for (final signee in _signeeList) {
         final users = signee['signUsers'];
@@ -8903,6 +9216,48 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
       if (allUsers.isEmpty) {
         showToast('请选择签收人');
         return;
+      }
+    } else {
+      // 保存：只做轻量提示，不拦截。让用户知道哪些行还没填完。
+      final missing = <String>[];
+      if (_activeFillStage == 0) {
+        for (int i = 0; i < _jt28Options.length; i++) {
+          final text = _fillSchemeControllers[i]?.text.trim() ?? '';
+          if (text.isEmpty) missing.add('第${i + 1}行建议施修方案');
+        }
+      } else if (_activeFillStage == 1) {
+        for (int i = 0; i < _jt28Options.length; i++) {
+          final text = _fillPlanControllers[i]?.text.trim() ?? '';
+          if (text.isEmpty) missing.add('第${i + 1}行施修方案');
+        }
+      } else if (_activeFillStage == 2) {
+        for (int i = 0; i < _jt28Options.length; i++) {
+          final sel = _fillStage2Sel[i];
+          if (sel == null) continue;
+          if ((sel['deptCode'] ?? '').isEmpty) missing.add('第${i + 1}行责任部门');
+          if ((sel['mainNodeCode'] ?? '').isEmpty) missing.add('第${i + 1}行工序节点');
+          if ((sel['schedNodeCode'] ?? '').isEmpty) missing.add('第${i + 1}行排程节点');
+        }
+      }
+      if (missing.isNotEmpty) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('部分项未填'),
+            content: Text('以下内容还没填：\n${missing.join('\n')}\n\n确定保存已填部分？'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('继续填写'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('仍然保存'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true) return;
       }
     }
 
@@ -10611,13 +10966,17 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
         },
         child: Scaffold(
           appBar: AppBar(
-            title: Text(_isFillMode
-                ? (_fillReadOnly
-                    ? '故障处置单详情'
-                    : (_activeFillStage == 0
-                        ? '填写建议施修方案'
-                        : (_activeFillStage == 1 ? '填写施修方案' : '编辑责任部门/完成节点')))
-                : '检修过程故障处置单'),
+            title: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _onDebugTapTitle,
+              child: Text(_isFillMode
+                  ? (_fillReadOnly
+                      ? '故障处置单详情'
+                      : (_activeFillStage == 0
+                          ? '填写建议施修方案'
+                          : (_activeFillStage == 1 ? '填写施修方案' : '编辑责任部门/完成节点')))
+                  : '检修过程故障处置单'),
+            ),
             backgroundColor: Colors.white,
             elevation: 1,
           ),
@@ -11023,6 +11382,18 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                                                   : (fs == '1' ? 1 : 0));
                                             },
                                       child: Text(_fillActionButtonLabel),
+                                    ),
+                                  ),
+                                ],
+                                if (_showDispatchButton) ...[
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      onPressed: _enterDispatchMode,
+                                      icon: const Icon(
+                                        Icons.assignment_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('派工'),
                                     ),
                                   ),
                                 ],
