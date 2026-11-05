@@ -370,6 +370,23 @@ class ProductApi extends AppApi {
     }
   }
 
+  // 调查清单详情（点击查看时按 masInformationCode 查询）
+  // /dispatch/masSaleInformation/selectAll
+  Future<dynamic> getMasInformationList({
+    Map<String, dynamic>? queryParametrs,
+  }) async {
+    try {
+      var r = await AppApi.dio.get(
+        '/dispatch/masSaleInformation/selectAll',
+        queryParameters: queryParametrs,
+      );
+      return r.data;
+    } catch (e) {
+      _handleException(e);
+      return null;
+    }
+  }
+
   // 更新调查内容。
   // /dispatch/masInvestigateList/update
   Future<dynamic> updateMasInvestigateList(

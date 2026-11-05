@@ -1,5 +1,6 @@
 import '../../index.dart';
 import 'package:jcjx_phone/models/progress.dart';
+import '../vehicle28/jt28_list_from_progress.dart';
 
 /// 作业进度展示页面
 class WorkProgressPage extends StatefulWidget {
@@ -182,66 +183,62 @@ class _WorkProgressPageState extends State<WorkProgressPage> {
     );
   }
 
-  /// 顶部主节点横向切换栏（当前页高亮，点击切页，与 PageView 双向联动）
+  /// 顶部主节点自动换行栏（Wrap，一屏全显示，不再横向滑动）
   Widget _buildNodeTabs() {
     return Container(
       color: Colors.white,
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: SizedBox(
-        height: 36,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          itemCount: _mainNodeNames.length,
-          separatorBuilder: (_, __) => const SizedBox(width: 8),
-          itemBuilder: (context, index) {
-            final name = _mainNodeNames[index];
-            final selected = index == _currentPage;
-            return GestureDetector(
-              onTap: () {
-                _pageController.animateToPage(
-                  index,
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOut,
-                );
-              },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: _mainNodeNames.asMap().entries.map((entry) {
+          final index = entry.key;
+          final name = entry.value;
+          final selected = index == _currentPage;
+          return GestureDetector(
+            onTap: () {
+              _pageController.animateToPage(
+                index,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOut,
+              );
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: selected
+                    ? const Color(0xFF2563EB)
+                    : const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
                   color: selected
                       ? const Color(0xFF2563EB)
-                      : const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: selected
-                        ? const Color(0xFF2563EB)
-                        : const Color(0xFFE2E8F0),
-                  ),
-                  boxShadow: selected
-                      ? [
-                          BoxShadow(
-                            color: const Color(0xFF2563EB).withOpacity(0.35),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ]
-                      : null,
+                      : const Color(0xFFE2E8F0),
                 ),
-                child: Text(
-                  name,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight:
-                        selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected ? Colors.white : const Color(0xFF475569),
-                  ),
+                boxShadow: selected
+                    ? [
+                        BoxShadow(
+                          color: const Color(0xFF2563EB).withOpacity(0.35),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Text(
+                name,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight:
+                      selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? Colors.white : const Color(0xFF475569),
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        }).toList(),
       ),
     );
   }
@@ -373,41 +370,37 @@ class _WorkProgressPageState extends State<WorkProgressPage> {
             thickness: 1,
             color: Color(0xFFF1F5F9),
           ),
-          // 三种进度（每行可点击）
+          // 进度项（只展示有安排的种类，没有就放空）
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
             child: node == null
-                ? const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Center(
-                      child: Text(
-                        '该主节点暂无安排',
-                        style:
-                            TextStyle(fontSize: 13, color: Color(0xFF94A3B8)),
-                      ),
-                    ),
-                  )
-                : Column(
-                    children: [
-                      _buildClickableProgressTile(
-                        dept: dept,
-                        node: node,
-                        kind: _ProgressKind.self,
-                      ),
-                      const SizedBox(height: 6),
-                      _buildClickableProgressTile(
-                        dept: dept,
-                        node: node,
-                        kind: _ProgressKind.mutual,
-                      ),
-                      const SizedBox(height: 6),
-                      _buildClickableProgressTile(
-                        dept: dept,
-                        node: node,
-                        kind: _ProgressKind.jt28,
-                      ),
-                    ],
-                  ),
+                ? const SizedBox.shrink()
+                : () {
+                    final kinds = <_ProgressKind>[
+                      _ProgressKind.self,
+                      _ProgressKind.mutual,
+                      _ProgressKind.jt28,
+                    ].where((k) {
+                      final m = _kindMeta(k);
+                      return m.totalOf(node) > 0;
+                    }).toList();
+                    if (kinds.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    return Column(
+                      children: [
+                        for (var i = 0; i < kinds.length; i++) ...[
+                          _buildClickableProgressTile(
+                            dept: dept,
+                            node: node,
+                            kind: kinds[i],
+                          ),
+                          if (i < kinds.length - 1)
+                            const SizedBox(height: 6),
+                        ],
+                      ],
+                    );
+                  }(),
           ),
         ],
       ),
@@ -430,7 +423,31 @@ class _WorkProgressPageState extends State<WorkProgressPage> {
       color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        onTap: total == 0 ? null : () => _showProgressDetail(dept, node, kind),
+        onTap: total == 0
+            ? null
+            : () {
+                if (kind == _ProgressKind.jt28) {
+                  // 机统28 → 跳转新页面
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => Jt28ListFromProgress(
+                        deptName: dept.deptName ?? '',
+                        trainType: widget.trainInfo?['typeName']?.toString(),
+                        processMainNode: node.repairMainNodeName ?? '',
+                        repairProcCode:
+                            widget.trainInfo?['repairProcCode']?.toString(),
+                        trainEntryCode:
+                            widget.trainInfo?['code']?.toString(),
+                        machineModel:
+                            widget.trainInfo?['typeCode']?.toString(),
+                      ),
+                    ),
+                  );
+                } else {
+                  // 自检/互检 → 原有详情弹窗
+                  _showProgressDetail(dept, node, kind);
+                }
+              },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(

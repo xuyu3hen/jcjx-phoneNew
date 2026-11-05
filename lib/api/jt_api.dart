@@ -143,6 +143,18 @@ class JtApi extends AppApi{
     return JtMessageList.fromJson((r.data['data'])['data']);
   }
 
+  /// 机统28按配置条件查询（作业进度页点击跳转时用）
+  Future<JtMessageList> getJtListByConfigCodeList({
+    Map<String,dynamic>? data
+  })async{
+    var r = await AppApi.dio.post(
+      '/tasks/vJtWebSearch/selectAllByConfigCodeList',
+      data: data
+    );
+    log('getJtListByConfigCodeList${r.data}');
+    return JtMessageList.fromJson((r.data['data'])['data']);
+  }
+
   // 机统自动派活人员组分组查找
   Future<dynamic> getJtAssign()async{
     var r = await AppApi.dio.post(

@@ -29,6 +29,7 @@ class JtMessage{
     String? reportDate;
     String? repairPicture;
     String? maintenanceNotice;
+    String? repairScheme;
     String? faultAssumption;
     int? team;
     String? professionalSystem;
@@ -84,6 +85,7 @@ class JtMessage{
         this.reportDate,
         this.repairPicture,
         this.maintenanceNotice,
+        this.repairScheme,
         this.faultAssumption,
         this.team,
         this.professionalSystem,

@@ -7875,10 +7875,20 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
       _logger.i('[修程通知单签收组] 页面收到签收组 rows=${rows.length}');
       _logger.i('[修程通知单签收组] 签收组原始数据=$rows');
 
-      // 按流程阶段过滤签收组：只保留 step == _activeFillStage + 1 的签收组
-      // 发布模式 _activeFillStage=0 → step=1（下一阶段）
-      // 回填模式 _activeFillStage=fillStatus → step=fillStatus+1（当前阶段之后）
-      final targetStep = _activeFillStage + 1;
+      // 打印原始 step 值用于调试
+      for (int i = 0; i < rows.length; i++) {
+        final s = _parseId(rows[i]['step']) ?? _parseId(rows[i]['shuntingStep']);
+        final name = rows[i]['name'] ?? rows[i]['displayText'] ?? rows[i]['groupName'] ?? '';
+        _logger.i('[签收组原始] [$i] step=$s name=$name');
+      }
+
+      // 按流程阶段过滤签收组
+      // fillStatus=0（总成）→ 技术科签收 → step=2
+      // fillStatus=1（技术科）→ 安指签收 → step=3
+      // fillStatus=2（安指）→ ... → step=4
+      // 即 step = fillStatus + 2（或 _activeFillStage + 2）
+      final targetStep = _activeFillStage + 2;
+      _logger.i('[签收组] _activeFillStage=$_activeFillStage targetStep=$targetStep');
       final stepFiltered = rows.where((r) {
         final step = _parseId(r['step']) ?? _parseId(r['shuntingStep']);
         return step == null || step == targetStep;
@@ -9106,13 +9116,18 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
   }
 
   /// 默认签收组：
-  /// 发布模式（noticeType=22）选第一个；
-  /// 阶段1（技术科填施修方案）选第二个；
-  /// 阶段2（安指派工，编辑责任部门/完成节点）选第三个
+  /// - 如果 step 过滤生效（rows 只有 1 个），直接返回 first
+  /// - 如果 step 过滤没生效（rows 有多个，兜底了原始列表），按 _activeFillStage 选：
+  ///   阶段0（总成）→ rows[0]（技术科）
+  ///   阶段1（技术科填施修方案）→ rows[1]（安指）
+  ///   阶段2（安指派工）→ rows[2]
   Map<String, dynamic>? _defaultReceiveGroup(List<Map<String, dynamic>> rows) {
     if (rows.isEmpty) return null;
-    // rows 已按 step 过滤，直接取第一个
-    return rows.first;
+    if (rows.length == 1) return rows.first;
+    // 多个时按阶段选对应的签收组
+    int index = _activeFillStage.clamp(0, rows.length - 1);
+    _logger.i('[默认签收组] rows.length=${rows.length} _activeFillStage=$_activeFillStage 选中 index=$index');
+    return rows[index];
   }
 
   /// 选中并回写默认签收组（仅当前未选时）
