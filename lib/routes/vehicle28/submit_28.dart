@@ -96,8 +96,10 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
 
   // 自动派活
   bool isAssigned = false;
-  String completeLabel = '工长派工';
+  String completeLabel = '车间派工';
   int completeStatus = 1;
+  // 派工方式编码：2 自检自修 / 3 车间派工
+  int dispatchMode = 3;
 
   Map<dynamic, dynamic> dynamciTypeSelected = {};
 
@@ -689,24 +691,43 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         title: const Text('机统28-提报（作业）'),
+        backgroundColor: const Color(0xFF1E40AF),
+        elevation: 0,
+        centerTitle: true,
       ),
-      // resizeToAvoidBottomInset: false,
+      backgroundColor: const Color(0xFFF1F5F9),
       body: _buildBody(),
       bottomNavigationBar: _footer(),
     );
   }
 
   Widget _buildBody() {
-    // reportDate = DateTime.now();
+    final bottom = MediaQuery.of(context).viewInsets.bottom;
     return Container(
         width: MediaQuery.of(context).size.width,
-        height: MediaQuery.of(context).size.height,
-        decoration: const BoxDecoration(color: Colors.white),
+        decoration: const BoxDecoration(color: Color(0xFFF1F5F9)),
         child: ListView(
+          padding: EdgeInsets.only(bottom: bottom + 80),
           children: <Widget>[
-            Column(
+            // ========== 表单区（白色圆角卡片） ==========
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.05),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Column(
                 mainAxisAlignment: MainAxisAlignment.start,
                 children: <Widget>[
                   // ZjcFormSelectCell(
@@ -868,85 +889,139 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
                     },
                   ),
 
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        '派工方式',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
+                  // ========== 派工方式 ==========
+                  Container(
+                    margin: const EdgeInsets.only(top: 16),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF0FDF4),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFF86EFAC).withOpacity(0.5)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: const [
+                            Icon(Icons.work_rounded, color: Color(0xFF16A34A), size: 18),
+                            SizedBox(width: 6),
+                            Text(
+                              '派工方式',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF166534),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          ChoiceChip(
-                            label: const Text('自检自修'),
-                            selected: completeStatus == 0,
-                            selectedColor: Colors.lightBlueAccent,
-                            backgroundColor: Colors.grey[300],
-                            onSelected: (bool selected) {
-                              if (!selected) return;
-                              setState(() {
-                                completeStatus = 0;
-                                completeLabel = '自检自修';
-                              });
-                            },
-                          ),
-                          const SizedBox(width: 20),
-                          ChoiceChip(
-                            label: const Text('工长派工'),
-                            selected: completeStatus == 1,
-                            selectedColor: Colors.lightBlueAccent,
-                            backgroundColor: Colors.grey[300],
-                            onSelected: (bool selected) {
-                              if (!selected) return;
-                              setState(() {
-                                completeStatus = 1;
-                                completeLabel = '工长派工';
-                                // 工长派工时清空自检自修专用字段，避免污染
-                                workshop = null;
-                                workshopId = null;
-                                team = null;
-                                teamCode = null;
-                                repairMainNodeName = null;
-                                repairMainNodeCode = null;
-                                repairMainNodeList = [];
-                                scheduleNodeName = null;
-                                scheduleNodeCode = null;
-                                scheduleNodeList = [];
-                              });
-                            },
-                          ),
-                        ],
-                      ),
-                    ],
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Text('自检自修'),
+                                selected: completeStatus == 0,
+                                selectedColor: const Color(0xFF16A34A),
+                                backgroundColor: Colors.white,
+                                labelStyle: TextStyle(
+                                  color: completeStatus == 0 ? Colors.white : const Color(0xFF6B7280),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  side: BorderSide(
+                                    color: completeStatus == 0 ? const Color(0xFF16A34A) : const Color(0xFFD1D5DB),
+                                  ),
+                                ),
+                                onSelected: (bool selected) {
+                                  if (!selected) return;
+                                  setState(() {
+                                    completeStatus = 0;
+                                    dispatchMode = 2;
+                                    completeLabel = '自检自修';
+                                  });
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Text('车间派工'),
+                                selected: completeStatus == 1,
+                                selectedColor: const Color(0xFF2563EB),
+                                backgroundColor: Colors.white,
+                                labelStyle: TextStyle(
+                                  color: completeStatus == 1 ? Colors.white : const Color(0xFF6B7280),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  side: BorderSide(
+                                    color: completeStatus == 1 ? const Color(0xFF2563EB) : const Color(0xFFD1D5DB),
+                                  ),
+                                ),
+                                onSelected: (bool selected) {
+                                  if (!selected) return;
+                                  setState(() {
+                                    completeStatus = 1;
+                                    dispatchMode = 3;
+                                    completeLabel = '车间派工';
+                                    workshop = null;
+                                    workshopId = null;
+                                    team = null;
+                                    teamCode = null;
+                                    repairMainNodeName = null;
+                                    repairMainNodeCode = null;
+                                    repairMainNodeList = [];
+                                    scheduleNodeName = null;
+                                    scheduleNodeCode = null;
+                                    scheduleNodeList = [];
+                                  });
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                  // 故障视频及图片
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(10, 10, 0, 5),
-                        child: Text(
-                          '故障视频及图片',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
+
+                  // ========== 故障视频及图片 ==========
+                  Container(
+                    margin: const EdgeInsets.only(top: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFDF2F8),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFF9A8D4).withOpacity(0.5)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: const [
+                            Icon(Icons.videocam_rounded, color: Color(0xFFDB2777), size: 18),
+                            SizedBox(width: 6),
+                            Text(
+                              '故障视频及图片',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF9D174D),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        margin: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
                             color: Colors.white,
-                            borderRadius:
-                                const BorderRadius.all(Radius.circular(20)),
-                            border: Border.all(color: Colors.brown)),
-                        child: ZjcAssetPicker(
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFF9A8D4).withOpacity(0.4)),
+                          ),
+                          child: ZjcAssetPicker(
                           assetType: APC.AssetType.imageAndVideo,
                           maxAssets: 9,
                           selectedAssets: assestPics,
@@ -987,7 +1062,9 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
                       ),
                     ],
                   ),
-                ])
+                  ),
+                ]),
+              ),
           ],
         ));
   }
@@ -1053,6 +1130,7 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
               'repairWorkResource': repairWorkResource['code'],
               'riskLevel': riskLevel,
               'completeStatus': completeStatus,
+              'dispatchMode': dispatchMode,
               'status': 0
             };
             queryParameters.removeWhere((key, value) {
@@ -1060,14 +1138,18 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
               if (value is String && value.trim().isEmpty) return true;
               return false;
             });
-            if (completeStatus == 0) {
-              // 自检自修：检修人、所属部门一并提交；工长派工不提交这些字段
+            if (dispatchMode == 2) {
+              // 自检自修：提报人自己就是作业者，保持提报人车间/班组
               queryParameters['repairPersonnel'] =
                   Global.profile.permissions?.user.userId;
               queryParameters['deptId'] =
                   Global.profile.permissions?.user.deptId;
               queryParameters['deptName'] =
                   Global.profile.permissions?.user.dept?.deptName;
+            } else if (dispatchMode == 3) {
+              // 车间派工：传提报车间（parentId），team 由后端统一置空
+              queryParameters['deptId'] =
+                  Global.profile.permissions?.user.dept?.parentId;
             }
             if (faultPics.isNotEmpty) {
               await JtApi().uploadMixJt(imagedata: faultPics).then(
@@ -1118,11 +1200,39 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
           }
       },
       child: Container(
-        alignment: Alignment.center,
-        color: Colors.blueGrey[100],
-        height: 50,
-        child: const Text('故障提报',
-            style: TextStyle(color: Colors.black, fontSize: 18)),
+        margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        height: 52,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(26),
+          gradient: const LinearGradient(
+            colors: [Color(0xFF1E40AF), Color(0xFF3B82F6)],
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF1E40AF).withOpacity(0.4),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.send_rounded, color: Colors.white, size: 22),
+            const SizedBox(width: 8),
+            Text(
+              _submitting ? '提报中...' : '故障提报',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 2,
+              ),
+            ),
+          ],
+        ),
       ),
     ));
   }

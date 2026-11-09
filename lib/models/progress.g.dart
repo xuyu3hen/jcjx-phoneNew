@@ -292,6 +292,18 @@ RepairMainNodeProgress _$RepairMainNodeProgressFromJson(
           (json['completeMutualInspectionCount'] as num?)?.toInt(),
       totalJt28Count: (json['totalJt28Count'] as num?)?.toInt(),
       completeJt28Count: (json['completeJt28Count'] as num?)?.toInt(),
+      totalSpecialInspectionCount:
+          (json['totalSpecialInspectionCount'] as num?)?.toInt(),
+      completeSpecialInspectionCount:
+          (json['completeSpecialInspectionCount'] as num?)?.toInt(),
+      totalJt28MutualInspectionCount:
+          (json['totalJt28MutualInspectionCount'] as num?)?.toInt(),
+      completeJt28MutualInspectionCount:
+          (json['completeJt28MutualInspectionCount'] as num?)?.toInt(),
+      totalJt28SpecialInspectionCount:
+          (json['totalJt28SpecialInspectionCount'] as num?)?.toInt(),
+      completeJt28SpecialInspectionCount:
+          (json['completeJt28SpecialInspectionCount'] as num?)?.toInt(),
     );
 
 Map<String, dynamic> _$RepairMainNodeProgressToJson(
@@ -306,4 +318,12 @@ Map<String, dynamic> _$RepairMainNodeProgressToJson(
       'completeMutualInspectionCount': instance.completeMutualInspectionCount,
       'totalJt28Count': instance.totalJt28Count,
       'completeJt28Count': instance.completeJt28Count,
+      'totalSpecialInspectionCount': instance.totalSpecialInspectionCount,
+      'completeSpecialInspectionCount': instance.completeSpecialInspectionCount,
+      'totalJt28MutualInspectionCount': instance.totalJt28MutualInspectionCount,
+      'completeJt28MutualInspectionCount':
+          instance.completeJt28MutualInspectionCount,
+      'totalJt28SpecialInspectionCount': instance.totalJt28SpecialInspectionCount,
+      'completeJt28SpecialInspectionCount':
+          instance.completeJt28SpecialInspectionCount,
     };

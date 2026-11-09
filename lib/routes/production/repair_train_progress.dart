@@ -8105,15 +8105,85 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
         .join('\n');
   }
 
-  Widget _sectionCard({required List<Widget> children}) {
-    return Card(
+  Widget _sectionCard({
+    required List<Widget> children,
+    Color? accentColor,
+    String? title,
+    IconData? titleIcon,
+  }) {
+    return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: children,
-        ),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withOpacity(0.05),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title != null)
+            Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: (accentColor ?? const Color(0xFF2563EB))
+                    .withOpacity(0.08),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(11),
+                  topRight: Radius.circular(11),
+                ),
+                border: Border(
+                  bottom: BorderSide(
+                    color: (accentColor ?? const Color(0xFF2563EB))
+                        .withOpacity(0.25),
+                    width: 1,
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 4,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: accentColor ?? const Color(0xFF2563EB),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (titleIcon != null) ...[
+                    Icon(titleIcon,
+                        size: 16,
+                        color: accentColor ?? const Color(0xFF2563EB)),
+                    const SizedBox(width: 4),
+                  ],
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: accentColor ?? const Color(0xFF1E40AF),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+                12, title != null ? 12 : 12, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: children,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -8976,60 +9046,83 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
     final repairName = _pickText(_fillHeader, ['repairProcName']);
     final repairTimes = _pickText(_fillHeader, ['repairTimes']);
     final items = <List<String>>[
-      [
-        '机型',
-        _pickText(_fillHeader, ['typeName'])
-      ],
-      [
-        '车号',
-        _pickText(_fillHeader, ['trainNum'])
-      ],
+      ['机型', _pickText(_fillHeader, ['typeName'])],
+      ['车号', _pickText(_fillHeader, ['trainNum'])],
       ['修程修次', '$repairName $repairTimes'.trim()],
-      [
-        '工序节点',
-        _pickText(_fillHeader, ['repairMainNodeName'])
-      ],
-      [
-        '排程节点',
-        _pickText(_fillHeader, ['scheduleNodeName'])
-      ],
+      ['工序节点', _pickText(_fillHeader, ['repairMainNodeName'])],
+      ['排程节点', _pickText(_fillHeader, ['scheduleNodeName'])],
       ['处理状态', _fillStatusText(_fillHeader['fillStatus'])],
       ['发布时间', timeText(_fillHeader['createdTime'])],
     ];
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: _sectionCard(
-        children: [
-          Wrap(
-            spacing: 18,
-            runSpacing: 10,
-            children: items.map((e) {
-              final hasValue = e[1].isNotEmpty;
-              return Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('${e[0]}：',
-                      style: const TextStyle(
-                          fontSize: 13, color: Color(0xFF64748B))),
-                  Text(hasValue ? e[1] : '—',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: hasValue
-                            ? const Color(0xFF0F172A)
-                            : const Color(0xFF94A3B8),
-                      )),
-                ],
-              );
-            }).toList(),
+    Widget infoTile(String label, String value) {
+      final hasValue = value.isNotEmpty;
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF7ED),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFFFED7AA)),
           ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFED7AA),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFFC2410C)),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                hasValue ? value : '—',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: hasValue
+                      ? const Color(0xFF0F172A)
+                      : const Color(0xFF94A3B8),
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return _sectionCard(
+      accentColor: const Color(0xFFEA580C),
+      title: '机车信息',
+      titleIcon: Icons.directions_railway_rounded,
+      children: [
+        for (int i = 0; i < items.length; i += 2) ...[
+          Row(
+            children: [
+              infoTile(items[i][0], items[i][1]),
+              if (i + 1 < items.length) ...[
+                const SizedBox(width: 10),
+                infoTile(items[i + 1][0], items[i + 1][1]),
+              ] else
+                const Spacer(),
+            ],
+          ),
+          if (i + 2 < items.length) const SizedBox(height: 10),
         ],
-      ),
+      ],
     );
   }
 
-  /// 发布模式（noticeType=22）的机车基本信息卡片
   Widget _buildPublishInfoCard() {
     final item = widget.item;
     final items = <List<String>>[
@@ -9041,57 +9134,72 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
       ['排程节点', item.scheduleNodeName ?? ''],
       ['配属段', item.assignSegmentName ?? ''],
     ];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: _sectionCard(
-        children: [
-          Row(
+
+    Widget infoTile(String label, String value) {
+      final hasValue = value.isNotEmpty;
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF7ED),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFFFED7AA)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                width: 4,
-                height: 14,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF2563EB),
-                  borderRadius: BorderRadius.circular(2),
+                  color: const Color(0xFFFED7AA),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFFC2410C)),
                 ),
               ),
-              const SizedBox(width: 8),
-              const Text(
-                '机车信息',
+              const SizedBox(height: 6),
+              Text(
+                hasValue ? value : '—',
                 style: TextStyle(
-                  fontSize: 15,
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: Color(0xFF0F172A),
+                  color: hasValue
+                      ? const Color(0xFF0F172A)
+                      : const Color(0xFF94A3B8),
                 ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 18,
-            runSpacing: 10,
-            children: items.map((e) {
-              final hasValue = e[1].isNotEmpty;
-              return Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('${e[0]}：',
-                      style: const TextStyle(
-                          fontSize: 13, color: Color(0xFF64748B))),
-                  Text(hasValue ? e[1] : '—',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: hasValue
-                            ? const Color(0xFF0F172A)
-                            : const Color(0xFF94A3B8),
-                      )),
-                ],
-              );
-            }).toList(),
+        ),
+      );
+    }
+
+    return _sectionCard(
+      accentColor: const Color(0xFFEA580C),
+      title: '机车信息',
+      titleIcon: Icons.directions_railway_rounded,
+      children: [
+        for (int i = 0; i < items.length; i += 2) ...[
+          Row(
+            children: [
+              infoTile(items[i][0], items[i][1]),
+              if (i + 1 < items.length) ...[
+                const SizedBox(width: 10),
+                infoTile(items[i + 1][0], items[i + 1][1]),
+              ] else
+                const Spacer(),
+            ],
           ),
+          if (i + 2 < items.length) const SizedBox(height: 10),
         ],
-      ),
+      ],
     );
   }
 
@@ -10980,6 +11088,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
           return true;
         },
         child: Scaffold(
+          resizeToAvoidBottomInset: true,
           appBar: AppBar(
             title: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -10992,33 +11101,64 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                           : (_activeFillStage == 1 ? '填写施修方案' : '编辑责任部门/完成节点')))
                   : '检修过程故障处置单'),
             ),
-            backgroundColor: Colors.white,
-            elevation: 1,
+            backgroundColor: const Color(0xFF1E40AF),
+            foregroundColor: Colors.white,
+            elevation: 0,
           ),
+          backgroundColor: const Color(0xFFF1F5F9),
           body: GestureDetector(
             behavior: HitTestBehavior.translucent,
             onTap: () => FocusScope.of(context).unfocus(),
-            child: ListView(
-              padding: const EdgeInsets.all(12),
-              children: [
-              _sectionCard(
-                children: [
-                  Center(
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final bottom = MediaQuery.of(context).viewInsets.bottom;
+                return ListView(
+                  padding: EdgeInsets.only(
+                    left: 12,
+                    right: 12,
+                    top: 12,
+                    bottom: bottom + 100,
+                  ),
+                  children: [
+              // 顶部渐变单据标题卡
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF1E40AF), Color(0xFF3B82F6)],
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF1E40AF).withOpacity(0.25),
+                      blurRadius: 8,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.assignment_rounded, color: Colors.white, size: 24),
+                    const SizedBox(width: 10),
+                    Expanded(
                       child: Text(
                         _isFillMode
                             ? _pickText(_fillHeader, ['formName'])
                             : _pageTitle,
                         style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                          height: 1.35,
                         ),
-                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               // 机型/车号等信息卡：发布模式显示基本信息卡，回填只读显示完整信息卡
               if (!_isFillMode && widget.noticeType == 22)
@@ -11050,26 +11190,10 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
               ] else if ((_isFillMode && _fillReadOnly) || (!_isFillMode && widget.noticeType == 22)) ...[
                 // 回填模式只读 或 发布模式（noticeType=22）：完整 13 列横向表格（对齐 Web 施修明细）
                 _sectionCard(
+                  accentColor: const Color(0xFF0891B2),
+                  title: '施修明细',
+                  titleIcon: Icons.build_circle_outlined,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 4,
-                          height: 16,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF10B981),
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        const Text(
-                          '施修明细',
-                          style: TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.w600),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
                     readOnlyFullTable(),
                   ],
                 ),
@@ -11087,6 +11211,9 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                   AbsorbPointer(
                     absorbing: _loadingSignees || _loadingReceiveGroup,
                     child: _sectionCard(
+                      accentColor: const Color(0xFFC026D3),
+                      title: '签收流程',
+                      titleIcon: Icons.verified_user_rounded,
                       children: [
                   _selectField(
                     label: '签收组',
@@ -11135,22 +11262,39 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                       );
                     },
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      const Text(
-                        '签收人',
-                        style: TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w600),
-                      ),
-                      if (_signeeLockedByReceiveGroup) ...[
-                        const SizedBox(width: 8),
+                  const SizedBox(height: 14),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFAF5FF),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: const Color(0xFFF5D0FE)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.person_pin_rounded, size: 16, color: Color(0xFFC026D3)),
+                        const SizedBox(width: 6),
                         const Text(
-                          '已由签收组自动回写',
-                          style: TextStyle(fontSize: 12, color: Colors.grey),
+                          '签收人',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFA21C7F),
+                          ),
                         ),
+                        if (_signeeLockedByReceiveGroup) ...[
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              '已由签收组自动回写',
+                              style: TextStyle(fontSize: 11, color: Color(0xFFC026D3)),
+                              textAlign: TextAlign.right,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                   const SizedBox(height: 8),
                   ..._signeeList.asMap().entries.map((entry) {
@@ -11372,7 +11516,9 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                 ],
               ),
               const SizedBox(height: 12),
-            ],
+                    ],
+              );
+            },
           ),
         ),
         bottomNavigationBar: SafeArea(

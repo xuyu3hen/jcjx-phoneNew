@@ -83,139 +83,245 @@ class _TaskPackageState extends State<TaskPackage> {
 
   // 列表
   Widget _buildBody(){
-      return SingleChildScrollView(
+      return Container(
+        color: const Color(0xFFF1F5F9),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.start,
-          children: <Widget>[
+          children: [
+            // ========== 顶部渐变标题卡 ==========
             Container(
-              alignment: Alignment.topCenter,
-              height: (MediaQuery.of(context).size.height)*0.8,
-              child: ListView.separated(
-                itemCount: _items.length,
-                itemBuilder: (context,index){
-                  return _itemWidget(_items[index]);
-                }, 
-                separatorBuilder: (context,index) => const SizedBox(height: .0,), 
-              )
-            )
-          ]
+              margin: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF1E40AF), Color(0xFF3B82F6)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.blue.withOpacity(0.25),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(
+                      Icons.folder_special_rounded,
+                      color: Colors.white,
+                      size: 32,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '个人作业包',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '共 ${_items.length} 个作业包',
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // ========== 作业包列表 ==========
+            Expanded(
+              child: Container(
+                margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: ListView.separated(
+                  itemCount: _items.length,
+                  itemBuilder: (context,index){
+                    return _itemWidget(_items[index]);
+                  }, 
+                  separatorBuilder: (context,index) => const SizedBox(height: 10), 
+                ),
+              ),
+            ),
+          ],
         ),
       );
     }
 
   // 数据模板
   Widget _itemWidget(IndividualTaskPackage item) {
-    var cell = Padding(
-      padding: const EdgeInsetsDirectional.all(5),
-      child: Container(
-        margin: const EdgeInsets.all(3),
-        constraints: const BoxConstraints.tightFor(height: 109),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.all(Radius.circular(10)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black54,
-              offset: Offset(2.0, 2.0),
-              blurRadius: 4.0
-            )
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            if(item.wholePackage!&&item.progress == 0)...[
-              ListTile(
-                dense: true,
-                leading: Text('${item.name}',style: const TextStyle(fontSize: 18.0),),
-                title: Text('${item.station}',style: const TextStyle(fontSize: 16.0)),
-                // subtitle: Text(""),
-                trailing:ElevatedButton(onPressed: (){
-                  changeABDialog(item);
-                }, 
-                child: Text(item.ends??'A/B',style: tileText(18.0,bold: FontWeight.bold,col: item.ends =='B'?Colors.orange:Colors.red),)),
+    final progressVal = item.progress == 0 ? 0.0 : (item.completeCount! / item.total!);
+    final isFullPackage = item.wholePackage!;
+    final progressColor = progressVal >= 1.0 ? const Color(0xFF10B981) : const Color(0xFF3B82F6);
+    var cell = Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.06),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          // ---------- 顶部渐变条 + 标题 + A/B 徽标 ----------
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF1E40AF), Color(0xFF3B82F6)],
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
               ),
-            ]else if(item.wholePackage!)...[
-              ListTile(
-                dense: true,
-                leading: Text('${item.name}',style: const TextStyle(fontSize: 18.0),),
-                title: Text('${item.station}',style: const TextStyle(fontSize: 16.0)),
-                // subtitle: Text(""),
-                trailing:Text(item.ends??'A/B',style: tileText(18.0,bold: FontWeight.bold,col: item.ends =='B'?Colors.orange:Colors.red),),
-              ),
-            ]else...[
-              ListTile(
-                dense: true,
-                leading: Text('${item.name}',style: const TextStyle(fontSize: 18.0),),
-                title: Text('${item.station}',style: const TextStyle(fontSize: 16.0)),
-              ),
-            ],
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+            ),
+            child: Row(
               children: [
-                const Text('作业进度'),
-                SizedBox(
-                  height: 5,
-                  width: 240,
-                  child: LinearProgressIndicator(
-                    backgroundColor: Colors.grey[200],
-                    valueColor: const AlwaysStoppedAnimation(Colors.blue),
-                    value: item.progress == 0? 0 : (item.completeCount!/item.total!),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.2),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.workspace_premium_rounded, color: Colors.white, size: 20),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${item.name}',
+                        style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text('${item.station}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                    ],
                   ),
                 ),
-                Text('${item.completeCount!}/${item.total!}')
+                if (isFullPackage)
+                  GestureDetector(
+                    onTap: progressVal == 0 ? () => changeABDialog(item) : null,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        item.ends ?? 'A/B',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: item.ends == 'B' ? Colors.orange : Colors.red,
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+          ),
+          // ---------- 进度条 ----------
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+            child: Row(
               children: [
-                SizedBox(
-                  width: (MediaQuery.of(context).size.width)/2-8,
-                  height: 40,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      if(item.progress != 0){
-                        showToast('已进行过作业，无法退回作业包');
-                      }else{
-                        cancelPersonalPackage(item.code).then((value) => {
-                          if(value == true){
-                            getIndividualTaskPackage()
-                          }
-                        });
-                      }
-                    },
-                    // 按钮样式
-                    style: ButtonStyle(
-                      backgroundColor: MaterialStateProperty.all(Colors.blueGrey[100]),
-                      shape: const MaterialStatePropertyAll(
-                        RoundedRectangleBorder(
-                          borderRadius: BorderRadius.only(bottomLeft:Radius.circular(10)),
-                        ),
-                      )
+                const Icon(Icons.track_changes_rounded, size: 16, color: Color(0xFF6B7280)),
+                const SizedBox(width: 6),
+                const Text('作业进度', style: TextStyle(fontSize: 13, color: Color(0xFF374151), fontWeight: FontWeight.w600)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      backgroundColor: const Color(0xFFE5E7EB),
+                      minHeight: 6,
+                      valueColor: AlwaysStoppedAnimation(progressColor),
+                      value: progressVal.clamp(0.0, 1.0),
                     ),
-                    child: const Text('取消领活'),
                   ),
                 ),
-                SizedBox(
-                  width: (MediaQuery.of(context).size.width)/2-8,
-                  height: 40,
-                  child: ElevatedButton(
-                    onPressed: () {
-                    },
-                    style: const ButtonStyle(
-                      shape: MaterialStatePropertyAll(
-                        RoundedRectangleBorder(
-                          borderRadius: BorderRadius.only(bottomRight:Radius.circular(10)),
+                const SizedBox(width: 8),
+                Text('${item.completeCount}/${item.total}',
+                    style: TextStyle(fontSize: 13, color: progressColor, fontWeight: FontWeight.w700)),
+              ],
+            ),
+          ),
+          // ---------- 底部按钮行 ----------
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 38,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        if(item.progress != 0){
+                          showToast('已进行过作业，无法退回作业包');
+                        }else{
+                          cancelPersonalPackage(item.code).then((value) => {
+                            if(value == true){
+                              getIndividualTaskPackage()
+                            }
+                          });
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF6B7280),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
-                      )
+                      child: const Text('取消领活', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                     ),
-                    child: const Text('继续作业'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SizedBox(
+                    height: 38,
+                    child: ElevatedButton(
+                      onPressed: () {
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF1E40AF),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      child: const Text('继续作业', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                    ),
                   ),
                 ),
               ],
-            )
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
     );
     return cell;

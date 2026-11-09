@@ -1746,6 +1746,23 @@ class ProductApi extends AppApi {
     }
   }
 
+  /// 新总览接口：按车间聚合范围作业与机统28的自检/互检/专检进度
+  Future<dynamic> getWorkProgressOverview(
+      {Map<String, dynamic>? queryParametrs}) async {
+    try {
+      log(queryParametrs.toString());
+      final r = await AppApi.dio.post(
+        '/tasks/taskInstructPackage/getWorkProgressOverview',
+        data: queryParametrs,
+      );
+      logger.i((r.data['data'])['data']);
+      return (r.data['data'])['data'];
+    } catch (e) {
+      _handleException(e);
+      return [];
+    }
+  }
+
   Future<int> uploadShuntingFile(
       {Map<String, dynamic>? queryParametrs,
       required List<File> imagedatas}) async {

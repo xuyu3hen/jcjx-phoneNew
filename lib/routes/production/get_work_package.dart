@@ -279,8 +279,12 @@ Future<void> initData() async {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
         title: const Text('领取作业包'),
+        backgroundColor: const Color(0xFF1E40AF),
+        elevation: 0,
+        centerTitle: true,
       ),
       body: _buildBody(),
     );
@@ -289,251 +293,502 @@ Future<void> initData() async {
   Widget _buildBody() {
     return Container(
       width: MediaQuery.of(context).size.width,
-      height: MediaQuery.of(context).size.height,
-      decoration: const BoxDecoration(color: Colors.white),
+      decoration: const BoxDecoration(color: Color(0xFFF1F5F9)),
       child: ListView(
+        padding: const EdgeInsets.only(bottom: 24),
         children: <Widget>[
-          Column(
-            mainAxisAlignment: MainAxisAlignment.start,
-            children: <Widget>[
-              ZjcFormSelectCell(
-                title: '动力类型',
-                text: dynamciTypeSelected['name'],
-                hintText: '请选择',
-                showRedStar: true,
-                clickCallBack: () {
-                  if (dynamicTypeList.isEmpty) {
-                    showToast('无动力类型选择');
-                  } else {
-                    ZjcCascadeTreePicker.show(
-                      context,
-                      data: dynamicTypeList,
-                      labelKey: 'name',
-                      valueKey: 'code',
-                      childrenKey: 'children',
-                      title: '选择动力类型',
-                      clickCallBack: (selectItem, selectArr) {
-                        logger.i(selectArr);
-                        setState(() {
-                          dynamciTypeSelected['code'] = selectItem['code'];
-                          dynamciTypeSelected['name'] = selectItem['name'];
-                          getJcType();
-                        });
-                      },
-                    );
-                  }
-                },
+          // ========== 顶部渐变标题卡 ==========
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              gradient: const LinearGradient(
+                colors: [Color(0xFF1E40AF), Color(0xFF3B82F6)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
-              ZjcFormSelectCell(
-                title: '机型',
-                text: jcTypeListSelected['name'],
-                hintText: '请选择',
-                showRedStar: true,
-                clickCallBack: () {
-                  if (jcTypeList.isEmpty) {
-                    showToast('无机型可以选择');
-                  } else {
-                    ZjcCascadeTreePicker.show(
-                      context,
-                      data: jcTypeList,
-                      labelKey: 'name',
-                      valueKey: 'code',
-                      childrenKey: 'children',
-                      title: '选择机型',
-                      clickCallBack: (selectItem, selectArr) {
-                        setState(() {
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.blue.withOpacity(0.25),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.2),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.workspace_premium_rounded,
+                    color: Colors.white,
+                    size: 32,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '领取作业包',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '共 ${workPackageList.data?.length ?? 0} 个作业包待领取',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // ========== 筛选条件区（白色圆角卡片） ==========
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.05),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Column(
+              children: [
+                ZjcFormSelectCell(
+                  title: '动力类型',
+                  text: dynamciTypeSelected['name'],
+                  hintText: '请选择',
+                  showRedStar: true,
+                  clickCallBack: () {
+                    if (dynamicTypeList.isEmpty) {
+                      showToast('无动力类型选择');
+                    } else {
+                      ZjcCascadeTreePicker.show(
+                        context,
+                        data: dynamicTypeList,
+                        labelKey: 'name',
+                        valueKey: 'code',
+                        childrenKey: 'children',
+                        title: '选择动力类型',
+                        clickCallBack: (selectItem, selectArr) {
                           logger.i(selectArr);
-                          jcTypeListSelected['name'] = selectItem['name'];
-                          getTrainNumCodeList();
-                        });
-                      },
-                    );
-                  }
-                },
-              ),
-              ZjcFormSelectCell(
-                title: '车号',
-                text: trainNumSelected['trainNum'],
-                hintText: '请选择',
-                showRedStar: true,
-                clickCallBack: () {
-                  if (trainNumCodeList.isEmpty) {
-                    showToast('无车号可以选择');
-                  } else {
-                    ZjcCascadeTreePicker.show(
-                      context,
-                      data: trainNumCodeList,
-                      labelKey: 'trainNum',
-                      valueKey: 'code',
-                      childrenKey: 'children',
-                      title: '选择车号',
-                      clickCallBack: (selectItem, selectArr) {
-                        setState(() {
-                          logger.i(selectArr);
-                          trainNumSelected['trainNum'] = selectItem['trainNum'];
-                          trainNumSelected['code'] = selectItem['code'];
-                          getWorkPackage();
-                        });
-                      },
-                    );
-                  }
-                },
-              ),
-              Column(
+                          setState(() {
+                            dynamciTypeSelected['code'] = selectItem['code'];
+                            dynamciTypeSelected['name'] = selectItem['name'];
+                            getJcType();
+                          });
+                        },
+                      );
+                    }
+                  },
+                ),
+                ZjcFormSelectCell(
+                  title: '机型',
+                  text: jcTypeListSelected['name'],
+                  hintText: '请选择',
+                  showRedStar: true,
+                  clickCallBack: () {
+                    if (jcTypeList.isEmpty) {
+                      showToast('无机型可以选择');
+                    } else {
+                      ZjcCascadeTreePicker.show(
+                        context,
+                        data: jcTypeList,
+                        labelKey: 'name',
+                        valueKey: 'code',
+                        childrenKey: 'children',
+                        title: '选择机型',
+                        clickCallBack: (selectItem, selectArr) {
+                          setState(() {
+                            logger.i(selectArr);
+                            jcTypeListSelected['name'] = selectItem['name'];
+                            getTrainNumCodeList();
+                          });
+                        },
+                      );
+                    }
+                  },
+                ),
+                ZjcFormSelectCell(
+                  title: '车号',
+                  text: trainNumSelected['trainNum'],
+                  hintText: '请选择',
+                  showRedStar: true,
+                  clickCallBack: () {
+                    if (trainNumCodeList.isEmpty) {
+                      showToast('无车号可以选择');
+                    } else {
+                      ZjcCascadeTreePicker.show(
+                        context,
+                        data: trainNumCodeList,
+                        labelKey: 'trainNum',
+                        valueKey: 'code',
+                        childrenKey: 'children',
+                        title: '选择车号',
+                        clickCallBack: (selectItem, selectArr) {
+                          setState(() {
+                            logger.i(selectArr);
+                            trainNumSelected['trainNum'] = selectItem['trainNum'];
+                            trainNumSelected['code'] = selectItem['code'];
+                            getWorkPackage();
+                          });
+                        },
+                      );
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+          // ========== 作业包列表 ==========
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            child: Column(
                 children: (workPackageList.data != null &&
                         workPackageList.data!.isNotEmpty)
                     ? workPackageList.data!
-                        .map((package) => Container(
-                              margin: const EdgeInsets.symmetric(vertical: 4),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 12),
+                        .map((package) {
+                            // 判断主修状态（用于UI配色）
+                            bool isExecutor = package.executorId == permissions.user.userId;
+                            bool hasExecutor = package.executorId != null;
+                            // 判断辅修状态（用于UI配色）
+                            bool isAssistant = package.assistantId == permissions.user.userId;
+                            bool hasAssistant = package.assistantId != null;
+
+                            return Container(
+                              margin: const EdgeInsets.symmetric(vertical: 8),
                               decoration: BoxDecoration(
                                 color: Colors.white,
-                                border: Border.all(
-                                  color: Colors.blue,
-                                  width: 2,
-                                ),
-                                borderRadius: BorderRadius.circular(8),
+                                borderRadius: BorderRadius.circular(14),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: Colors.grey.withOpacity(0.3),
-                                    spreadRadius: 1,
-                                    blurRadius: 3,
-                                    offset: const Offset(0, 2),
+                                    color: Colors.black.withOpacity(0.06),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 3),
                                   ),
                                 ],
                               ),
-                              width: MediaQuery.of(context).size.width - 32,
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    package.name ?? '',
-                                    style: const TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.bold),
+                                  // ---------- 顶部渐变条 + 标题 + 状态徽标 ----------
+                                  Container(
+                                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                                    decoration: const BoxDecoration(
+                                      borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+                                      gradient: LinearGradient(
+                                        colors: [Color(0xFF1E40AF), Color(0xFF3B82F6)],
+                                        begin: Alignment.centerLeft,
+                                        end: Alignment.centerRight,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.all(8),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white.withOpacity(0.2),
+                                            borderRadius: BorderRadius.circular(8),
+                                          ),
+                                          child: const Icon(
+                                            Icons.folder_special_rounded,
+                                            color: Colors.white,
+                                            size: 20,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            package.name ?? '',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        // 状态徽标
+                                        if (isExecutor || isAssistant)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white,
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                if (isExecutor) ...[
+                                                  const Icon(Icons.star, color: Color(0xFFF59E0B), size: 14),
+                                                  const SizedBox(width: 2),
+                                                  const Text('主修', style: TextStyle(color: Color(0xFFB45309), fontSize: 11, fontWeight: FontWeight.w700)),
+                                                ],
+                                                if (isAssistant) ...[
+                                                  if (isExecutor) const SizedBox(width: 4),
+                                                  const Icon(Icons.shield, color: Color(0xFF22C55E), size: 14),
+                                                  const SizedBox(width: 2),
+                                                  const Text('辅修', style: TextStyle(color: Color(0xFF15803D), fontSize: 11, fontWeight: FontWeight.w700)),
+                                                ],
+                                              ],
+                                            ),
+                                          ),
+                                      ],
+                                    ),
                                   ),
-                                  const SizedBox(height: 8),
-                                  // 先展示主修、辅修信息的行
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          '主修：${package.executorName ?? ''}',
-                                          style: const TextStyle(fontSize: 16),
+                                  // ---------- 主修/辅修 信息行（色块标签） ----------
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                            decoration: BoxDecoration(
+                                              color: isExecutor
+                                                  ? const Color(0xFFFEF3C7)
+                                                  : hasExecutor
+                                                      ? const Color(0xFFF3F4F6)
+                                                      : const Color(0xFFF0FDF4),
+                                              borderRadius: BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: isExecutor
+                                                    ? const Color(0xFFF59E0B)
+                                                    : hasExecutor
+                                                        ? const Color(0xFFD1D5DB)
+                                                        : const Color(0xFF86EFAC),
+                                              ),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  Icons.person_rounded,
+                                                  color: isExecutor
+                                                      ? const Color(0xFFB45309)
+                                                      : hasExecutor
+                                                          ? const Color(0xFF6B7280)
+                                                          : const Color(0xFF16A34A),
+                                                  size: 16,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Expanded(
+                                                  child: Text(
+                                                    '主修：${package.executorName ?? (hasExecutor ? '' : '待领取')}',
+                                                    style: TextStyle(
+                                                      fontSize: 13,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: isExecutor
+                                                          ? const Color(0xFF92400E)
+                                                          : hasExecutor
+                                                              ? const Color(0xFF374151)
+                                                              : const Color(0xFF166534),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 16),
-                                      Expanded(
-                                        child: Text(
-                                          '辅修：${package.assistantName ?? ''}',
-                                          style: const TextStyle(fontSize: 16),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                            decoration: BoxDecoration(
+                                              color: isAssistant
+                                                  ? const Color(0xFFDBEAFE)
+                                                  : hasAssistant
+                                                      ? const Color(0xFFF3F4F6)
+                                                      : const Color(0xFFF0FDF4),
+                                              borderRadius: BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: isAssistant
+                                                    ? const Color(0xFF3B82F6)
+                                                    : hasAssistant
+                                                        ? const Color(0xFFD1D5DB)
+                                                        : const Color(0xFF86EFAC),
+                                              ),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  Icons.support_agent_rounded,
+                                                  color: isAssistant
+                                                      ? const Color(0xFF1D4ED8)
+                                                      : hasAssistant
+                                                          ? const Color(0xFF6B7280)
+                                                          : const Color(0xFF16A34A),
+                                                  size: 16,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Expanded(
+                                                  child: Text(
+                                                    '辅修：${package.assistantName ?? (hasAssistant ? '' : '待领取')}',
+                                                    style: TextStyle(
+                                                      fontSize: 13,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: isAssistant
+                                                          ? const Color(0xFF1E40AF)
+                                                          : hasAssistant
+                                                              ? const Color(0xFF374151)
+                                                              : const Color(0xFF166534),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
-                                  const SizedBox(height: 8),
-                                  // 再展示成为主修、成为辅修按钮的行
-                                  Row(
-                                    children: [
-                                      // 根据repairPersonnelNameList字段判断是否显示成为主修按钮，并添加相关逻辑
+                                  // ---------- 按钮行 ----------
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                                    child: Row(
+                                      children: [
+                                        // ===== 主修按钮 =====
+                                        Expanded(
+                                          child: SizedBox(
+                                            height: 38,
+                                            child: ElevatedButton(
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: isExecutor
+                                                    ? const Color(0xFFEF4444) // 已成为主修 → 红色取消
+                                                    : const Color(0xFFF59E0B), // 未领取 → 橙色领取
+                                                foregroundColor: Colors.white,
+                                                elevation: 0,
+                                                shape: RoundedRectangleBorder(
+                                                  borderRadius: BorderRadius.circular(8),
+                                                ),
+                                              ),
+                                              onPressed: () async {
+                                                if (_isButtonProcessing) return;
+                                                _isButtonProcessing = true;
+                                                bool mainRepairStatus =
+                                                    package.repairPersonnel != null &&
+                                                        package.repairPersonnel!
+                                                            .contains(permissions.user.userId.toString()) &&
+                                                        package.executorId == null;
+                                                bool cancelMainRepairStatus =
+                                                    package.repairPersonnel != null &&
+                                                        package.repairPersonnel!
+                                                            .contains(permissions.user.userId.toString()) &&
+                                                        package.executorId == permissions.user.userId;
 
-                                      Expanded(
-                                        child: ElevatedButton(
-                                          onPressed: () async {
-                                            if (_isButtonProcessing) {
-                                              return; // 如果按钮正在处理操作（防止连点），直接返回不执行
-                                            }
-                                            _isButtonProcessing =
-                                                true; // 设置按钮为正在处理状态
-                                            //如果这个用户的ID在这个repairPersonnal中
-                                            //而且主修的用户ID为空
-                                            bool mainRepairStatus =
-                                                package.repairPersonnel !=
-                                                        null &&
-                                                    package.repairPersonnel!
-                                                        .contains(permissions
-                                                            .user.userId
-                                                            .toString()) &&
-                                                    package.executorId == null;
-                                            //用户id在repairPersonnel中而且executorId为该用户ID
-                                            bool cancelMainRepairStatus =
-                                                package.repairPersonnel !=
-                                                        null &&
-                                                    package.repairPersonnel!
-                                                        .contains(permissions
-                                                            .user.userId
-                                                            .toString()) &&
-                                                    package.executorId ==
-                                                        permissions.user.userId;
-
-                                            if (mainRepairStatus) {
-                                              // 如果当前不是主修状态，则调用成为主修接口
-                                              beMainRepair(package.code ?? '');
-                                              setState(() {
-                                                getWorkPackage();
-                                              });
-                                            } else if (cancelMainRepairStatus) {
-                                              // 如果已经是主修状态，调用取消主修接口
-                                              cancelMainRepair(
-                                                  package.code ?? '');
-                                              setState(() {
-                                                getWorkPackage();
-                                              });
-                                            }
-                                            _isButtonProcessing = false;
-                                          },
-                                          child:
-                                              Text(getMainRepairText(package)),
+                                                if (mainRepairStatus) {
+                                                  beMainRepair(package.code ?? '');
+                                                  setState(() { getWorkPackage(); });
+                                                } else if (cancelMainRepairStatus) {
+                                                  cancelMainRepair(package.code ?? '');
+                                                  setState(() { getWorkPackage(); });
+                                                }
+                                                _isButtonProcessing = false;
+                                              },
+                                              child: Text(
+                                                getMainRepairText(package),
+                                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                                              ),
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 16),
-                                      // 根据assistantNameList字段判断是否显示成为辅修按钮，并添加相关逻辑
-                                      Expanded(
-                                        child: ElevatedButton(
-                                          onPressed: () async {
-                                            bool beAssistant =
-                                                package.assistant != null &&
-                                                    package.assistant!.contains(
-                                                        permissions.user.userId
-                                                            .toString()) &&
-                                                    package.assistantId == null;
-                                            bool cancelAssistant =
-                                                package.assistant != null &&
-                                                    package.assistant!.contains(
-                                                        permissions.user.userId
-                                                            .toString()) &&
-                                                    package.assistantId ==
-                                                        permissions.user.userId;
-                                            if (beAssistant) {
-                                              // 如果当前不是辅修状态，则调用成为辅修接口
-                                              beAssistantRepair(
-                                                  package.code ?? '');
-                                              setState(() {
-                                                getWorkPackage();
-                                              });
-                                            } else if (cancelAssistant) {
-                                              // 如果已经是辅修状态，调用取消辅修接口
-                                              cancelAssistantRepair(
-                                                  package.code ?? '');
-                                              setState(() {
-                                                getWorkPackage();
-                                              });
-                                            }
-                                          },
-                                          child:
-                                              Text(getAssistantText(package)),
+                                        const SizedBox(width: 10),
+                                        // ===== 辅修按钮 =====
+                                        Expanded(
+                                          child: SizedBox(
+                                            height: 38,
+                                            child: ElevatedButton(
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: isAssistant
+                                                    ? const Color(0xFF6B7280) // 已成为辅修 → 灰色取消
+                                                    : const Color(0xFF2563EB), // 未领取 → 蓝色领取
+                                                foregroundColor: Colors.white,
+                                                elevation: 0,
+                                                shape: RoundedRectangleBorder(
+                                                  borderRadius: BorderRadius.circular(8),
+                                                ),
+                                              ),
+                                              onPressed: () async {
+                                                bool beAssistant =
+                                                    package.assistant != null &&
+                                                        package.assistant!.contains(
+                                                            permissions.user.userId.toString()) &&
+                                                        package.assistantId == null;
+                                                bool cancelAssistant =
+                                                    package.assistant != null &&
+                                                        package.assistant!.contains(
+                                                            permissions.user.userId.toString()) &&
+                                                        package.assistantId == permissions.user.userId;
+                                                if (beAssistant) {
+                                                  beAssistantRepair(package.code ?? '');
+                                                  setState(() { getWorkPackage(); });
+                                                } else if (cancelAssistant) {
+                                                  cancelAssistantRepair(package.code ?? '');
+                                                  setState(() { getWorkPackage(); });
+                                                }
+                                              },
+                                              child: Text(
+                                                getAssistantText(package),
+                                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                                              ),
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ],
                               ),
-                            ))
-                        .toList()
-                    : [const Text('暂无作业包信息')],
-              )
-            ],
+                            );
+                          }).toList()
+                    : [
+                        Container(
+                          margin: const EdgeInsets.fromLTRB(12, 24, 12, 0),
+                          padding: const EdgeInsets.all(32),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.05),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: const Column(
+                            children: [
+                              Icon(Icons.inbox_rounded, size: 56, color: Color(0xFF94A3B8)),
+                              SizedBox(height: 12),
+                              Text('暂无作业包信息', style: TextStyle(fontSize: 15, color: Color(0xFF64748B))),
+                              SizedBox(height: 4),
+                              Text('请选择动力类型、机型和车号后查看', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
+                            ],
+                          ),
+                        ),
+                      ],
+              ),
           ),
         ],
       ),

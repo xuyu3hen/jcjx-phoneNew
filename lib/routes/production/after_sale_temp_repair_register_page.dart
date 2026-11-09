@@ -915,12 +915,19 @@ class _AfterSaleTempRepairRegisterPageState
         return true;
       },
       child: Scaffold(
+        resizeToAvoidBottomInset: true,
         appBar: AppBar(title: const Text('售后临修机车登记')),
         body: Form(
           key: _formKey,
-          child: ListView(
-            padding: _pagePadding,
-            children: [
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final bottom = MediaQuery.of(context).viewInsets.bottom;
+              return ListView(
+                padding: EdgeInsets.only(
+                  left: 16, right: 16, top: 16,
+                  bottom: bottom + 100,
+                ),
+                children: [
             Row(
               children: [
                 Expanded(
@@ -1146,6 +1153,8 @@ class _AfterSaleTempRepairRegisterPageState
               ),
             ),
             ],
+          );
+            },
           ),
         ),
       ),

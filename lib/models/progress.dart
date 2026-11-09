@@ -291,6 +291,15 @@ class RepairMainNodeProgress {
   final int? completeMutualInspectionCount;
   final int? totalJt28Count;
   final int? completeJt28Count;
+  // 范围作业专检（后端待补字段）
+  final int? totalSpecialInspectionCount;
+  final int? completeSpecialInspectionCount;
+  // 机统28互检（后端待补字段）
+  final int? totalJt28MutualInspectionCount;
+  final int? completeJt28MutualInspectionCount;
+  // 机统28专检（后端待补字段）
+  final int? totalJt28SpecialInspectionCount;
+  final int? completeJt28SpecialInspectionCount;
 
 
   RepairMainNodeProgress({
@@ -303,6 +312,12 @@ class RepairMainNodeProgress {
     this.completeMutualInspectionCount,
     this.totalJt28Count,
     this.completeJt28Count,
+    this.totalSpecialInspectionCount,
+    this.completeSpecialInspectionCount,
+    this.totalJt28MutualInspectionCount,
+    this.completeJt28MutualInspectionCount,
+    this.totalJt28SpecialInspectionCount,
+    this.completeJt28SpecialInspectionCount,
   });
 
   factory RepairMainNodeProgress.fromJson(Map<String, dynamic> json) =>
