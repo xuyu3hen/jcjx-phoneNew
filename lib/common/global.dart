@@ -67,6 +67,10 @@ class Global {
   static List<Map<String, dynamic>> cachedRepairMainNodeInfoC4 = [];
   static List<Map<String, dynamic>> cachedRepairMainNodeInfoC5 = [];
   static List<Map<String, dynamic>> cachedRepairMainNodeInfoLinXiu = [];
+  // C4/C5/临修 对应的修程 code（从修程列表匹配后缓存，供详情页→作业进度页带入查工序节点）
+  static String? repairProcCodeC4;
+  static String? repairProcCodeC5;
+  static String? repairProcCodeLinXiu;
   static bool isRepairTrainDataLoaded = false;
   static DateTime? repairTrainDataLoadTime;
   // 全部机车派工预加载 Future：开工点名/检修进度页复用，避免重复请求
@@ -266,6 +270,11 @@ class Global {
         logger.w('未匹配到修程 code: $target');
         tasks.add(Future<bool>.value(false));
       } else {
+        // 缓存修程 code，供检修进度详情页→作业进度页查工序节点使用
+        if (target == 'C4') Global.repairProcCodeC4 = procCode;
+        else if (target == 'C5') Global.repairProcCodeC5 = procCode;
+        else if (target == '临修') Global.repairProcCodeLinXiu = procCode;
+        logger.i('[Global] 缓存修程 code: $target => $procCode');
         tasks.add(_loadRepairTrainDataByCode(target, procCode));
       }
     }

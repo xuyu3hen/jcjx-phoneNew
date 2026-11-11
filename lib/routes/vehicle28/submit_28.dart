@@ -921,17 +921,17 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
                             Expanded(
                               child: ChoiceChip(
                                 label: const Text('自检自修'),
-                                selected: completeStatus == 0,
+                                selected: dispatchMode == 2,
                                 selectedColor: const Color(0xFF16A34A),
                                 backgroundColor: Colors.white,
                                 labelStyle: TextStyle(
-                                  color: completeStatus == 0 ? Colors.white : const Color(0xFF6B7280),
+                                  color: dispatchMode == 2 ? Colors.white : const Color(0xFF6B7280),
                                   fontWeight: FontWeight.w600,
                                 ),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(8),
                                   side: BorderSide(
-                                    color: completeStatus == 0 ? const Color(0xFF16A34A) : const Color(0xFFD1D5DB),
+                                    color: dispatchMode == 2 ? const Color(0xFF16A34A) : const Color(0xFFD1D5DB),
                                   ),
                                 ),
                                 onSelected: (bool selected) {
@@ -948,17 +948,17 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
                             Expanded(
                               child: ChoiceChip(
                                 label: const Text('车间派工'),
-                                selected: completeStatus == 1,
+                                selected: dispatchMode == 3,
                                 selectedColor: const Color(0xFF2563EB),
                                 backgroundColor: Colors.white,
                                 labelStyle: TextStyle(
-                                  color: completeStatus == 1 ? Colors.white : const Color(0xFF6B7280),
+                                  color: dispatchMode == 3 ? Colors.white : const Color(0xFF6B7280),
                                   fontWeight: FontWeight.w600,
                                 ),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(8),
                                   side: BorderSide(
-                                    color: completeStatus == 1 ? const Color(0xFF2563EB) : const Color(0xFFD1D5DB),
+                                    color: dispatchMode == 3 ? const Color(0xFF2563EB) : const Color(0xFFD1D5DB),
                                   ),
                                 ),
                                 onSelected: (bool selected) {

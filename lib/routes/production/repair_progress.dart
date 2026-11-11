@@ -107,23 +107,35 @@ class _RepairProgressState extends State<RepairProgress> {
       queryParameters['dynamicCode'] = dynamicTypeSelected['code'];
       queryParameters['repairProcCode'] = repairSelected['code'];
 
+      logger.i('[检修进度-机车][REQ][getTrainEntryDynamic] $queryParameters');
       Map<String, dynamic> r =
           await ProductApi().getTrainEntryDynamic(queryParameters);
+      logger.i('[检修进度-机车][RES][getTrainEntryDynamic] rows=${(r['rows'] as List?)?.length ?? 0}');
 
       if (r.containsKey('rows') && r['rows'].isNotEmpty) {
         List<String> codeList =
             r['rows'].map((value) => value['code']).cast<String>().toList();
 
+        logger.i('[检修进度-机车][REQ][getRepairingTrainStatus] codeList=$codeList');
         var statusResponse =
             await ProductApi().getRepairingTrainStatus(codeList);
 
-        logger.i(statusResponse);
+        logger.i('[检修进度-机车][RES][getRepairingTrainStatus] data=${(statusResponse['data'] as List?)?.length ?? 0}');
+        // 打印第一条机车的完整字段，方便确认修程/工序/排程节点字段名
+        if (statusResponse['data'] is List && statusResponse['data'].isNotEmpty) {
+          final first = statusResponse['data'][0];
+          logger.i('[检修进度-机车] 首条机车完整字段: $first');
+          final keys = first is Map ? first.keys.toList() : [];
+          logger.i('[检修进度-机车] 首条机车 keys=$keys');
+        }
 
         if (mounted) {
           setState(() {
             trainEntryResponse = {'data': statusResponse['data'] ?? []};
           });
         }
+      } else {
+        logger.w('[检修进度-机车] getTrainEntryDynamic 返回 rows 为空');
       }
     } catch (e, stackTrace) {
       logger.e('getTrainEntry 方法中发生异常: $e\n堆栈信息: $stackTrace');
@@ -144,6 +156,7 @@ class _RepairProgressState extends State<RepairProgress> {
         'pageNum': 0,
         'pageSize': 0
       };
+      logger.i('[检修进度-初始化][REQ][selectRepairSys] $queryParameters');
       var r1 =
           await ProductApi().selectRepairSys(queryParametrs: queryParameters);
       if (r1.toMapList().isEmpty) {
@@ -156,6 +169,7 @@ class _RepairProgressState extends State<RepairProgress> {
         'pageNum': 0,
         'pageSize': 0
       };
+      logger.i('[检修进度-初始化][REQ][getRepairProc] $queryParameters1');
       var r2 =
           await ProductApi().getRepairProc(queryParametrs: queryParameters1);
       if (r2.toMapList().isEmpty) {
@@ -166,9 +180,11 @@ class _RepairProgressState extends State<RepairProgress> {
         'pageNum': 0,
         'pageSize': 0,
         'dynamicCode': initDynamicTypeSelected['code'],
-        'repairProcCode': initRepairSysSelected['code']
+        'repairProcCode': r2.toMapList()[0]['code']
       };
+      logger.i('[检修进度-初始化][REQ][getTrainEntryDynamic] $queryParameters2');
       var r3 = await ProductApi().getTrainEntryDynamic(queryParameters2);
+      logger.i('[检修进度-初始化][RES][getTrainEntryDynamic] rows=${(r3['rows'] as List?)?.length ?? 0}');
       if (!r3.containsKey('rows') || r3['rows'].isEmpty) {
         logger.e('列车条目列表为空');
         return;
@@ -177,19 +193,24 @@ class _RepairProgressState extends State<RepairProgress> {
       List<String> codeList =
           r3['rows'].map((value) => value['code']).cast<String>().toList();
 
+      logger.i('[检修进度-初始化][REQ][getRepairingTrainStatus] codeList=$codeList');
       var statusResponse = await ProductApi().getRepairingTrainStatus(codeList);
+      logger.i('[检修进度-初始化][RES][getRepairingTrainStatus] data=${(statusResponse['data'] as List?)?.length ?? 0}');
+
       Map<String, dynamic> queryParameters3 = {
         'repairProcCode': r2.toMapList()[0]['code'],
         'pageNum': 0,
         'pageSize': 0
       };
+      logger.i('[检修进度-初始化][REQ][getRepairMainNode] $queryParameters3');
 
       List<Map<String, dynamic>> r4 = await ProductApi()
           .getRepairMainNode(queryParameters: queryParameters3);
+      logger.i('[检修进度-初始化][RES][getRepairMainNode] count=${r4.length}');
 
       List<String> codeList1 =
           r4.map((item) => item['code'] as String).toList();
-      logger.i(codeList1.toString());
+      logger.i('[检修进度-初始化] 工序节点 codeList=$codeList1');
       Map<String, List<dynamic>> statusResponse1 =
           await ProductApi().getTrainEntryByRepairMainNodeCodeList(codeList1);
 

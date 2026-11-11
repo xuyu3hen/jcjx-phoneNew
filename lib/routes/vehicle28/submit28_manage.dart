@@ -938,17 +938,17 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
                             Expanded(
                               child: ChoiceChip(
                                 label: const Text('车间自修'),
-                                selected: completeStatus == 1,
+                                selected: dispatchMode == 0,
                                 selectedColor: const Color(0xFF16A34A),
                                 backgroundColor: Colors.white,
                                 labelStyle: TextStyle(
-                                  color: completeStatus == 1 ? Colors.white : const Color(0xFF6B7280),
+                                  color: dispatchMode == 0 ? Colors.white : const Color(0xFF6B7280),
                                   fontWeight: FontWeight.w600,
                                 ),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(8),
                                   side: BorderSide(
-                                    color: completeStatus == 1 ? const Color(0xFF16A34A) : const Color(0xFFD1D5DB),
+                                    color: dispatchMode == 0 ? const Color(0xFF16A34A) : const Color(0xFFD1D5DB),
                                   ),
                                 ),
                                 onSelected: (bool selected) {

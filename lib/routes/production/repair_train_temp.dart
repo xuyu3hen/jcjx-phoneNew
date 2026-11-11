@@ -831,11 +831,20 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
         return GestureDetector(
           onTap: () {
             if (repairTrainInfo.isNotEmpty && index < repairTrainInfo.length) {
+              // 根据当前标签（C4/C5/临修）取对应的修程 code
+              String? repairProcCode;
+              if (_currentTab == 0) repairProcCode = Global.repairProcCodeC4;
+              else if (_currentTab == 1) repairProcCode = Global.repairProcCodeC5;
+              else if (_currentTab == 2) repairProcCode = Global.repairProcCodeLinXiu;
+              print('[检修进度列表→详情] tab=$_currentTab repairProcCode=$repairProcCode');
               Navigator.push(
                 context,
                 MaterialPageRoute(
                   builder: (context) =>
-                      PreparationDetailPage(locoInfo: repairTrainInfo[index]),
+                      PreparationDetailPage(
+                        locoInfo: repairTrainInfo[index],
+                        repairProcCode: repairProcCode,
+                      ),
                 ),
               );
             }
@@ -1042,8 +1051,10 @@ class PreparationDetailPage extends StatefulWidget {
   final String? repairMainCode;
   //机车信息
   final Map<String, dynamic>? locoInfo;
+  //修程 code（从检修进度列表按标签 C4/C5/临修 带入，供作业进度页查工序节点）
+  final String? repairProcCode;
 
-  const PreparationDetailPage({Key? key, this.locoInfo, this.repairMainCode})
+  const PreparationDetailPage({Key? key, this.locoInfo, this.repairMainCode, this.repairProcCode})
       : super(key: key);
 
   @override
@@ -1051,6 +1062,7 @@ class PreparationDetailPage extends StatefulWidget {
 }
 
 class _PreparationDetailPageState extends State<PreparationDetailPage> {
+  final logger = AppLogger.logger;
   Map<String, dynamic> numberInfo = {};
 
   //获取待作业数量
@@ -1124,11 +1136,30 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
                   locoInfo: widget.locoInfo,
                   // 将locoInfo传递给TaskCard
                   onTap: () async {
+                    // 修程 code：优先用列表页按标签传入的 widget.repairProcCode（C4/C5/临修），
+                    // 没有再从 locoInfo 三重兜底
+                    final locoInfo = widget.locoInfo ?? <String, dynamic>{};
+                    final repairProcCode = widget.repairProcCode ??
+                        (locoInfo['repairProcCode'] ??
+                                locoInfo['repair_procode'] ??
+                                locoInfo['procCode'])
+                            .toString();
+                    final repairProcName = (locoInfo['repairProcName'] ??
+                            locoInfo['repair_proce_name'] ??
+                            locoInfo['procName'] ??
+                            locoInfo['repairProc'])
+                        ?.toString();
+                    print('[检修进度→作业进度] repairProcCode=$repairProcCode '
+                        '(来源=${widget.repairProcCode != null ? "列表页带入" : "locoInfo兜底"})');
+                    logger.i('[检修进度→作业进度] locoInfo keys=${locoInfo.keys.toList()}');
+                    logger.i('[检修进度→作业进度] repairProcCode=$repairProcCode repairProcName=$repairProcName');
                     Navigator.push(
                       context,
                       MaterialPageRoute(
                           builder: (context) => WorkProgressPage(
                                 trainInfo: widget.locoInfo,
+                                repairProcCode: repairProcCode,
+                                repairProcName: repairProcName,
                               )),
                     );
                   },

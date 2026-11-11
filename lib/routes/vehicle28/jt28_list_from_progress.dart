@@ -25,6 +25,7 @@ class Jt28ListFromProgress extends StatefulWidget {
 }
 
 class _Jt28ListFromProgressState extends State<Jt28ListFromProgress> {
+  final logger = AppLogger.logger;
   final _items = <JtMessage>[];
   bool _hasMore = true;
   bool _isLoading = true;
@@ -40,23 +41,51 @@ class _Jt28ListFromProgressState extends State<Jt28ListFromProgress> {
     if (!_hasMore && _items.isNotEmpty) return;
     try {
       setState(() => _isLoading = _pageNum == 1);
-      final data = await JtApi().getJtListByConfigCodeList(data: {
-        'pageNum': _pageNum,
-        'pageSize': 10,
-        'deptName': widget.deptName,
+      // 完全对齐 jt28_search.dart：pageNum/pageSize 放 queryParameters，body 不含 repairProcCode/processMainNode
+      final userDeptId = Global.profile.permissions?.user.dept?.parentId;
+      final userDeptName = Global.profile.permissions?.user.dept?.parentName;
+      final queryParameters = {'pageNum': _pageNum, 'pageSize': 10};
+      final body = {
+        'code': null,
         'trainType': widget.trainType ?? '',
-        'processMainNode': widget.processMainNode,
-        'repairProcCode': widget.repairProcCode ?? '',
-        'trainEntryCode': widget.trainEntryCode ?? '',
         'machineModel': widget.machineModel ?? '',
+        'faultyComponent': '',
         'queryConfigCodeList': [],
-      });
-      final rows = data.rows ?? [];
+        'queryRoleId': null,
+        'queryStartTime': null,
+        'queryEndTime': null,
+        'repairPerson': null,
+        'trainEntryCode': widget.trainEntryCode ?? '',
+        'deptId': userDeptId,
+        'deptName': userDeptName,
+      };
+      logger.i('[机统28-作业进度][Query] $queryParameters');
+      logger.i('[机统28-作业进度][Body] $body');
+      final r = await ProductApi().selectRepairSys28ByConfigCodeList(
+        queryParametrs: queryParameters,
+        data: body,
+      );
+      // 兼容返回结构 r.data.data.rows
+      List<dynamic> rows = [];
+      if (r is Map) {
+        final inner = r['data'];
+        if (inner is Map) {
+          final inner2 = inner['data'];
+          if (inner2 is Map) {
+            rows = inner2['rows'] ?? [];
+          } else if (inner2 is List) {
+            rows = inner2;
+          }
+        }
+      }
+      logger.i('[机统28-作业进度][返回] rows=${rows.length}');
       setState(() {
         if (_pageNum == 1) {
-          _items..clear()..addAll(rows);
+          _items
+            ..clear()
+            ..addAll(rows.map((e) => JtMessage.fromJson(e as Map<String, dynamic>)));
         } else {
-          _items.addAll(rows);
+          _items.addAll(rows.map((e) => JtMessage.fromJson(e as Map<String, dynamic>)));
         }
         _hasMore = rows.isNotEmpty && rows.length % 10 == 0;
         _pageNum++;
