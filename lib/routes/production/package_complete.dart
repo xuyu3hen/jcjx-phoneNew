@@ -413,6 +413,7 @@ class _InspectionVertexOnePageState extends State<InspectionVertexOnePage> {
   final List<String> _photos = ['photo_1']; // 示例：存储照片标识
   //展示照片文件
   final List<XFile> _files = [];
+  final List<XFile> _videos = []; // 存储视频文件
   int _currentIndex = 0;
 
   Map<String, dynamic>? currentPackage;
@@ -606,7 +607,7 @@ class _InspectionVertexOnePageState extends State<InspectionVertexOnePage> {
                       ),
                       const Spacer(),
                       IconButton(
-                        onPressed: _takePhoto, // 拍照逻辑（可扩展）
+                        onPressed: _pickMedia, // 拍照/录像（微信风格相机）
                         icon: const Icon(
                           Icons.camera_alt,
                           color: Colors.blue,
@@ -616,42 +617,90 @@ class _InspectionVertexOnePageState extends State<InspectionVertexOnePage> {
                   ),
                   const SizedBox(height: 8),
 
-                  // 照片列表（模拟展示）
+                  // 照片/视频列表
                   if (_files.isNotEmpty)
                     Wrap(
                       spacing: 8,
-                      children: _files.map((photo) {
-                        return Stack(
-                          children: [
-                            // 照片占位（实际可替换为Image）
+                      children: _files.map((media) {
+                        bool isVideo = _videos.contains(media);
 
-                            Container(
-                              width: 80,
-                              height: 80,
-                              color: Colors.black,
-                              alignment: Alignment.center,
-                              child: Image.file(
-                                File(photo.path),
+                        return GestureDetector(
+                          onTap: () => ZjcCommonUtils.previewLocalMedia(context, media.path, isVideo: isVideo),
+                          child: Stack(
+                            children: [
+                              Container(
                                 width: 80,
                                 height: 80,
-                                fit: BoxFit.cover,
-                              ),
-                            ),
-
-                            // 删除按钮
-                            Positioned(
-                              top: 4,
-                              right: 4,
-                              child: IconButton(
-                                onPressed: () => _deletePhoto(photo),
-                                icon: const Icon(
-                                  Icons.close,
-                                  color: Colors.red,
-                                  size: 20,
+                                decoration: BoxDecoration(
+                                  border: Border.all(color: Colors.grey),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: isVideo
+                                      ? Stack(
+                                          alignment: Alignment.center,
+                                          children: [
+                                            VideoCoverWidget(videoPath: media.path, width: 80, height: 80),
+                                            const Icon(
+                                              Icons.play_circle_fill,
+                                              size: 30,
+                                              color: Colors.white70,
+                                            ),
+                                          ],
+                                        )
+                                      : Image.file(
+                                          File(media.path),
+                                          width: 80,
+                                          height: 80,
+                                          fit: BoxFit.cover,
+                                        ),
                                 ),
                               ),
-                            ),
-                          ],
+                              // 删除按钮（圆形红底白叉，位于右上角）
+                              Positioned(
+                                top: 2,
+                                right: 2,
+                                child: GestureDetector(
+                                  onTap: () => _deleteMedia(media),
+                                  child: Container(
+                                    width: 22,
+                                    height: 22,
+                                    decoration: const BoxDecoration(
+                                      color: Colors.redAccent,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.close,
+                                      color: Colors.white,
+                                      size: 16,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              // 视频标识
+                              if (isVideo)
+                                Positioned(
+                                  bottom: 4,
+                                  left: 4,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 4, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black54,
+                                      borderRadius: BorderRadius.circular(2),
+                                    ),
+                                    child: const Text(
+                                      '视频',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 8,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         );
                       }).toList(),
                     ),
@@ -818,29 +867,30 @@ class _InspectionVertexOnePageState extends State<InspectionVertexOnePage> {
     });
   }
 
-  void _takePhoto() async {
-    // 调用相机采集照片（可结合image_picker库实现）
-    debugPrint('拍照功能触发');
-
-    final ImagePicker picker = ImagePicker();
-    final XFile? photo = await picker.pickImage(
-      source: ImageSource.camera,
-      imageQuality: 80,
+  void _pickMedia() async {
+    // 直接打开微信风格相机：短按拍照、长按录像
+    final result = await ZjcCommonUtils.openWechatCamera(
+      context,
+      maxRecordDuration: const Duration(minutes: 1),
     );
-
-    if (photo != null) {
-      setState(() {
-        _photos.add(photo.path);
-        _files.add(photo);
-      });
-    }
+    if (result == null || !mounted) return;
+    final XFile file = result['file'];
+    final bool isVideo = result['isVideo'];
+    setState(() {
+      _files.add(file);
+      if (isVideo) {
+        _videos.add(file);
+      } else {
+        _photos.add(file.path);
+      }
+    });
   }
 
-  void _deletePhoto(XFile photo) {
-    // 删除照片逻辑
-    debugPrint('删除照片：$photo');
+  void _deleteMedia(XFile media) {
     setState(() {
-      _files.remove(photo);
+      _files.remove(media);
+      _photos.remove(media.path);
+      _videos.remove(media);
     });
   }
 

@@ -2,7 +2,6 @@
 import 'package:wechat_assets_picker/wechat_assets_picker.dart';
 
 import '../../index.dart';
-import 'package:path/path.dart' as path;
 
 class SpecialDisposalPackagePage extends StatefulWidget {
   final String trainNum;
@@ -354,81 +353,83 @@ class _SpecialDisposalPackagePageState extends State<SpecialDisposalPackagePage>
                       children: _files.map((media) {
                         bool isVideo = _videos.contains(media);
 
-                        return Stack(
-                          children: [
-                            Container(
-                              width: 80,
-                              height: 80,
-                              decoration: BoxDecoration(
-                                border: Border.all(color: Colors.grey),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: isVideo
-                                    ? Stack(
-                                        alignment: Alignment.center,
-                                        children: [
-                                          // 视频缩略图或默认背景
-                                          Container(
-                                            color: Colors.black12,
-                                            child: const Icon(
-                                              Icons.video_library,
+                        return GestureDetector(
+                          onTap: () => ZjcCommonUtils.previewLocalMedia(context, media.path, isVideo: isVideo),
+                          child: Stack(
+                            children: [
+                              Container(
+                                width: 80,
+                                height: 80,
+                                decoration: BoxDecoration(
+                                  border: Border.all(color: Colors.grey),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: isVideo
+                                      ? Stack(
+                                          alignment: Alignment.center,
+                                          children: [
+                                            VideoCoverWidget(videoPath: media.path, width: 80, height: 80),
+                                            const Icon(
+                                              Icons.play_circle_fill,
                                               size: 30,
-                                              color: Colors.blue,
+                                              color: Colors.white70,
                                             ),
-                                          ),
-                                          // 播放图标
-                                          const Icon(
-                                            Icons.play_circle_fill,
-                                            size: 30,
-                                            color: Colors.white70,
-                                          ),
-                                        ],
-                                      )
-                                    : Image.file(
-                                        File(media.path),
-                                        width: 80,
-                                        height: 80,
-                                        fit: BoxFit.cover,
-                                      ),
-                              ),
-                            ),
-                            // 删除按钮
-                            Positioned(
-                              top: 4,
-                              right: 4,
-                              child: IconButton(
-                                onPressed: () => _deleteMedia(media),
-                                icon: const Icon(
-                                  Icons.close,
-                                  color: Colors.red,
-                                  size: 20,
+                                          ],
+                                        )
+                                      : Image.file(
+                                          File(media.path),
+                                          width: 80,
+                                          height: 80,
+                                          fit: BoxFit.cover,
+                                        ),
                                 ),
                               ),
-                            ),
-                            // 视频标识
-                            if (isVideo)
+                              // 删除按钮（圆形红底白叉，位于右上角）
                               Positioned(
-                                bottom: 4,
-                                left: 4,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 4, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black54,
-                                    borderRadius: BorderRadius.circular(2),
-                                  ),
-                                  child: const Text(
-                                    '视频',
-                                    style: TextStyle(
+                                top: 2,
+                                right: 2,
+                                child: GestureDetector(
+                                  onTap: () => _deleteMedia(media),
+                                  child: Container(
+                                    width: 22,
+                                    height: 22,
+                                    decoration: const BoxDecoration(
+                                      color: Colors.redAccent,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.close,
                                       color: Colors.white,
-                                      fontSize: 8,
+                                      size: 16,
                                     ),
                                   ),
                                 ),
                               ),
-                          ],
+                              // 视频标识
+                              if (isVideo)
+                                Positioned(
+                                  bottom: 4,
+                                  left: 4,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 4, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black54,
+                                      borderRadius: BorderRadius.circular(2),
+                                    ),
+                                    child: const Text(
+                                      '视频',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 8,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         );
                       }).toList(),
                     ),
@@ -529,109 +530,25 @@ Future<void> upLoadFileList() async {
     });
   }
 
-   void _pickMedia() async {
-    // 显示选择对话框
-    showModalBottomSheet(
-      context: context,
-      builder: (BuildContext context) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: const Icon(Icons.camera_alt),
-                title: const Text('拍照'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _takePhoto();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.video_call),
-                title: const Text('录像'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _recordVideo();
-                },
-              ),
-              // ListTile(
-              //   leading: const Icon(Icons.photo_library),
-              //   title: const Text('从相册选择'),
-              //   onTap: () {
-              //     Navigator.pop(context);
-              //     _pickFromGallery();
-              //   },
-              // ),
-              const Divider(),
-              ListTile(
-                title: const Text('取消'),
-                onTap: () {
-                  Navigator.pop(context);
-                },
-              ),
-            ],
-          ),
-        );
-      },
+  final List<XFile> _videos = []; // 存储视频文件
+
+  void _pickMedia() async {
+    // 直接打开微信风格相机：短按拍照、长按录像
+    final result = await ZjcCommonUtils.openWechatCamera(
+      context,
+      maxRecordDuration: const Duration(minutes: 1),
     );
-  }
-
-    final List<XFile> _videos = []; // 存储视频文件
-  // 拍照方法
-  void _takePhoto() async {
-    final ImagePicker picker = ImagePicker();
-    final XFile? photo = await picker.pickImage(
-      source: ImageSource.camera,
-      imageQuality: 80,
-    );
-
-    if (photo != null) {
-      setState(() {
-        _photos.add(photo.path);
-        _files.add(photo);
-      });
-    }
-  }
-
-// 录像方法
-  void _recordVideo() async {
-    final ImagePicker picker = ImagePicker();
-    final XFile? video = await picker.pickVideo(
-      source: ImageSource.camera,
-      maxDuration: const Duration(minutes: 1), // 限制录像时长为1分钟
-    );
-
-    if (video != null) {
-      setState(() {
-        _videos.add(video);
-        _files.add(video);
-      });
-    }
-  }
-
-// 从相册选择图片或视频
-  void _pickFromGallery() async {
-    final ImagePicker picker = ImagePicker();
-
-    // 允许同时选择图片和视频
-    final List<XFile> media = await picker.pickMultipleMedia();
-
-    if (media.isNotEmpty) {
-      setState(() {
-        for (var file in media) {
-          _files.add(file);
-          // 根据文件扩展名判断是图片还是视频
-// 添加导入语句以使用 path.extension
-          String extension = path.extension(file.path);
-          if (['.mp4', '.mov', '.avi', '.wmv', '.flv', '.mkv']
-              .contains(extension)) {
-            _videos.add(file);
-          } else {
-            _photos.add(file.path);
-          }
-        }
-      });
-    }
+    if (result == null || !mounted) return;
+    final XFile file = result['file'];
+    final bool isVideo = result['isVideo'];
+    setState(() {
+      _files.add(file);
+      if (isVideo) {
+        _videos.add(file);
+      } else {
+        _photos.add(file.path);
+      }
+    });
   }
   Widget _buildLabeledText({
     required String label,

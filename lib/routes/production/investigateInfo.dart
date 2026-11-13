@@ -662,25 +662,13 @@ class _PlanListPageState extends State<PlanListPage> {
                         sectionHeader('修程公里数'),
                         _buildRepairKilometerTable(item, readOnly: true),
 
-                        // ===== 3. 调查单级别派工 =====
-                        sectionHeader('调查派工'),
-                        GridView.count(
-                          crossAxisCount: 3,
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          mainAxisSpacing: 0,
-                          crossAxisSpacing: 0,
-                          childAspectRatio: 3 / 1.4,
+                        // ===== 3. 基本信息（调查部门/班组/人） =====
+                        const SizedBox(height: 16),
+                        Row(
                           children: [
-                            fieldCell(
-                                '调查部门',
-                                pick(item['faultInformationDeptName'],
-                                    pick(item['deptName']))),
-                            fieldCell(
-                                '调查组组',
-                                pick(item['teamName'],
-                                    pick(item['faultInformationDeptName']))),
-                            fieldCell('调查人', item['reportUserName']),
+                            Expanded(child: fieldCell('调查部门', pick(item['repairProcDeptName']))),
+                            Expanded(child: fieldCell('调查班组', pick(item['repairProcName']))),
+                            Expanded(child: fieldCell('调查人', pick(item['reportUserName']))),
                           ],
                         ),
 
@@ -700,8 +688,9 @@ class _PlanListPageState extends State<PlanListPage> {
                               .map((s) => [
                                     pick(s['investigateTitle']),
                                     pick(s['investigateContent']),
-                                    pick(s['deptName']),
-                                    pick(s['teamName'], pick(s['deptName'])),
+                                    // 调查部门：用 repairProc 开头的字段，没有显示空
+                                    pick(s['repairProcDeptName']),
+                                    pick(s['teamName']),
                                     pick(s['reportUserName']),
                                     pick(s['investigateResult']),
                                     pick(s['reportTime']),
@@ -1678,48 +1667,17 @@ class _InvestigateItemCardWidgetState
         lowerUrl.contains('.mkv');
   }
 
-  // 选择媒体文件
-  Future<void> _pickMedia(ImageSource source, bool isVideo) async {
-    final ImagePicker picker = ImagePicker();
-    try {
-      if (source == ImageSource.camera) {
-        if (isVideo) {
-          final XFile? video = await picker.pickVideo(source: source);
-          if (video != null) {
-            setState(() {
-              _selectedMedia.add(video);
-            });
-          }
-        } else {
-          final XFile? photo =
-              await picker.pickImage(source: source, imageQuality: 80);
-          if (photo != null) {
-            setState(() {
-              _selectedMedia.add(photo);
-            });
-          }
-        }
-      } else {
-        if (isVideo) {
-          final XFile? video = await picker.pickVideo(source: source);
-          if (video != null) {
-            setState(() {
-              _selectedMedia.add(video);
-            });
-          }
-        } else {
-          final List<XFile> images =
-              await picker.pickMultiImage(imageQuality: 80);
-          if (images.isNotEmpty) {
-            setState(() {
-              _selectedMedia.addAll(images);
-            });
-          }
-        }
-      }
-    } catch (e) {
-      SmartDialog.showToast('选择媒体失败: $e');
-    }
+  // 打开微信风格相机（短按拍照 / 长按录像）
+  void _pickMedia() async {
+    final result = await ZjcCommonUtils.openWechatCamera(
+      context,
+      maxRecordDuration: const Duration(minutes: 1),
+    );
+    if (result == null || !mounted) return;
+    final XFile file = result['file'];
+    setState(() {
+      _selectedMedia.add(file);
+    });
   }
 
   @override
@@ -1897,41 +1855,14 @@ class _InvestigateItemCardWidgetState
               ),
               const SizedBox(height: 15),
             ],
-            // 添加媒体按钮
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                SizedBox(
-                  height: 40,
-                  child: ElevatedButton.icon(
-                    onPressed: () async {
-                      await _pickMedia(ImageSource.camera, false);
-                    },
-                    icon: const Icon(Icons.photo_camera, size: 18),
-                    label: const Text('拍照', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-                SizedBox(
-                  height: 40,
-                  child: ElevatedButton.icon(
-                    onPressed: () async {
-                      await _pickMedia(ImageSource.camera, true);
-                    },
-                    icon: const Icon(Icons.videocam, size: 18),
-                    label: const Text('录像', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-                SizedBox(
-                  height: 40,
-                  child: ElevatedButton.icon(
-                    onPressed: () async {
-                      await _pickMedia(ImageSource.gallery, false);
-                    },
-                    icon: const Icon(Icons.photo_library, size: 18),
-                    label: const Text('图库', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-              ],
+            // 添加媒体按钮（短按拍照 / 长按录像）
+            SizedBox(
+              height: 40,
+              child: ElevatedButton.icon(
+                onPressed: _pickMedia,
+                icon: const Icon(Icons.photo_camera, size: 18),
+                label: const Text('拍照/录像', style: TextStyle(fontSize: 12)),
+              ),
             ),
             const SizedBox(height: 16),
             Align(

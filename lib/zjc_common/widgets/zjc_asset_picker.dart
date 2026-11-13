@@ -118,8 +118,12 @@ class _ZjcAssetPickerState extends State<ZjcAssetPicker> {
   }
 
   // 添加按钮
+  // 点击 → 直接进入相机（短按拍照 / 长按录像，微信风格）
+  // 长按 → 从相册选择
   Widget _addBtnWidget() {
     return GestureDetector(
+      onTap: () => _openCameraDirect(),
+      onLongPress: widget.allowAlbum ? () => _openAlbum(context) : null,
       child: Container(
         decoration: BoxDecoration(
           color: Colors.grey[100],
@@ -128,9 +132,48 @@ class _ZjcAssetPickerState extends State<ZjcAssetPicker> {
         ),
         child: const Icon(Icons.add_a_photo_outlined,size: 50,),
       ),
-      // child: const Image(image: AssetImage(_addBtnIcon)),
-      onTap: () => _showBottomSheet(),
     );
+  }
+
+  /// 直接打开相机（不再弹底部菜单）
+  /// - 统一使用微信风格：短按拍照、长按录像
+  /// - 纯视频模式 → onlyEnableRecording=true，只能录像
+  Future<void> _openCameraDirect() async {
+    if (!ZjcDeviceUtils.isMobile) {
+      ZjcProgressHUD.showText('当前平台暂不支持');
+      return;
+    }
+    // 相机权限
+    bool isGrantedCamera = await ZjcPermissionUtils.camera();
+    if (!isGrantedCamera) {
+      return;
+    }
+    // 需要麦克风权限（录像用）
+    bool isGrantedMicrophone = await ZjcPermissionUtils.microphone();
+    if (!isGrantedMicrophone) {
+      return;
+    }
+
+    AssetEntity? result;
+    try {
+      // 始终开启录像能力 → 短按拍照、长按录像（微信风格）
+      final config = CameraPickerConfig(
+        enableRecording: true,
+        onlyEnableRecording: widget.assetType == AssetType.video,
+        maximumRecordingDuration: widget.maximumRecordingDuration,
+      );
+      result = await CameraPicker.pickFromCamera(context, pickerConfig: config);
+    } catch (e) {
+      ZjcProgressHUD.showText('无法打开相机，请检查权限设置');
+      return;
+    }
+
+    if (result != null) {
+      setState(() {
+        widget.selectedAssets.add(result!);
+        widget.callBack?.call(widget.selectedAssets);
+      });
+    }
   }
 
   // 图片和删除按钮

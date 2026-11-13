@@ -22,19 +22,39 @@ class _FaultReportPageState extends State<FaultReportPage> {
 
   var logger = AppLogger.logger;
 
-  final ImagePicker _picker = ImagePicker();
-
-  Future<void> _pickRepairImages() async {
-    final List<XFile> pickedFiles = await _picker.pickMultiImage();
+  // 报修图片（短按拍照 / 长按录像，仅取图片）
+  void _pickRepairImages() async {
+    final result = await ZjcCommonUtils.openWechatCamera(
+      context,
+      maxRecordDuration: const Duration(minutes: 1),
+    );
+    if (result == null || !mounted) return;
+    final bool isVideo = result['isVideo'];
+    if (isVideo) {
+      SmartDialog.showToast('请拍照而非录像');
+      return;
+    }
+    final XFile file = result['file'];
     setState(() {
-      repairImages.addAll(pickedFiles.map((file) => File(file.path)).toList());
+      repairImages.add(File(file.path));
     });
   }
 
-  Future<void> _pickRepairNoticeFiles() async {
-    final List<XFile> pickedFiles = await _picker.pickMultiImage();
+  // 修程通知单（短按拍照 / 长按录像，仅取图片）
+  void _pickRepairNoticeFiles() async {
+    final result = await ZjcCommonUtils.openWechatCamera(
+      context,
+      maxRecordDuration: const Duration(minutes: 1),
+    );
+    if (result == null || !mounted) return;
+    final bool isVideo = result['isVideo'];
+    if (isVideo) {
+      SmartDialog.showToast('请拍照而非录像');
+      return;
+    }
+    final XFile file = result['file'];
     setState(() {
-      repairNoticeFiles.addAll(pickedFiles.map((file) => File(file.path)).toList());
+      repairNoticeFiles.add(File(file.path));
     });
   }
 
@@ -190,10 +210,10 @@ class _FaultReportPageState extends State<FaultReportPage> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('上传报修图片'),
+                const Text('上传报修图片（短按拍照/长按录像）'),
                 ElevatedButton(
                   onPressed: _pickRepairImages,
-                  child: const Text('选择图片'),
+                  child: const Text('拍照'),
                 ),
                 Wrap(
                   children: repairImages.asMap().entries.map((entry) {
@@ -226,10 +246,10 @@ class _FaultReportPageState extends State<FaultReportPage> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('上传修程通知单'),
+                const Text('上传修程通知单（短按拍照/长按录像）'),
                 ElevatedButton(
                   onPressed: _pickRepairNoticeFiles,
-                  child: const Text('选择文件'),
+                  child: const Text('拍照'),
                 ),
                 Wrap(
                   children: repairNoticeFiles.asMap().entries.map((entry) {

@@ -216,41 +216,14 @@ class _EditInvestigatePageState extends State<EditInvestigatePage> {
               ),
               const SizedBox(height: 15),
             ],
-            // 添加媒体按钮
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                SizedBox(
-                  height: 40,
-                  child: ElevatedButton.icon(
-                    onPressed: () async {
-                      await _pickMedia(ImageSource.camera, false);
-                    },
-                    icon: const Icon(Icons.photo_camera, size: 18),
-                    label: const Text('拍照', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-                SizedBox(
-                  height: 40,
-                  child: ElevatedButton.icon(
-                    onPressed: () async {
-                      await _pickMedia(ImageSource.camera, true);
-                    },
-                    icon: const Icon(Icons.videocam, size: 18),
-                    label: const Text('录像', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-                SizedBox(
-                  height: 40,
-                  child: ElevatedButton.icon(
-                    onPressed: () async {
-                      await _pickMedia(ImageSource.gallery, false);
-                    },
-                    icon: const Icon(Icons.photo_library, size: 18),
-                    label: const Text('图库', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-              ],
+            // 添加媒体按钮（短按拍照 / 长按录像）
+            SizedBox(
+              height: 40,
+              child: ElevatedButton.icon(
+                onPressed: _pickMedia,
+                icon: const Icon(Icons.photo_camera, size: 18),
+                label: const Text('拍照/录像', style: TextStyle(fontSize: 12)),
+              ),
             ),
             const SizedBox(height: 16),
           ],
@@ -279,51 +252,17 @@ class _EditInvestigatePageState extends State<EditInvestigatePage> {
            lowerUrl.contains('.mkv');
   }
 
-  // 辅助方法：选择媒体文件
-  Future<void> _pickMedia(ImageSource source, bool isVideo) async {
-    final ImagePicker picker = ImagePicker();
-    try {
-      if (source == ImageSource.camera) {
-        if (isVideo) {
-          // 录像
-          final XFile? video = await picker.pickVideo(source: source);
-          if (video != null) {
-            setState(() {
-              _selectedMedia.add(video);
-            });
-          }
-        } else {
-          // 拍照
-          final XFile? photo = await picker.pickImage(source: source, imageQuality: 80);
-          if (photo != null) {
-            setState(() {
-              _selectedMedia.add(photo);
-            });
-          }
-        }
-      } else {
-        // 从图库选择
-        if (isVideo) {
-          // 选择视频
-          final XFile? video = await picker.pickVideo(source: source);
-          if (video != null) {
-            setState(() {
-              _selectedMedia.add(video);
-            });
-          }
-        } else {
-          // 选择图片
-          final List<XFile> images = await picker.pickMultiImage(imageQuality: 80);
-          if (images.isNotEmpty) {
-            setState(() {
-              _selectedMedia.addAll(images);
-            });
-          }
-        }
-      }
-    } catch (e) {
-      SmartDialog.showToast('选择媒体失败: $e');
-    }
+  // 打开微信风格相机（短按拍照 / 长按录像）
+  void _pickMedia() async {
+    final result = await ZjcCommonUtils.openWechatCamera(
+      context,
+      maxRecordDuration: const Duration(minutes: 1),
+    );
+    if (result == null || !mounted) return;
+    final XFile file = result['file'];
+    setState(() {
+      _selectedMedia.add(file);
+    });
   }
 
   // 预览已上传的媒体文件

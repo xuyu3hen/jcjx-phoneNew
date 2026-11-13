@@ -2829,7 +2829,6 @@ class TrainShuntingCompletePage extends StatefulWidget {
 
 class _TrainShuntingCompletePageState extends State<TrainShuntingCompletePage> {
   final List<XFile> _images = [];
-  final ImagePicker _picker = ImagePicker();
 
   bool _submitting = false;
 
@@ -2849,14 +2848,21 @@ class _TrainShuntingCompletePageState extends State<TrainShuntingCompletePage> {
     }
   }
 
-  Future<void> _pickCamera() async {
-    final XFile? photo = await _picker.pickImage(
-      source: ImageSource.camera,
-      imageQuality: 80,
+  // 打开微信风格相机（短按拍照 / 长按录像，仅取图片）
+  void _pickCamera() async {
+    final result = await ZjcCommonUtils.openWechatCamera(
+      context,
+      maxRecordDuration: const Duration(minutes: 1),
     );
-    if (photo == null || !mounted) return;
+    if (result == null || !mounted) return;
+    final bool isVideo = result['isVideo'];
+    if (isVideo) {
+      SmartDialog.showToast('请拍照而非录像');
+      return;
+    }
+    final XFile file = result['file'];
     setState(() {
-      _images.add(photo);
+      _images.add(file);
     });
   }
 

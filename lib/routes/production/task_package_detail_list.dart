@@ -472,7 +472,6 @@ class _NewPageState extends State<NewPage> {
   //图片
   late final List<File> _images = [];
   //图片筛选
-  final ImagePicker picker = ImagePicker();
   var logger = AppLogger.logger;
 
   @override
@@ -481,24 +480,22 @@ class _NewPageState extends State<NewPage> {
     initMutualAndSpecial();
   }
 
-  // 获取图片函数
-// 获取图片函数
-  Future getImage(ImageSource isource) async {
-    try {
-      final pickedFile = await picker.pickImage(
-        source: isource,
-      );
-      setState(() {
-        if (pickedFile != null) {
-          _images.add(File(pickedFile.path));
-          SmartDialog.dismiss();
-        } else {
-          showToast('未获取图片');
-        }
-      });
-    } catch (e, stackTrace) {
-      logger.e('getImage error:$e, stackTrace:$stackTrace');
+  // 打开微信风格相机（短按拍照 / 长按录像，仅取图片）
+  void getImage() async {
+    final result = await ZjcCommonUtils.openWechatCamera(
+      context,
+      maxRecordDuration: const Duration(minutes: 1),
+    );
+    if (result == null || !mounted) return;
+    final bool isVideo = result['isVideo'];
+    if (isVideo) {
+      SmartDialog.showToast('请拍照而非录像');
+      return;
     }
+    final XFile file = result['file'];
+    setState(() {
+      _images.add(File(file.path));
+    });
   }
 
   void uploadPictures() async {
@@ -802,19 +799,12 @@ class _NewPageState extends State<NewPage> {
 // 选择支构筑
   Widget buildBottomSheetWidget(BuildContext context) {
     return SizedBox(
-      height: 150,
+      height: 100,
       child: Column(
         children: [
-          buildItem('拍照', onTap: () {
-            getImage(ImageSource.camera);
+          buildItem('拍照/录像', onTap: () {
             Navigator.of(context).pop();
-          }),
-          //分割线
-          const Divider(),
-
-          buildItem('打开相册', onTap: () {
-            getImage(ImageSource.gallery);
-            Navigator.of(context).pop();
+            getImage();
           }),
 
           Container(

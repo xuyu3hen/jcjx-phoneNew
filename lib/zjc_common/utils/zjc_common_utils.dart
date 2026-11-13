@@ -4,11 +4,82 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:logger/logger.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
+import 'package:video_thumbnail/video_thumbnail.dart' as vt;
+import 'package:wechat_camera_picker/wechat_camera_picker.dart';
+import '../utils/zjc_device_utils.dart';
+import '../utils/zjc_permission_utils.dart';
 import '../widgets/zjc_progress_hud.dart';
 
+final _logger = Logger();
+
 class ZjcCommonUtils {
+  /// 打开微信风格相机：短按拍照、长按录像
+  /// 返回一个记录 ({file: XFile, isVideo: bool})，用户取消或失败返回 null
+  static Future<Map<String, dynamic>?> openWechatCamera(
+    BuildContext context, {
+    Duration? maxRecordDuration,
+  }) async {
+    if (!ZjcDeviceUtils.isMobile) {
+      ZjcProgressHUD.showText('当前平台暂不支持');
+      return null;
+    }
+    // 相机权限
+    final okCamera = await ZjcPermissionUtils.camera();
+    if (!okCamera) return null;
+    // 麦克风权限（录像用）
+    final okMic = await ZjcPermissionUtils.microphone();
+    if (!okMic) return null;
+
+    AssetEntity? entity;
+    try {
+      entity = await CameraPicker.pickFromCamera(
+        context,
+        pickerConfig: CameraPickerConfig(
+          enableRecording: true, // 始终开启录像能力 → 短按拍照/长按录像
+          maximumRecordingDuration: maxRecordDuration,
+        ),
+      );
+    } catch (_) {
+      ZjcProgressHUD.showText('无法打开相机，请检查权限设置');
+      return null;
+    }
+
+    if (entity == null) return null;
+
+    final File? file = await entity.file;
+    if (file == null) {
+      ZjcProgressHUD.showText('获取文件失败');
+      return null;
+    }
+
+    final bool isVideo = entity.type == AssetType.video;
+    return {
+      'file': XFile(file.path),
+      'isVideo': isVideo,
+    };
+  }
+
+  /// 预览本地照片或视频（点击缩略图全屏预览）
+  /// [file] 本地文件路径
+  /// [isVideo] 是否为视频文件
+  static Future<void> previewLocalMedia(
+    BuildContext context,
+    String file, {
+    bool isVideo = false,
+  }) {
+    return showDialog(
+      context: context,
+      builder: (ctx) => _LocalMediaPreviewDialog(
+        file: file,
+        isVideo: isVideo,
+      ),
+    );
+  }
   /// 获取随机整数（默认包含最大最小值）
   static int getRandomInt(int min, int max, {bool inclusiveMin = true, bool inclusiveMax = true}) {
     assert(min <= max, 'Min must be less than or equal to Max，Invalid arguments: min=$min, max=$max');
@@ -149,5 +220,256 @@ class ZjcCommonUtils {
         isExecuting = false;
       });
     };
+  }
+}
+
+/// 本地图片/视频预览对话框
+class _LocalMediaPreviewDialog extends StatefulWidget {
+  final String file;
+  final bool isVideo;
+  const _LocalMediaPreviewDialog({required this.file, required this.isVideo});
+
+  @override
+  State<_LocalMediaPreviewDialog> createState() =>
+      _LocalMediaPreviewDialogState();
+}
+
+class _LocalMediaPreviewDialogState extends State<_LocalMediaPreviewDialog> {
+  VideoPlayerController? _videoController;
+  bool _videoInitialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isVideo) {
+      _initVideo();
+    }
+  }
+
+  void _onVideoChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _initVideo() async {
+    _videoController = VideoPlayerController.file(File(widget.file));
+    _videoController!.addListener(_onVideoChanged);
+    await _videoController!.initialize();
+    if (mounted) {
+      setState(() => _videoInitialized = true);
+      _videoController!.play();
+    }
+  }
+
+  @override
+  void dispose() {
+    // 用同一个命名函数引用才能正确移除！
+    _videoController?.removeListener(_onVideoChanged);
+    _videoController?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.black,
+      insetPadding: EdgeInsets.zero,
+      child: Stack(
+        children: [
+          // 图片或视频
+          Center(child: _buildContent()),
+          // 关闭按钮
+          Positioned(
+            top: 16,
+            right: 16,
+            child: SafeArea(
+              child: CircleAvatar(
+                backgroundColor: Colors.black54,
+                child: IconButton(
+                  icon: const Icon(Icons.close, color: Colors.white),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ),
+            ),
+          ),
+          // 视频播放控制
+          if (widget.isVideo && _videoInitialized && _videoController != null)
+            Positioned(
+              bottom: 16,
+              left: 16,
+              right: 16,
+              child: _buildVideoControls(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildContent() {
+    if (widget.isVideo) {
+      if (!_videoInitialized || _videoController == null) {
+        return const CircularProgressIndicator(color: Colors.white);
+      }
+      return SizedBox(
+        width: double.infinity,
+        child: AspectRatio(
+          aspectRatio: _videoController!.value.aspectRatio,
+          child: VideoPlayer(_videoController!),
+        ),
+      );
+    }
+    // 图片
+    return InteractiveViewer(
+      minScale: 0.5,
+      maxScale: 4.0,
+      child: Image.file(
+        File(widget.file),
+        fit: BoxFit.contain,
+      ),
+    );
+  }
+
+  Widget _buildVideoControls() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.black54,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            icon: Icon(
+              _videoController!.value.isPlaying
+                  ? Icons.pause
+                  : Icons.play_arrow,
+              color: Colors.white,
+            ),
+            onPressed: () {
+              setState(() {
+                if (_videoController!.value.isPlaying) {
+                  _videoController!.pause();
+                } else {
+                  _videoController!.play();
+                }
+              });
+            },
+          ),
+          Expanded(
+            child: VideoProgressIndicator(
+              _videoController!,
+              allowScrubbing: true,
+              colors: const VideoProgressColors(
+                playedColor: Colors.white,
+                bufferedColor: Colors.white38,
+                backgroundColor: Colors.white24,
+              ),
+            ),
+          ),
+          Text(
+            '${_formatDuration(_videoController!.value.position)} / ${_formatDuration(_videoController!.value.duration)}',
+            style: const TextStyle(color: Colors.white, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatDuration(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+}
+
+/// 视频封面缩略图组件（自动提取视频第一帧作为封面）
+class VideoCoverWidget extends StatefulWidget {
+  final String videoPath;
+  final double width;
+  final double height;
+  const VideoCoverWidget({
+    super.key,
+    required this.videoPath,
+    this.width = 80,
+    this.height = 80,
+  });
+
+  @override
+  State<VideoCoverWidget> createState() => _VideoCoverWidgetState();
+}
+
+class _VideoCoverWidgetState extends State<VideoCoverWidget> {
+  late Future<Uint8List?> _coverFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _coverFuture = _extractCover();
+  }
+
+  Future<Uint8List?> _extractCover() async {
+    // 检查源文件是否存在
+    final file = File(widget.videoPath);
+    if (!await file.exists()) {
+      _logger.e('[VideoCover] 视频文件不存在: ${widget.videoPath}');
+      return null;
+    }
+    _logger.i('[VideoCover] 开始提取封面: ${widget.videoPath}');
+    try {
+      final bytes = await vt.VideoThumbnail.thumbnailData(
+        video: widget.videoPath,
+        imageFormat: vt.ImageFormat.JPEG,
+        maxHeight: 200,
+        quality: 80,
+      );
+      if (bytes != null && bytes.isNotEmpty) {
+        _logger.i('[VideoCover] 封面提取成功: ${bytes.length} bytes');
+        return bytes;
+      }
+      _logger.w('[VideoCover] thumbnailData 返回空');
+      return null;
+    } catch (e, stack) {
+      _logger.e('[VideoCover] 提取封面失败: $e\n$stack');
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List?>(
+      future: _coverFuture,
+      builder: (ctx, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return Container(
+            width: widget.width,
+            height: widget.height,
+            color: Colors.black12,
+            child: const Center(
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          );
+        }
+        final bytes = snap.data;
+        if (bytes != null && bytes.isNotEmpty) {
+          return Image.memory(
+            bytes,
+            width: widget.width,
+            height: widget.height,
+            fit: BoxFit.cover,
+            gaplessPlayback: true, // 避免 reload 闪烁
+          );
+        }
+        // 提取失败，显示默认图标
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          color: Colors.black12,
+          child: const Icon(Icons.video_library, size: 30, color: Colors.blue),
+        );
+      },
+    );
   }
 }
