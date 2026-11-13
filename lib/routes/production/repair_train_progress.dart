@@ -4958,7 +4958,28 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
     for (final controller in _fillPlanControllers.values) {
       controller.dispose();
     }
+    // 消息中心以 fillReadOnly=true 进入（仅查看，不发送/保存），
+    // dispose 时自动把消息中心记录置为已读，避免用户看了却永远未读。
+    if (widget.fillReadOnly &&
+        widget.markReadAfterSubmit &&
+        widget.noticeCandidates.isNotEmpty) {
+      _markMessageReadOnExit();
+    }
     super.dispose();
+  }
+
+  /// 退出查看时标记消息中心记录为已读（fire-and-forget）
+  Future<void> _markMessageReadOnExit() async {
+    try {
+      final noticeMap =
+          Map<String, dynamic>.from(widget.noticeCandidates.first);
+      if (noticeMap['status'] == 1 || noticeMap['status'] == '1') return;
+      noticeMap['status'] = 1;
+      await ProductApi().updateShuntingNotice([noticeMap]);
+      _logger.i('[故障处置单-只读查看] 退出时自动标记消息为已读');
+    } catch (e) {
+      _logger.w('[故障处置单-只读查看] 标记已读失败: $e');
+    }
   }
 
   // ================================================================
@@ -6773,11 +6794,13 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
       _fillPlanControllers.clear();
       _fillRiskLevelText.clear();
       for (int i = 0; i < detailRows.length; i++) {
-        _fillSchemeControllers[i] = TextEditingController(
-          text: _suggestedRepairSchemeLabel(detailRows[i]),
-        );
+        // 阶段0：建议施修方案（来自 repairScheme）
+        final suggested = _suggestedRepairSchemeLabel(detailRows[i]);
+        _fillSchemeControllers[i] = TextEditingController(text: suggested);
+        // 阶段1：施修方案（优先取 maintenanceNotice，若为空则自动带入阶段0的建议方案）
+        final planFromNotice = _pickFromItem(detailRows[i], ['maintenanceNotice']);
         _fillPlanControllers[i] = TextEditingController(
-          text: _pickFromItem(detailRows[i], ['maintenanceNotice']),
+          text: planFromNotice.isNotEmpty ? planFromNotice : suggested,
         );
         _fillRiskLevelText[i] = _riskLevelLabel(detailRows[i]);
       }

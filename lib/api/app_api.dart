@@ -31,26 +31,20 @@ class AppApi {
 
 //服务
   static Dio dio = Dio(BaseOptions(
-      // 正式服
-      // baseUrl: 'http://10.102.12.211:8000/supply',
-      // 测试服
-      // baseUrl: 'http://10.102.12.211:8000/supplytest',
-      // 本地
-      // baseUrl: 'http://10.102.12.211:8000/supplyapplocal',
       baseUrl: F.appBaseURL,
+      connectTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(seconds: 30),
+      sendTimeout: const Duration(seconds: 15),
       headers: {
         HttpHeaders.acceptHeader: 'application/json,'
             '*/*',
       }));
   //服务
   static Dio dio2 = Dio(BaseOptions(
-      // 正式服
-      // baseUrl: 'http://10.102.12.211:8000/supply',
-      // 测试服
-      // baseUrl: 'http://10.102.12.211:8000/supplytest',
-      // 本地
-      // baseUrl: 'http://10.102.12.211:8000/supplyapplocal',
       baseUrl: F.appBaseURL,
+      connectTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(seconds: 30),
+      sendTimeout: const Duration(seconds: 15),
       headers: {
         HttpHeaders.acceptHeader: 'application/json,'
             '*/*',

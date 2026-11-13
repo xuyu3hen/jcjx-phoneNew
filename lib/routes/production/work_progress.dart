@@ -971,27 +971,57 @@ class _RangeWorkProgressPage extends StatefulWidget {
       _RangeWorkProgressPageState();
 }
 
+/// 范围作业进度内存缓存
+class _CachedDeptProgress {
+  final List<DeptProgress> list;
+  final DateTime cachedAt;
+  _CachedDeptProgress(this.list, this.cachedAt);
+  bool get isExpired =>
+      DateTime.now().difference(cachedAt).inMinutes > 10;
+}
+
 class _RangeWorkProgressPageState extends State<_RangeWorkProgressPage> {
   var logger = AppLogger.logger;
 
   /// 车间下的所有子班组
   final List<(int id, String name)> _teams = [];
-  /// 选中的班组：null = 全部班组
   int? _selectedTeamId;
-
   List<DeptProgress> _deptProgressList = [];
   bool _isLoading = false;
+
+  List<DeptProgress> get _filteredDepts {
+    if (widget.repairMainNodeCode == null || widget.repairMainNodeCode!.isEmpty) {
+      return _deptProgressList;
+    }
+    return _deptProgressList.where((d) {
+      final nodes = d.repairMainNodeProgressList ?? const [];
+      return nodes.any((n) => n.repairMainNodeCode == widget.repairMainNodeCode);
+    }).toList();
+  }
+
+  /// 范围作业进度内存缓存
+  static final Map<String, _CachedDeptProgress> _rangeCache = {};
 
   @override
   void initState() {
     super.initState();
-    _loadTeamsThenProgress();
+    final cacheKey = '${widget.workshopId}|${widget.repairMainNodeCode ?? ''}';
+    final hit = _rangeCache[cacheKey];
+    if (hit != null && !hit.isExpired && mounted) {
+      setState(() {
+        _deptProgressList = hit.list;
+        _isLoading = false;
+      });
+      logger.i('[范围作业进度] 命中缓存，${hit.list.length}条，静默刷新接口中...');
+      _loadTeamsThenProgress(silent: true);
+    } else {
+      _loadTeamsThenProgress();
+    }
   }
 
-  /// 先加载车间子班组，再加载进度
-  Future<void> _loadTeamsThenProgress() async {
+  Future<void> _loadTeamsThenProgress({bool silent = false}) async {
     await _loadTeams();
-    _loadProgress();
+    _loadProgress(silent: silent);
   }
 
   /// 拉取该车间下的所有子班组（班组列表）
@@ -1026,8 +1056,8 @@ class _RangeWorkProgressPageState extends State<_RangeWorkProgressPage> {
   }
 
   /// 调用 getRepairMainNodeProgress 查询范围作业进度
-  Future<void> _loadProgress() async {
-    setState(() => _isLoading = true);
+  Future<void> _loadProgress({bool silent = false}) async {
+    if (!silent && mounted) setState(() => _isLoading = true);
     try {
       final trainInfo = widget.trainInfo;
       // deptIdList：选了具体班组就传该班组；否则传车间下所有子班组
@@ -1045,6 +1075,7 @@ class _RangeWorkProgressPageState extends State<_RangeWorkProgressPage> {
       final body = <String, dynamic>{
         'deptIdList': deptIdList,
         'repairProcCode': procCode,
+        'repairMainNodeCode': widget.repairMainNodeCode ?? '',
         'trainEntryCode': trainInfo['code']?.toString() ??
             trainInfo['trainEntryCode']?.toString() ??
             '',
@@ -1057,25 +1088,31 @@ class _RangeWorkProgressPageState extends State<_RangeWorkProgressPage> {
       logger.i('======================================================');
       logger.i('[范围作业进度][API] POST /tasks/taskInstructPackage/getRepairMainNodeProgress');
       logger.i('[范围作业进度][API][入参] $body');
+      final sw = Stopwatch()..start();
       final r = await ProductApi().getWorkProgress(queryParametrs: body);
-      logger.i('[范围作业进度][API][返回] 类型=${r.runtimeType}');
-      logger.i('[范围作业进度][API][完整JSON] $r');
+      sw.stop();
+      logger.i('[范围作业进度][API] 耗时=${sw.elapsedMilliseconds}ms');
       if (!mounted) return;
       if (r is List) {
+        final list = r
+            .whereType<Map<String, dynamic>>()
+            .map((e) => DeptProgress.fromJson(e))
+            .toList();
         setState(() {
-          _deptProgressList = r
-              .whereType<Map<String, dynamic>>()
-              .map((e) => DeptProgress.fromJson(e))
-              .toList();
+          _deptProgressList = list;
+          _isLoading = false;
         });
-        logger.i('[范围作业进度] 解析后部门数=${_deptProgressList.length}');
+        // 写入缓存（按全部班组 key，选了具体班组不缓存）
+        if (_selectedTeamId == null) {
+          final cacheKey = '${widget.workshopId}|${widget.repairMainNodeCode ?? ''}';
+          _rangeCache[cacheKey] = _CachedDeptProgress(list, DateTime.now());
+        }
+        logger.i('[范围作业进度] 解析后部门数=${list.length}（静默=$silent）');
       } else {
-        setState(() => _deptProgressList = []);
+        if (mounted) setState(() => _isLoading = false);
       }
     } catch (e) {
       logger.e('[范围作业进度][ERR] $e');
-      if (mounted) setState(() => _deptProgressList = []);
-    } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
@@ -1207,23 +1244,13 @@ class _RangeWorkProgressPageState extends State<_RangeWorkProgressPage> {
         ),
       );
     }
+    final list = _filteredDepts;
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-      itemCount: _filteredDepts.length,
+      itemCount: list.length,
       separatorBuilder: (_, __) => const SizedBox(height: 10),
-      itemBuilder: (context, index) =>
-          _buildDeptCard(_filteredDepts[index]),
+      itemBuilder: (context, index) => _buildDeptCard(list[index]),
     );
-  }
-
-  /// 过滤后需要展示的部门（指定工序节点时，只保留含该节点的班组）
-  List<DeptProgress> get _filteredDepts {
-    final filterCode = widget.repairMainNodeCode;
-    if (filterCode == null || filterCode.isEmpty) return _deptProgressList;
-    return _deptProgressList.where((d) {
-      final nodes = d.repairMainNodeProgressList ?? const [];
-      return nodes.any((n) => n.repairMainNodeCode == filterCode);
-    }).toList();
   }
 
   Widget _buildDeptCard(DeptProgress dept) {
@@ -1448,22 +1475,65 @@ class _TeamWorkProgressPage extends StatefulWidget {
   State<_TeamWorkProgressPage> createState() => _TeamWorkProgressPageState();
 }
 
+/// 班组作业进度内存缓存（10分钟过期）
+class _CachedPackages {
+  final List<Map<String, dynamic>> packages;
+  final DateTime cachedAt;
+  _CachedPackages(this.packages, this.cachedAt);
+  bool get isExpired =>
+      DateTime.now().difference(cachedAt).inMinutes > 10;
+}
+
 class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
   var logger = AppLogger.logger;
 
   bool _isLoading = true;
   List<Map<String, dynamic>> _packages = [];
-  /// 当前选中要展示详情的作业包（用于 endDrawer）
-  Map<String, dynamic>? _selectedPackage;
+  String _searchKey = '';
+  final TextEditingController _searchCtrl = TextEditingController();
+
+  /// 内存缓存：key = "deptId|repairMainNodeCode"，避免每次进页面都白屏等接口
+  static final Map<String, _CachedPackages> _cache = {};
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<Map<String, dynamic>> get _filteredPackages {
+    if (_searchKey.isEmpty) return _packages;
+    final k = _searchKey.toLowerCase();
+    return _packages.where((p) {
+      final name = _stripPathPrefix(p['name']?.toString() ?? '').toLowerCase();
+      final station = p['station']?.toString().toLowerCase() ?? '';
+      final ends = p['ends']?.toString().toLowerCase() ?? '';
+      return name.contains(k) || station.contains(k) || ends.contains(k);
+    }).toList();
+  }
 
   @override
   void initState() {
     super.initState();
-    _loadProgress();
+    // 1) 先查缓存，命中立即显示（秒开）
+    final cacheKey = '${widget.deptId}|${widget.repairMainNodeCode ?? ''}';
+    final hit = _cache[cacheKey];
+    if (hit != null && !hit.isExpired && mounted) {
+      setState(() {
+        _packages = hit.packages;
+        _isLoading = false;
+      });
+      logger.i('[班组作业进度] 命中缓存，${hit.packages.length}条，静默刷新接口中...');
+      // 2) 后台静默刷新接口（不弹 loading）
+      _loadProgress(silent: true);
+    } else {
+      // 缓存过期或没有，正常走 loading + 接口
+      _loadProgress();
+    }
   }
 
-  Future<void> _loadProgress() async {
-    setState(() => _isLoading = true);
+  Future<void> _loadProgress({bool silent = false}) async {
+    if (!silent && mounted) setState(() => _isLoading = true);
     try {
       final trainInfo = widget.trainInfo;
       final procCode = (trainInfo['repairProcCode'] ??
@@ -1489,34 +1559,35 @@ class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
       logger.i('======================================================');
       logger.i('[班组作业进度][API] POST /tasks/taskInstructPackage/getPackageProgress');
       logger.i('[班组作业进度][API][入参] $body');
+      final sw = Stopwatch()..start();
       final r = await ProductApi().getPackageProgress(queryParametrs: body);
-      logger.i('[班组作业进度][API][返回] 类型=${r.runtimeType}');
+      sw.stop();
+      logger.i('[班组作业进度][API] 耗时=${sw.elapsedMilliseconds}ms');
       if (!mounted) return;
       if (r is List) {
+        final list = r.whereType<Map<String, dynamic>>().toList();
         setState(() {
-          _packages = r.whereType<Map<String, dynamic>>().toList();
+          _packages = list;
+          _isLoading = false;
         });
-        logger.i('[班组作业进度] 解析后作业包数=${_packages.length}');
-        // 调试：打印第一个作业包的所有字段名，看哪个里装了作业项
-        if (_packages.isNotEmpty) {
-          logger.i('[班组作业进度][字段keys] ${_packages.first.keys.toList()}');
-          logger.i('[班组作业进度][完整数据] ${_packages.first}');
-        }
+        // 写入缓存
+        final cacheKey = '${widget.deptId}|${widget.repairMainNodeCode ?? ''}';
+        _cache[cacheKey] = _CachedPackages(list, DateTime.now());
+        logger.i('[班组作业进度] 解析后作业包数=${list.length}（静默=$silent）');
       } else {
-        setState(() => _packages = []);
+        if (mounted) setState(() => _isLoading = false);
       }
     } catch (e) {
       logger.e('[班组作业进度][ERR] $e');
-      if (mounted) setState(() => _packages = []);
-    } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final subtitle =
-        '${widget.deptName ?? ''} · ${widget.repairMainNodeName ?? ''} · ${widget.stageName}';
+    final deptName = widget.deptName ?? '';
+    final nodeName = widget.repairMainNodeName ?? '';
+    final prefix = [deptName, nodeName].where((e) => e.isNotEmpty).join(' · ');
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6FA),
       appBar: AppBar(
@@ -1532,21 +1603,45 @@ class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
           ),
         ],
       ),
-      endDrawer: _buildEndDrawer(),
       body: Column(
         children: [
+          // 副标题条
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             color: Colors.white,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(subtitle,
-                      style: const TextStyle(
-                          fontSize: 12, color: Color(0xFF64748B))),
+            child: Text(
+              [prefix, widget.stageName].where((e) => e.isNotEmpty).join(' · '),
+              style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+            ),
+          ),
+          // 搜索框
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+            color: Colors.white,
+            child: TextField(
+              controller: _searchCtrl,
+              onChanged: (v) => setState(() => _searchKey = v),
+              decoration: InputDecoration(
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                hintText: '搜索作业包 / 工位 / A/B端',
+                hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                prefixIcon: const Icon(Icons.search, size: 18, color: Color(0xFF94A3B8)),
+                suffixIcon: _searchKey.isEmpty ? null : IconButton(
+                  icon: const Icon(Icons.close, size: 16, color: Color(0xFF94A3B8)),
+                  onPressed: () {
+                    _searchCtrl.clear();
+                    setState(() => _searchKey = '');
+                  },
                 ),
-              ],
+                filled: true,
+                fillColor: const Color(0xFFF1F5F9),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide.none,
+                ),
+              ),
             ),
           ),
           Expanded(child: _buildBody()),
@@ -1572,320 +1667,121 @@ class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
         ),
       );
     }
+    final list = _filteredPackages;
+    if (list.isEmpty) {
+      return Center(child: Text('没有匹配 "$_searchKey" 的作业包', style: const TextStyle(fontSize: 14, color: Color(0xFF94A3B8))));
+    }
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-      itemCount: _packages.length,
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+      itemCount: list.length,
       separatorBuilder: (_, __) => const SizedBox(height: 10),
-      itemBuilder: (context, index) => _buildPackageCard(_packages[index]),
+      itemBuilder: (context, index) => _buildPackageCard(list[index], index: index),
     );
   }
 
-  Widget _buildPackageCard(Map<String, dynamic> p) {
-    final name = p['name']?.toString() ?? '作业包';
+  Widget _buildPackageCard(Map<String, dynamic> p, {int index = 0}) {
+    final rawName = p['name']?.toString() ?? '作业包';
+    final name = _stripPathPrefix(rawName);
     final station = p['station']?.toString() ?? '';
-    final startStation = p['startStation']?.toString() ?? '';
-    final owner = p['repairPersonnelName']?.toString() ?? '';
+    final deptName = widget.deptName ?? '';
     final startT = p['startTime']?.toString() ?? '';
     final endT = p['endTime']?.toString() ?? '';
     final ends = p['ends']?.toString() ?? '';
-    final packageStatus = p['packageStatus'];
-    final executeStatus = p['executeStatus']?.toString() ?? '';
-
-    // 维修人员：可能是 String / List / null，用 dynamic 兼容
-    final repairPersonnelRaw = p['repairPersonnel'];
-    String personnelStr = '';
-    if (repairPersonnelRaw is String) {
-      personnelStr = repairPersonnelRaw;
-    } else if (repairPersonnelRaw is List) {
-      final names = repairPersonnelRaw
-          .map((e) => e is Map ? e['name']?.toString() ?? '' : e.toString())
-          .where((s) => s.isNotEmpty)
-          .toList();
-      personnelStr = names.join('、');
-    }
-
-    final taskContainerRaw = p['taskCertainPackageList'] ?? p['taskContainerPagelist'] ?? p['subPkgList'];
-    final certainItems = taskContainerRaw is List ? taskContainerRaw : const [];
 
     final selfTotal = (p['totalSelfInspectionCount'] as num?)?.toInt() ?? 0;
     final selfDone = (p['completeSelfInspectionCount'] as num?)?.toInt() ?? 0;
     final mutualTotal = (p['totalMutualInspectionCount'] as num?)?.toInt() ?? 0;
-    final mutualDone =
-        (p['completeMutualInspectionCount'] as num?)?.toInt() ?? 0;
-    final specialTotal =
-        (p['totalSpecialInspectionCount'] as num?)?.toInt() ?? 0;
-    final specialDone =
-        (p['completeSpecialInspectionCount'] as num?)?.toInt() ?? 0;
+    final mutualDone = (p['completeMutualInspectionCount'] as num?)?.toInt() ?? 0;
+    final specialTotal = (p['totalSpecialInspectionCount'] as num?)?.toInt() ?? 0;
+    final specialDone = (p['completeSpecialInspectionCount'] as num?)?.toInt() ?? 0;
 
-    final statusText = _statusText(executeStatus, packageStatus);
-    final statusColor = _statusColor(executeStatus, packageStatus);
+    final statusText = _statusText(p['executeStatus'], p['packageStatus']);
+    final statusColor = _statusColor(p['executeStatus'], p['packageStatus']);
 
     return GestureDetector(
-      onTap: () {
-        setState(() => _selectedPackage = p);
-        Scaffold.of(context).openEndDrawer();
-      },
       behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => _PackageDetailPage(pkg: p))),
       child: Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x140F172A),
-            blurRadius: 6,
-            offset: Offset(0, 1),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // ---------- 顶部：标题 + A/B端 + 状态 ----------
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      if (ends.isNotEmpty) ...[
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: ends == 'B'
-                                ? Colors.orange.withOpacity(0.12)
-                                : Colors.red.withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            ends,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color:
-                                  ends == 'B' ? Colors.orange : Colors.red,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      Expanded(
-                        child: Text(
-                          name,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (statusText.isNotEmpty)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: statusColor.withOpacity(0.12),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      statusText,
-                      style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: statusColor),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          // ---------- 工位信息 ----------
-          if (station.isNotEmpty || startStation.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-              child: Row(
-                children: [
-                  const Icon(Icons.location_on_outlined,
-                      size: 12, color: Color(0xFF94A3B8)),
-                  const SizedBox(width: 2),
-                  Text(
-                    [startStation, station]
-                        .where((e) => e.isNotEmpty)
-                        .join(' → '),
-                    style: const TextStyle(
-                        fontSize: 11, color: Color(0xFF64748B)),
-                  ),
-                ],
-              ),
-            ),
-          // ---------- 作业者/时间信息 ----------
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 3,
-              children: [
-                if (personnelStr.isNotEmpty) _mini('作业者', personnelStr),
-                if (owner.isNotEmpty) _mini('执行人', owner),
-                if (startT.isNotEmpty) _mini('开工', startT),
-                if (endT.isNotEmpty) _mini('完工', endT),
-              ],
-            ),
-          ),
-          // ---------- 自检/互检/专检进度条 ----------
-          Container(
-            margin: const EdgeInsets.fromLTRB(10, 2, 10, 6),
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFEEF2F7)),
-            ),
-            child: Column(children: [
-              _buildMiniProgress('自检', selfDone, selfTotal, const Color(0xFF2563EB)),
-              const SizedBox(height: 5),
-              _buildMiniProgress('互检', mutualDone, mutualTotal, const Color(0xFFF59E0B)),
-              const SizedBox(height: 5),
-              _buildMiniProgress('专检', specialDone, specialTotal, const Color(0xFF0EA5E9)),
-            ]),
-          ),
-          // 底部：作业项数量 + 查看箭头
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 8, 10),
-            child: Row(children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(color: const Color(0xFF1E40AF).withOpacity(0.1), borderRadius: BorderRadius.circular(3)),
-                child: Text('作业项 ${certainItems.length}', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF1E40AF))),
-              ),
-              const Spacer(),
-              const Text('查看详情', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-              const Icon(Icons.chevron_right, size: 16, color: Color(0xFF94A3B8)),
-            ]),
-          ),
-        ],
-      ),
-    ),
-);
-  }
-
-  /// 右侧抽屉：展示选中作业包的作业项列表
-  Widget _buildEndDrawer() {
-    final pkg = _selectedPackage;
-    if (pkg == null) return const SizedBox.shrink();
-
-    final pkgName = pkg['name']?.toString() ?? '作业包';
-    final raw = pkg['taskCertainPackageList'] ?? pkg['taskContainerPagelist'] ?? pkg['subPkgList'];
-    final certainItems = raw is List ? raw : const [];
-
-    return Drawer(
-      child: SafeArea(
-        child: Column(
-          children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(16, 14, 12, 12),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(colors: [Color(0xFF1E40AF), Color(0xFF3B82F6)], begin: Alignment.centerLeft, end: Alignment.centerRight),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('作业项详情', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
-                        const SizedBox(height: 2),
-                        Text(pkgName, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
-                      ],
-                    ),
-                  ),
-                  IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.of(context).pop()),
-                ],
-              ),
-            ),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              color: Colors.white,
-              child: Text('共 ${certainItems.length} 项作业项', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
-            ),
-            const Divider(height: 1, color: Color(0xFFE2E8F0)),
-            Expanded(
-              child: certainItems.isEmpty
-                  ? const Center(child: Text('该作业包暂无作业项', style: TextStyle(fontSize: 14, color: Color(0xFF94A3B8))))
-                  : ListView.separated(
-                      padding: const EdgeInsets.all(12),
-                      itemCount: certainItems.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 8),
-                      itemBuilder: (ctx, idx) {
-                        final item = certainItems[idx];
-                        return _buildCertainItemTile(item, idx + 1);
-                      },
-                    ),
-            ),
-          ],
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
         ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 28, height: 28,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(6)),
+            child: Text('${index + 1}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF2563EB))),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              if (ends.isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(color: ends == 'B' ? Colors.orange.withOpacity(0.15) : Colors.red.withOpacity(0.15), borderRadius: BorderRadius.circular(3)),
+                  child: Text(ends, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: ends == 'B' ? Colors.orange : Colors.red)),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Expanded(child: Text(name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)), maxLines: 1, overflow: TextOverflow.ellipsis)),
+              if (statusText.isNotEmpty) Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(color: statusColor.withOpacity(0.12), borderRadius: BorderRadius.circular(4)),
+                child: Text(statusText, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: statusColor)),
+              ),
+            ]),
+            const SizedBox(height: 6),
+            Wrap(spacing: 12, runSpacing: 3, children: [
+              if (deptName.isNotEmpty) _mini('班组', deptName),
+              if (station.isNotEmpty) _mini('工位', station),
+            ]),
+            const SizedBox(height: 4),
+            Row(children: [
+              Expanded(child: _mini('开始', startT.isEmpty ? '—' : startT)),
+              const SizedBox(width: 10),
+              Expanded(child: _mini('完成', endT.isEmpty ? '—' : endT)),
+            ]),
+            const SizedBox(height: 6),
+            // 三检独立进度条（各带数量）
+            Column(children: [
+              if (selfTotal > 0 || selfDone > 0) _buildMiniProgress('自检', selfDone, selfTotal, const Color(0xFF2563EB)),
+              if ((selfTotal > 0 || selfDone > 0) && (mutualTotal > 0 || mutualDone > 0)) const SizedBox(height: 3),
+              if (mutualTotal > 0 || mutualDone > 0) _buildMiniProgress('互检', mutualDone, mutualTotal, const Color(0xFFF59E0B)),
+              if ((mutualTotal > 0 || mutualDone > 0) && (specialTotal > 0 || specialDone > 0)) const SizedBox(height: 3),
+              if (specialTotal > 0 || specialDone > 0) _buildMiniProgress('专检', specialDone, specialTotal, const Color(0xFF0EA5E9)),
+            ]),
+          ])),
+        ]),
       ),
     );
   }
 
-  /// 右侧抽屉里单个作业项
-  Widget _buildCertainItemTile(dynamic item, int sort) {
-    final Map<String, dynamic> m = item is Map<String, dynamic> ? item : {};
-    final name = m['name']?.toString() ?? '作业项';
-    final packageSort = m['packageSort']?.toString() ?? '';
-    final complete = m['complete']?.toString() ?? '0';
-    final station = m['station']?.toString() ?? '';
-    final mutualName = m['mutualInspectionName']?.toString() ?? m['mutualInspectionPersonnel']?.toString() ?? '';
-    final specialName = m['specialInspectionName']?.toString() ?? m['specialInspectionPersonnel']?.toString() ?? '';
-    final isDone = complete != '0';
-    final doneColor = isDone ? const Color(0xFF10B981) : const Color(0xFFF59E0B);
-    final doneText = isDone ? '已完成' : '未完成';
+  /// 去掉层级路径前缀："A节车体//...//电笛按钮车上检查" → "电笛按钮车上检查"
+  String _stripPathPrefix(String full) {
+    final trimmed = full.trim();
+    if (trimmed.isEmpty) return full;
+    // 优先按 // 分割（后端格式），再按 / 分割兜底
+    final parts = trimmed.contains('//')
+        ? trimmed.split('//')
+        : trimmed.split('/');
+    if (parts.length >= 2) return parts.last.trim();
+    return trimmed;
+  }
 
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFEEF2F7))),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _mini(String label, String val) {
+    return RichText(
+      text: TextSpan(
+        text: '$label: ',
+        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
         children: [
-          Row(
-            children: [
-              Container(
-                width: 22,
-                height: 22,
-                decoration: BoxDecoration(color: doneColor.withOpacity(0.12), borderRadius: BorderRadius.circular(11)),
-                alignment: Alignment.center,
-                child: Text('$sort', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: doneColor)),
-              ),
-              const SizedBox(width: 10),
-              Expanded(child: Text(name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)), maxLines: 1, overflow: TextOverflow.ellipsis)),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(color: doneColor.withOpacity(0.12), borderRadius: BorderRadius.circular(4)),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(isDone ? Icons.check_circle : Icons.schedule, size: 12, color: doneColor),
-                  const SizedBox(width: 2),
-                  Text(doneText, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: doneColor)),
-                ]),
-              ),
-            ],
-          ),
-          if (packageSort.isNotEmpty || station.isNotEmpty || mutualName.isNotEmpty || specialName.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Wrap(spacing: 10, runSpacing: 3, children: [
-              if (packageSort.isNotEmpty) _mini('排序', packageSort),
-              if (station.isNotEmpty) _mini('工位', station),
-              if (mutualName.isNotEmpty) _mini('互检', mutualName),
-              if (specialName.isNotEmpty) _mini('专检', specialName),
-            ]),
-          ],
+          TextSpan(
+              text: val,
+              style: const TextStyle(
+                  color: Color(0xFF0F172A), fontWeight: FontWeight.w500)),
         ],
       ),
     );
@@ -1933,21 +1829,6 @@ class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
     );
   }
 
-  Widget _mini(String label, String val) {
-    return RichText(
-      text: TextSpan(
-        text: '$label: ',
-        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-        children: [
-          TextSpan(
-              text: val,
-              style: const TextStyle(
-                  color: Color(0xFF0F172A), fontWeight: FontWeight.w500)),
-        ],
-      ),
-    );
-  }
-
   String _statusText(dynamic executeStatus, dynamic packageStatus) {
     final s = executeStatus?.toString() ?? '';
     if (s == 'A') return '未开工';
@@ -1970,5 +1851,353 @@ class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
     if (p == '1') return const Color(0xFFF59E0B);
     if (p == '2') return const Color(0xFF10B981);
     return const Color(0xFF64748B);
+  }
+}
+
+// ============================================================================
+// 作业包详情独立页面
+// ============================================================================
+class _PackageDetailPage extends StatefulWidget {
+  final Map<String, dynamic> pkg;
+  const _PackageDetailPage({required this.pkg});
+
+  @override
+  State<_PackageDetailPage> createState() => _PackageDetailPageState();
+}
+
+class _PackageDetailPageState extends State<_PackageDetailPage> {
+  String _searchKey = '';
+  final TextEditingController _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  String _stripPathPrefix(String full) {
+    final trimmed = full.trim();
+    if (trimmed.isEmpty) return full;
+    final parts = trimmed.contains('//') ? trimmed.split('//') : trimmed.split('/');
+    if (parts.length >= 2) return parts.last.trim();
+    return trimmed;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.pkg;
+    final pkgName = _stripPathPrefix(p['name']?.toString() ?? '作业包');
+    final station = p['station']?.toString() ?? '';
+    final ends = p['ends']?.toString() ?? '';
+    final startT = p['startTime']?.toString() ?? '';
+    final endT = p['endTime']?.toString() ?? '';
+    final repairTimes = p['repairTimes']?.toString() ?? '';
+
+    final raw = p['taskCertainPackageList'] ?? p['taskContainerPagelist'] ?? p['subPkgList'];
+    final allItems = raw is List ? raw : const [];
+
+    final selfTotal = (p['totalSelfInspectionCount'] as num?)?.toInt() ?? 0;
+    final selfDone = (p['completeSelfInspectionCount'] as num?)?.toInt() ?? 0;
+    final mutualTotal = (p['totalMutualInspectionCount'] as num?)?.toInt() ?? 0;
+    final mutualDone = (p['completeMutualInspectionCount'] as num?)?.toInt() ?? 0;
+    final specialTotal = (p['totalSpecialInspectionCount'] as num?)?.toInt() ?? 0;
+    final specialDone = (p['completeSpecialInspectionCount'] as num?)?.toInt() ?? 0;
+
+    // 搜索过滤
+    final filtered = _searchKey.isEmpty
+        ? allItems
+        : allItems.where((item) {
+            final m = item is Map<String, dynamic> ? item : {};
+            final n = _stripPathPrefix(m['name']?.toString() ?? '').toLowerCase();
+            return n.contains(_searchKey.toLowerCase());
+          }).toList();
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF4F6FA),
+      appBar: AppBar(
+        title: const Text('作业包详情'),
+        backgroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0F172A),
+        elevation: 0,
+      ),
+      body: Column(
+        children: [
+          // 顶部作业包概览卡片
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: const [BoxShadow(color: Color(0x140F172A), blurRadius: 6, offset: Offset(0, 1))],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (ends.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: ends == 'B' ? Colors.orange.withOpacity(0.15) : Colors.red.withOpacity(0.15),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(ends,
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700,
+                                color: ends == 'B' ? Colors.orange : Colors.red)),
+                      ),
+                    if (ends.isNotEmpty) const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(pkgName,
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                  ],
+                ),
+                if ([station, repairTimes].any((e) => e.isNotEmpty)) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8, runSpacing: 4,
+                    children: [
+                      if (station.isNotEmpty) _tag('工位', station),
+                      if (repairTimes.isNotEmpty) _tag('检修次数', repairTimes),
+                    ],
+                  ),
+                ],
+                if (startT.isNotEmpty || endT.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Row(children: [
+                    if (startT.isNotEmpty) Expanded(child: _mini('开工', startT)),
+                    if (startT.isNotEmpty && endT.isNotEmpty) const SizedBox(width: 10),
+                    if (endT.isNotEmpty) Expanded(child: _mini('完工', endT)),
+                  ]),
+                ],
+                // 三检汇总
+                if (selfTotal > 0 || mutualTotal > 0 || specialTotal > 0) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFEEF2F7)),
+                    ),
+                    child: Column(children: [
+                      if (selfTotal > 0) _buildProgress('自检', selfDone, selfTotal, const Color(0xFF2563EB)),
+                      if (selfTotal > 0 && (mutualTotal > 0 || specialTotal > 0)) const SizedBox(height: 5),
+                      if (mutualTotal > 0) _buildProgress('互检', mutualDone, mutualTotal, const Color(0xFFF59E0B)),
+                      if (mutualTotal > 0 && specialTotal > 0) const SizedBox(height: 5),
+                      if (specialTotal > 0) _buildProgress('专检', specialDone, specialTotal, const Color(0xFF0EA5E9)),
+                    ]),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          // 统计 + 搜索
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+            color: const Color(0xFFF4F6FA),
+            child: Row(
+              children: [
+                Text('作业项 ${allItems.length}${_searchKey.isNotEmpty ? ' · 匹配 ${filtered.length}' : ''}',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+              ],
+            ),
+          ),
+          // 搜索框
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: TextField(
+              controller: _searchCtrl,
+              onChanged: (v) => setState(() => _searchKey = v),
+              decoration: InputDecoration(
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                hintText: '搜索作业项名称',
+                hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                prefixIcon: const Icon(Icons.search, size: 18, color: Color(0xFF94A3B8)),
+                suffixIcon: _searchKey.isEmpty ? null : IconButton(
+                  icon: const Icon(Icons.close, size: 16, color: Color(0xFF94A3B8)),
+                  onPressed: () { _searchCtrl.clear(); setState(() => _searchKey = ''); },
+                ),
+                filled: true, fillColor: Colors.white,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+              ),
+            ),
+          ),
+          // 列表
+          Expanded(
+            child: filtered.isEmpty
+                ? Center(child: Text(allItems.isEmpty ? '该作业包暂无作业项' : '没有匹配的作业项',
+                    style: const TextStyle(fontSize: 14, color: Color(0xFF94A3B8))))
+                : ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (ctx, idx) {
+                      // 只打一次日志，看真实字段名
+                      if (idx == 0) {
+                        final first = filtered[0];
+                        final m0 = first is Map<String, dynamic> ? first : {};
+                        final keys = m0.keys.toList();
+                        final timeKeys = keys.where((k) => k.toLowerCase().contains('time') || k.toLowerCase().contains('check') || k.toLowerCase().contains('inspect') || k.toLowerCase().contains('date')).toList();
+                        debugPrint('==============================================');
+                        debugPrint('[作业包详情][作业项字段keys] $keys');
+                        debugPrint('[作业包详情][时间相关keys] $timeKeys');
+                        if (timeKeys.isNotEmpty) {
+                          for (final k in timeKeys) {
+                            debugPrint('[作业包详情][时间字段] $k = ${m0[k]}');
+                          }
+                        }
+                        debugPrint('==============================================');
+                      }
+                      return _buildItemCard(filtered[idx], idx + 1);
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildItemCard(dynamic item, int sort) {
+    final m = item is Map<String, dynamic> ? item : {};
+    // 作业项展示完整 name，允许换行（用户明确要求）
+    final name = m['name']?.toString() ?? '作业项';
+    final station = m['station']?.toString() ?? '';
+    final ends = m['ends']?.toString() ?? '';
+    final riskLevel = m['riskLevel']?.toString() ?? m['risk']?.toString() ?? '';
+    // 自检/互检/专检时间：多字段名兼容
+    final selfCheckTime = m['selfCheckTime']?.toString()
+        ?? m['selfInspectionTime']?.toString()
+        ?? m['selfCheckDate']?.toString()
+        ?? m['selfFinishTime']?.toString()
+        ?? m['completeSelfInspectionTime']?.toString()
+        ?? m['selfTime']?.toString()
+        ?? '';
+    final mutualCheckTime = m['mutualCheckTime']?.toString()
+        ?? m['mutualInspectionTime']?.toString()
+        ?? m['mutualCheckDate']?.toString()
+        ?? m['mutualFinishTime']?.toString()
+        ?? m['completeMutualInspectionTime']?.toString()
+        ?? m['mutualTime']?.toString()
+        ?? '';
+    final specialCheckTime = m['specialCheckTime']?.toString()
+        ?? m['specialInspectionTime']?.toString()
+        ?? m['specialCheckDate']?.toString()
+        ?? m['specialFinishTime']?.toString()
+        ?? m['completeSpecialInspectionTime']?.toString()
+        ?? m['specialTime']?.toString()
+        ?? '';
+
+    final selfT = (m['totalSelfInspectionCount'] as num?)?.toInt() ?? 0;
+    final selfD = (m['completeSelfInspectionCount'] as num?)?.toInt() ?? 0;
+    final mutualT = (m['totalMutualInspectionCount'] as num?)?.toInt() ?? 0;
+    final mutualD = (m['completeMutualInspectionCount'] as num?)?.toInt() ?? 0;
+    final specialT = (m['totalSpecialInspectionCount'] as num?)?.toInt() ?? 0;
+    final specialD = (m['completeSpecialInspectionCount'] as num?)?.toInt() ?? 0;
+
+    final allDone = (selfT > 0 && selfD >= selfT) && (mutualT > 0 && mutualD >= mutualT) && (specialT > 0 && specialD >= specialT);
+    final hasStarted = (selfD + mutualD + specialD) > 0;
+    String statusText;
+    Color statusColor;
+    if (allDone) { statusText = '已完成'; statusColor = const Color(0xFF10B981); }
+    else if (hasStarted) { statusText = '进行中'; statusColor = const Color(0xFFF59E0B); }
+    else { statusText = '未开工'; statusColor = const Color(0xFF94A3B8); }
+
+    final riskColor = riskLevel == 'B3' ? const Color(0xFFEF4444)
+        : riskLevel == 'B2' ? const Color(0xFFF59E0B)
+        : const Color(0xFF64748B);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          width: 28, height: 28,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(6)),
+          child: Text('$sort', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF2563EB))),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // 第一行：作业项名 + A/B端 + 状态
+          Row(children: [
+            if (ends.isNotEmpty) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(color: ends == 'B' ? Colors.orange.withOpacity(0.15) : Colors.red.withOpacity(0.15), borderRadius: BorderRadius.circular(3)),
+                child: Text(ends, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: ends == 'B' ? Colors.orange : Colors.red)),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Expanded(child: Text(name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)))),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(color: statusColor.withOpacity(0.12), borderRadius: BorderRadius.circular(4)),
+              child: Text(statusText, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: statusColor)),
+            ),
+          ]),
+          const SizedBox(height: 5),
+          // 第二行：风险等级 + 工位
+          Wrap(spacing: 10, runSpacing: 3, children: [
+            if (riskLevel.isNotEmpty) Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(color: riskColor.withOpacity(0.12), borderRadius: BorderRadius.circular(3)),
+              child: Text('风险 $riskLevel', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: riskColor)),
+            ),
+            if (station.isNotEmpty) _mini('作业包', station),
+          ]),
+          // 第三行：自检/互检/专检时间（始终展示，空值显示 —）
+          const SizedBox(height: 4),
+          Row(children: [
+            Expanded(child: _mini('自检时间', selfCheckTime.isEmpty ? '—' : selfCheckTime)),
+            const SizedBox(width: 6),
+            Expanded(child: _mini('互检时间', mutualCheckTime.isEmpty ? '—' : mutualCheckTime)),
+            const SizedBox(width: 6),
+            Expanded(child: _mini('专检时间', specialCheckTime.isEmpty ? '—' : specialCheckTime)),
+          ]),
+        ])),
+      ]),
+    );
+  }
+
+  Widget _tag(String label, String val) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(3)),
+      child: Text('$label: $val', style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
+    );
+  }
+
+  Widget _mini(String label, String val) {
+    return RichText(
+      text: TextSpan(text: '$label: ', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+          children: [TextSpan(text: val, style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w500))]),
+    );
+  }
+
+  Widget _buildProgress(String label, int done, int total, Color color) {
+    final pct = total > 0 ? done / total : 0.0;
+    final allDone = total > 0 && done == total;
+    return Row(children: [
+      SizedBox(width: 32, child: Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF475569)))),
+      const SizedBox(width: 6),
+      Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(2), child: LinearProgressIndicator(
+          value: pct, backgroundColor: const Color(0xFFE2E8F0),
+          valueColor: AlwaysStoppedAnimation<Color>(allDone ? const Color(0xFF10B981) : color), minHeight: 5))),
+      const SizedBox(width: 6),
+      SizedBox(width: 42, child: Text(total == 0 ? '—' : '$done/$total', textAlign: TextAlign.right,
+          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: total == 0 ? const Color(0xFF94A3B8) : color))),
+    ]);
   }
 }

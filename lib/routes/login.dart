@@ -1,4 +1,5 @@
 import 'package:dart_sm/dart_sm.dart';
+import 'package:dio/dio.dart';
 
 import '../index.dart';
 import '../services/after_sale_local_service.dart';
@@ -22,6 +23,7 @@ class _LoginRouteState extends State<LoginRoute> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   bool pwdShow = false;
   bool rememberPassword = false; // 记住密码选项
+  bool _isLoggingIn = false; // 防重复点击
   final String _credentialsKey = 'credentials';
   String publicKey =
       '049d14df9951e1d14dd0e411419f111cb6f42da259ab9af5beea52276ed651e74c70eabe623f56e7f2716c3211e5bae9ec041dcda194840bca87290593e0b06640';
@@ -456,7 +458,14 @@ class _LoginRouteState extends State<LoginRoute> {
     }
   }
   void _loginIn() async {
-    // 便于测试本地一键登录
+    // 防重复点击：如果已经在登录中，直接返回
+    if (_isLoggingIn) {
+      logger.w('[登录] 已在登录中，忽略本次点击');
+      return;
+    }
+    _isLoggingIn = true;
+
+    final totalStopwatch = Stopwatch()..start();
     Profile? profile;
     // if(F.id == "com.jcjx_phone_dev"){
     if (true) {
@@ -472,59 +481,54 @@ class _LoginRouteState extends State<LoginRoute> {
           return;
         }
         SmartDialog.showLoading();
-        // 正确调用SM2加密：encrypt(明文, 公钥)
-        String passwd =
-            SM2.encrypt(passwordPlain, publicKey, cipherMode: 1);
-        // 调用api接口函数
-        var r = await LoginApi().getProfile(
-          // 账号密码
 
+        // 登录接口（15s 连接 + 30s 接收超时）
+        final loginSw = Stopwatch()..start();
+        String passwd = SM2.encrypt(passwordPlain, publicKey, cipherMode: 1);
+        var r = await LoginApi().getProfile(
           queryParametrs: {
             'password': passwd,
             'username': username,
           },
-        );
+        ).timeout(const Duration(seconds: 45), onTimeout: () {
+          throw DioException(
+            requestOptions: RequestOptions(path: '/auth/login'),
+            type: DioExceptionType.connectionTimeout,
+            message: '连接超时',
+          );
+        });
+        loginSw.stop();
+        logger.i('[登录] getProfile 耗时=${loginSw.elapsedMilliseconds}ms');
+
         if (mounted) {
           if (r.code == 200) {
             profile = r;
             Global.profile = profile;
-            Provider.of<UserModel>(context, listen: false).accessToken =
-                profile.data;
+            Provider.of<UserModel>(context, listen: false).accessToken = profile.data;
+            _saveCredentials(username, passwordPlain, rememberPassword);
 
-            // 保存凭据
-            _saveCredentials(
-                username, passwordPlain, rememberPassword);
-
-            await AppApi.init();
+            // AppApi.init：设置 headers/证书，不应该耗时，但加 timeout 兜底
+            final initSw = Stopwatch()..start();
             try {
-              await LoginApi().getRouters();
+              await AppApi.init().timeout(const Duration(seconds: 15));
             } catch (e) {
-              logger.e(e);
+              logger.e('[登录] AppApi.init 异常（非致命，继续流程）: $e');
             }
+            initSw.stop();
+            logger.i('[登录] AppApi.init 耗时=${initSw.elapsedMilliseconds}ms');
 
-            // 登录成功后，后台预加载数据（不阻塞UI）
-            // 检修进度单独先行：用 startRepairProgressPreload() 返回同一个 Future，
-            // 用户点进「检修作业进度」时直接复用，不重复请求。
+            // getRouters：后台获取菜单，不阻塞登录跳转
             Global.startRepairProgressPreload().ignore();
-            Global.preloadRepairData().catchError((e) {
-              logger.e('预加载数据失败: $e');
-            });
-            // 故障处置单发布权限：登录时后台预查，点击进入时直接读结果
-            Global.preloadFaultHandlePermission().catchError((e) {
-              logger.e('预查故障处置单权限失败: $e');
-            });
-
-            // 同步离线售后登记（后台静默，成功/失败各 Toast 一次）
+            Global.preloadRepairData().catchError((e) => logger.e('预加载数据失败: $e'));
+            Global.preloadFaultHandlePermission().catchError((e) => logger.e('预查故障处置单权限失败: $e'));
+            // 同步离线售后登记
             Future<void>(() async {
               try {
-                final res =
-                    await AfterSaleLocalService.instance.syncAllPending();
+                final res = await AfterSaleLocalService.instance.syncAllPending();
                 final ok = res['success'] ?? 0;
                 final fail = res['failed'] ?? 0;
                 if (ok > 0 || fail > 0) {
-                  showToast(
-                    '离线售后登记同步完成：成功 $ok，失败 $fail',
-                  );
+                  showToast('离线售后登记同步完成：成功 $ok，失败 $fail');
                   if (mounted) {
                     final n = await AfterSaleLocalService.instance.pendingCount();
                     setState(() => _pendingCount = n);
@@ -535,13 +539,10 @@ class _LoginRouteState extends State<LoginRoute> {
               }
             });
           } else {
-            // 登录失败，显示错误信息
             final msg = (r.msg ?? '').toString().trim();
             final text = msg.isEmpty ? '用户名或密码错误' : msg;
             SmartDialog.dismiss(status: SmartStatus.loading);
-            if (text.contains('剩余重试次数') ||
-                text.contains('锁定') ||
-                text.contains('不在指定范围')) {
+            if (text.contains('剩余重试次数') || text.contains('锁定') || text.contains('不在指定范围')) {
               await _showLoginErrorDialog(text);
             } else {
               showToast('登录失败：$text');
@@ -552,46 +553,46 @@ class _LoginRouteState extends State<LoginRoute> {
         String? serverMsg;
         final data = e.response?.data;
         if (data is Map) {
-          serverMsg = (data['msg'] ??
-                  data['message'] ??
-                  data['error'] ??
-                  data['data'])
-              ?.toString();
+          serverMsg = (data['msg'] ?? data['message'] ?? data['error'] ?? data['data'])?.toString();
         } else if (data is String) {
           serverMsg = data;
         }
         serverMsg = serverMsg?.trim();
         final statusCode = e.response?.statusCode;
-        if (serverMsg != null && serverMsg.isNotEmpty) {
-          SmartDialog.dismiss(status: SmartStatus.loading);
-          if (mounted &&
-              (serverMsg.contains('剩余重试次数') ||
-                  serverMsg.contains('锁定') ||
-                  serverMsg.contains('不在指定范围'))) {
+
+        SmartDialog.dismiss(status: SmartStatus.loading);
+
+        final isTimeout = e.type == DioExceptionType.connectionTimeout
+            || e.type == DioExceptionType.receiveTimeout
+            || e.type == DioExceptionType.sendTimeout;
+
+        if (isTimeout) {
+          showToast('网络连接超时，请检查网络后重试');
+        } else if (serverMsg != null && serverMsg.isNotEmpty) {
+          if (mounted && (serverMsg.contains('剩余重试次数') || serverMsg.contains('锁定') || serverMsg.contains('不在指定范围'))) {
             await _showLoginErrorDialog(serverMsg);
           } else {
             showToast(serverMsg);
           }
         } else if (statusCode == 401) {
-          SmartDialog.dismiss(status: SmartStatus.loading);
           showToast('用户名或密码错误');
         } else if (statusCode == 423 || statusCode == 429) {
-          SmartDialog.dismiss(status: SmartStatus.loading);
-          if (mounted) {
-            await _showLoginErrorDialog('密码错误次数过多，账号已锁定，请联系管理员');
-          } else {
-            showToast('密码错误次数过多，账号已锁定，请联系管理员');
-          }
+          if (mounted) await _showLoginErrorDialog('密码错误次数过多，账号已锁定，请联系管理员');
+          else showToast('密码错误次数过多，账号已锁定，请联系管理员');
         } else {
-          SmartDialog.dismiss(status: SmartStatus.loading);
           showToast('登录失败，请检查网络后重试');
         }
+      } catch (e) {
+        SmartDialog.dismiss(status: SmartStatus.loading);
+        logger.e('[登录] 未知异常: $e');
+        showToast('登录失败：${e.runtimeType}');
       } finally {
         SmartDialog.dismiss(status: SmartStatus.loading);
+        totalStopwatch.stop();
+        logger.i('[登录] 总耗时=${totalStopwatch.elapsedMilliseconds}ms');
+        _isLoggingIn = false;
       }
     }
-
-    // 验证表单字符是否合法
   }
 
   Future<void> _showLoginErrorDialog(String message) async {
