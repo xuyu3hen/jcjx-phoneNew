@@ -658,12 +658,38 @@ class _PlanListPageState extends State<PlanListPage> {
                           ],
                         ),
 
-                        // ===== 2. 修程公里数 =====
-                        sectionHeader('修程公里数'),
-                        _buildRepairKilometerTable(item, readOnly: true),
+                        // ===== 2. 修程公里数（左窄）+ 调查时间（右） =====
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // 左：修程公里数
+                            Expanded(
+                              flex: 2,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  sectionHeader('修程公里数'),
+                                  _buildRepairKilometerTable(item, readOnly: true),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            // 右：调查时间
+                            Expanded(
+                              flex: 1,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  sectionHeader('调查时间'),
+                                  fieldCell('调查时间', pick(item['reportTime'])),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
 
-                        // ===== 3. 基本信息（调查部门/班组/人） =====
-                        const SizedBox(height: 16),
+                        // ===== 3. 调查部门/班组/人（底部三列） =====
+                        const SizedBox(height: 8),
                         Row(
                           children: [
                             Expanded(child: fieldCell('调查部门', pick(item['repairProcDeptName']))),

@@ -6134,10 +6134,8 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
   bool _validateBeforeSubmit({required bool showError}) {
     String? error;
     if (widget.noticeType == 22) {
-      if (_jt28Options.isEmpty) {
-        error = '暂无故障明细，无法下发';
-      }
-      // 故障处置单不需要全局工序节点/停留位置校验，
+      // 故障处置单允许 detailList 为空（后端已放开），
+      // 不需要全局工序节点/停留位置校验，
       // 每条 detailList 自带 repairMainNodeName/scheduleNodeName
     } else {
       if (_jt28Options.isNotEmpty && _jt28Label(_selectedJt28).isEmpty) {
