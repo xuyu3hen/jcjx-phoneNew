@@ -57,6 +57,10 @@ class ZjcCommonUtils {
       return null;
     }
 
+    final bool exists = await file.exists();
+    final int size = exists ? await file.length() : -1;
+    _logger.i('[openWechatCamera] path=${file.path}, exists=$exists, size=$size, type=${entity.type}');
+
     final bool isVideo = entity.type == AssetType.video;
     return {
       'file': XFile(file.path),
@@ -71,7 +75,18 @@ class ZjcCommonUtils {
     BuildContext context,
     String file, {
     bool isVideo = false,
-  }) {
+  }) async {
+    // 预览前验证文件是否存在，避免打开空 Dialog
+    final f = File(file);
+    final exists = await f.exists();
+    _logger.i('[previewLocalMedia] path=$file, exists=$exists, isVideo=$isVideo');
+    if (!exists) {
+      if (context.mounted) {
+        ZjcProgressHUD.showText('文件不存在，无法预览');
+      }
+      return;
+    }
+    if (!context.mounted) return;
     return showDialog(
       context: context,
       builder: (ctx) => _LocalMediaPreviewDialog(
@@ -273,33 +288,38 @@ class _LocalMediaPreviewDialogState extends State<_LocalMediaPreviewDialog> {
     return Dialog(
       backgroundColor: Colors.black,
       insetPadding: EdgeInsets.zero,
-      child: Stack(
-        children: [
-          // 图片或视频
-          Center(child: _buildContent()),
-          // 关闭按钮
-          Positioned(
-            top: 16,
-            right: 16,
-            child: SafeArea(
-              child: CircleAvatar(
-                backgroundColor: Colors.black54,
-                child: IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white),
-                  onPressed: () => Navigator.of(context).pop(),
+      child: Container(
+        width: double.infinity,
+        height: double.infinity,
+        color: Colors.black,
+        child: Stack(
+          children: [
+            // 图片或视频
+            Positioned.fill(child: _buildContent()),
+            // 关闭按钮
+            Positioned(
+              top: 16,
+              right: 16,
+              child: SafeArea(
+                child: CircleAvatar(
+                  backgroundColor: Colors.black54,
+                  child: IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
                 ),
               ),
             ),
-          ),
-          // 视频播放控制
-          if (widget.isVideo && _videoInitialized && _videoController != null)
-            Positioned(
-              bottom: 16,
-              left: 16,
-              right: 16,
-              child: _buildVideoControls(),
-            ),
-        ],
+            // 视频播放控制
+            if (widget.isVideo && _videoInitialized && _videoController != null)
+              Positioned(
+                bottom: 16,
+                left: 16,
+                right: 16,
+                child: _buildVideoControls(),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -307,23 +327,45 @@ class _LocalMediaPreviewDialogState extends State<_LocalMediaPreviewDialog> {
   Widget _buildContent() {
     if (widget.isVideo) {
       if (!_videoInitialized || _videoController == null) {
-        return const CircularProgressIndicator(color: Colors.white);
+        return const Center(child: CircularProgressIndicator(color: Colors.white));
       }
-      return SizedBox(
-        width: double.infinity,
-        child: AspectRatio(
-          aspectRatio: _videoController!.value.aspectRatio,
-          child: VideoPlayer(_videoController!),
+      return Center(
+        child: FittedBox(
+          fit: BoxFit.contain,
+          child: SizedBox(
+            width: _videoController!.value.size.width > 0
+                ? _videoController!.value.size.width
+                : 320,
+            height: _videoController!.value.size.height > 0
+                ? _videoController!.value.size.height
+                : 240,
+            child: VideoPlayer(_videoController!),
+          ),
         ),
       );
     }
-    // 图片
-    return InteractiveViewer(
-      minScale: 0.5,
-      maxScale: 4.0,
-      child: Image.file(
-        File(widget.file),
-        fit: BoxFit.contain,
+    // 图片：Center + InteractiveViewer + Image.file（标准全屏预览写法）
+    return Center(
+      child: InteractiveViewer(
+        minScale: 0.5,
+        maxScale: 4.0,
+        child: Image.file(
+          File(widget.file),
+          fit: BoxFit.contain,
+          errorBuilder: (context, error, stackTrace) {
+            _logger.e('图片加载失败: path=${widget.file}, error=$error');
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: const [
+                  Icon(Icons.broken_image, size: 60, color: Colors.white54),
+                  SizedBox(height: 12),
+                  Text('图片加载失败', style: TextStyle(color: Colors.white70)),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }

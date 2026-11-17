@@ -55,13 +55,11 @@ class _PlanListPageState extends State<PlanListPage> {
   // /subparts/repairProc/selectAll
   Future<void> getRepairProc() async {
     try {
-      Map<String, dynamic> queryParametrs = {
-        'pageNum': 0,
-        'pageSize': 0
-      };
-      var r = await ProductApi().getRepairProcMap(queryParametrs: queryParametrs);
+      Map<String, dynamic> queryParametrs = {'pageNum': 0, 'pageSize': 0};
+      var r =
+          await ProductApi().getRepairProcMap(queryParametrs: queryParametrs);
       logger.i(r);
-      
+
       // 处理返回的数据
       List<Map<String, dynamic>> rows = [];
       if (r != null) {
@@ -71,7 +69,7 @@ class _PlanListPageState extends State<PlanListPage> {
           rows = r.map((item) => item as Map<String, dynamic>).toList();
         }
       }
-      
+
       if (!mounted) return;
       setState(() {
         repairProcList = rows;
@@ -144,14 +142,16 @@ class _PlanListPageState extends State<PlanListPage> {
     while (cur is Map && depth < 5) {
       final m = cur as Map;
       // 命中：当前层已经有 repairTimes / kilometersTravelled
-      if (m.containsKey('repairTimes') || m.containsKey('kilometersTravelled')) {
+      if (m.containsKey('repairTimes') ||
+          m.containsKey('kilometersTravelled')) {
         return Map<String, dynamic>.from(m);
       }
       // 有 rows → 取 rows[0]
       final rows = m['rows'];
       if (rows is List && rows.isNotEmpty && rows.first is Map) {
         final first = rows.first as Map;
-        if (first.containsKey('repairTimes') || first.containsKey('kilometersTravelled')) {
+        if (first.containsKey('repairTimes') ||
+            first.containsKey('kilometersTravelled')) {
           return Map<String, dynamic>.from(first);
         }
         // rows[0] 虽不含目标 key 也先记下来（兜底）
@@ -182,8 +182,9 @@ class _PlanListPageState extends State<PlanListPage> {
       );
       try {
         final pretty = const JsonEncoder.withIndent('  ').convert(r);
-        _invLog.multi('GET /dispatch/masSaleInformation/selectAll?code=$code 返回:',
-            pretty, tag: '销售信息');
+        _invLog.multi(
+            'GET /dispatch/masSaleInformation/selectAll?code=$code 返回:', pretty,
+            tag: '销售信息');
       } catch (_) {
         _invLog('GET /dispatch/masSaleInformation/selectAll 返回（原始）: $r',
             tag: '销售信息');
@@ -192,7 +193,8 @@ class _PlanListPageState extends State<PlanListPage> {
       Map<String, dynamic> detail = {};
       if (r is Map) {
         final d = r['data'];
-        _invLog('r.runtimeType=${r.runtimeType}, r.keys=${r.keys.toList()}, '
+        _invLog(
+            'r.runtimeType=${r.runtimeType}, r.keys=${r.keys.toList()}, '
             'data.runtimeType=${d?.runtimeType}, data=${d is Map ? (d as Map).keys.toList() : d}',
             tag: '销售信息');
         if (d is Map) {
@@ -208,8 +210,7 @@ class _PlanListPageState extends State<PlanListPage> {
           }
         } else {
           detail = Map<String, dynamic>.from(r);
-          _invLog('取 r 本身, r keys=${detail.keys.toList()}',
-              tag: '销售信息');
+          _invLog('取 r 本身, r keys=${detail.keys.toList()}', tag: '销售信息');
         }
       }
       // 覆盖式 merge：销售信息接口是详情，repairTimes/kilometersTravelled 以它为准
@@ -217,7 +218,8 @@ class _PlanListPageState extends State<PlanListPage> {
         item[k] = detail[k];
       }
       _invLog('merge 后 item.keys=${item.keys.toList()}', tag: '销售信息');
-      _invLog('repairTimes=${item['repairTimes']} (type=${item['repairTimes'].runtimeType}), '
+      _invLog(
+          'repairTimes=${item['repairTimes']} (type=${item['repairTimes'].runtimeType}), '
           'kilometersTravelled=${item['kilometersTravelled']} (type=${item['kilometersTravelled'].runtimeType})',
           tag: '销售信息');
     } catch (e) {
@@ -318,7 +320,19 @@ class _PlanListPageState extends State<PlanListPage> {
                           ),
                         ),
                         ElevatedButton.icon(
-                          onPressed: () => _showEditInvestigateDialog(context, item),
+                          onPressed: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => _InvestigateEditPage(
+                                  item: Map<String, dynamic>.from(item),
+                                  repairProcList: repairProcList,
+                                  onSaved: () {
+                                    getMasInvestigate(widget.repairItem);
+                                  },
+                                ),
+                              ),
+                            );
+                          },
                           icon: const Icon(Icons.edit_note),
                           label: const Text('填报'),
                           style: ElevatedButton.styleFrom(
@@ -355,13 +369,15 @@ class _PlanListPageState extends State<PlanListPage> {
           width: 80,
           child: Text(
             '$label:',
-            style: const TextStyle(fontSize: 15, color: Colors.grey, fontWeight: FontWeight.w500),
+            style: const TextStyle(
+                fontSize: 15, color: Colors.grey, fontWeight: FontWeight.w500),
           ),
         ),
         Expanded(
           child: Text(
             value?.toString().isNotEmpty == true ? value.toString() : '-',
-            style: const TextStyle(fontSize: 15, color: Colors.black87, height: 1.5),
+            style: const TextStyle(
+                fontSize: 15, color: Colors.black87, height: 1.5),
           ),
         ),
       ],
@@ -387,7 +403,8 @@ class _PlanListPageState extends State<PlanListPage> {
   Future<void> _showDetailView(
       BuildContext context, Map<String, dynamic> item) async {
     final masInformationCode = item['masInformationCode']?.toString();
-    _invLog('========== 点击查看详情 encode=${item['encode']}, masInformationCode=$masInformationCode ==========');
+    _invLog(
+        '========== 点击查看详情 encode=${item['encode']}, masInformationCode=$masInformationCode ==========');
 
     // 同步调销售信息接口，只取 repairTimes 和 kilometersTravelled
     dynamic repairTimesSale;
@@ -411,8 +428,10 @@ class _PlanListPageState extends State<PlanListPage> {
         _invLog('【_extractDetail 结果 keys】${detail.keys.toList()}');
         repairTimesSale = detail['repairTimes'];
         kilometersTravelledSale = detail['kilometersTravelled'];
-        _invLog('【最终取值】repairTimesSale=$repairTimesSale (type=${repairTimesSale?.runtimeType})');
-        _invLog('【最终取值】kilometersTravelledSale=$kilometersTravelledSale (type=${kilometersTravelledSale?.runtimeType})');
+        _invLog(
+            '【最终取值】repairTimesSale=$repairTimesSale (type=${repairTimesSale?.runtimeType})');
+        _invLog(
+            '【最终取值】kilometersTravelledSale=$kilometersTravelledSale (type=${kilometersTravelledSale?.runtimeType})');
       } catch (e) {
         _invLog('销售信息接口调用失败: $e', level: 'E');
       }
@@ -457,8 +476,7 @@ class _PlanListPageState extends State<PlanListPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(label,
-                style: const TextStyle(
-                    fontSize: 12, color: Color(0xFF64748B))),
+                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
             const SizedBox(height: 2),
             Text(pick(value),
                 style: TextStyle(
@@ -551,8 +569,7 @@ class _PlanListPageState extends State<PlanListPage> {
                                 horizontal: 8, vertical: 8),
                             child: Text(c,
                                 style: const TextStyle(
-                                    fontSize: 12.5,
-                                    color: Color(0xFF0F172A)),
+                                    fontSize: 12.5, color: Color(0xFF0F172A)),
                                 textAlign: TextAlign.center),
                           ))
                       .toList(),
@@ -669,7 +686,8 @@ class _PlanListPageState extends State<PlanListPage> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   sectionHeader('修程公里数'),
-                                  _buildRepairKilometerTable(item, readOnly: true),
+                                  _buildRepairKilometerTable(item,
+                                      readOnly: true),
                                 ],
                               ),
                             ),
@@ -692,9 +710,15 @@ class _PlanListPageState extends State<PlanListPage> {
                         const SizedBox(height: 8),
                         Row(
                           children: [
-                            Expanded(child: fieldCell('调查部门', pick(item['repairProcDeptName']))),
-                            Expanded(child: fieldCell('调查班组', pick(item['repairProcName']))),
-                            Expanded(child: fieldCell('调查人', pick(item['reportUserName']))),
+                            Expanded(
+                                child: fieldCell(
+                                    '调查部门', pick(item['repairProcDeptName']))),
+                            Expanded(
+                                child: fieldCell(
+                                    '调查班组', pick(item['repairProcName']))),
+                            Expanded(
+                                child: fieldCell(
+                                    '调查人', pick(item['reportUserName']))),
                           ],
                         ),
 
@@ -776,94 +800,102 @@ class _PlanListPageState extends State<PlanListPage> {
       backgroundColor: Colors.transparent,
       builder: (BuildContext context) {
         return Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+          padding:
+              EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
           child: Container(
             padding: const EdgeInsets.all(16.0),
             height: MediaQuery.of(context).size.height * 0.9,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    '编辑调查内容',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () {
-                      Navigator.pop(context);
-                    },
-                  ),
-                ],
-              ),
-              const Divider(),
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const SizedBox(height: 10),
-                      // 基本信息展示
-                      Text('编号: ${item['encode'] ?? ''}'),
-                      const SizedBox(height: 8),
-                      Text('故障现象: ${item['faultInformation'] ?? ''}'),
-                      const SizedBox(height: 16),
-                      // 修程公里数表格
-                      _buildRepairKilometerTable(item),
-                      const SizedBox(height: 16),
-                      // 保存修程公里数按钮
-                      Center(
-                        child: ElevatedButton.icon(
-                          onPressed: () async {
-                            await _saveRepairKilometer(context, item);
-                          },
-                          icon: const Icon(Icons.save),
-                          label: const Text('保存修程公里数'),
-                          style: ElevatedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      // 调查内容列表
-                      const Text(
-                        '其他作业项点',
-                        style: TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 10),
-                      if (mappedList.isEmpty)
-                        const Center(
-                          child: Padding(
-                            padding: EdgeInsets.all(20.0),
-                            child: Text(
-                              '暂无调查内容',
-                              style:
-                                  TextStyle(fontSize: 16, color: Colors.grey),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      '编辑调查内容',
+                      style:
+                          TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () {
+                        Navigator.pop(context);
+                      },
+                    ),
+                  ],
+                ),
+                const Divider(),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 10),
+                        // 基本信息展示
+                        Text('编号: ${item['encode'] ?? ''}'),
+                        const SizedBox(height: 8),
+                        Text('故障现象: ${item['faultInformation'] ?? ''}'),
+                        const SizedBox(height: 16),
+                        // 修程公里数表格
+                        _buildRepairKilometerTable(item),
+                        const SizedBox(height: 16),
+                        // 保存修程公里数按钮
+                        Center(
+                          child: ElevatedButton.icon(
+                            onPressed: () async {
+                              await _saveRepairKilometer(context, item);
+                            },
+                            icon: const Icon(Icons.save),
+                            label: const Text('保存修程公里数'),
+                            style: ElevatedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 24, vertical: 12),
                             ),
                           ),
-                        )
-                      else
-                        ...mappedList
-                            .map((masItem) =>
-                                _buildInvestigateItemCard(context, masItem))
-                            .toList(),
-                    ],
+                        ),
+                        const SizedBox(height: 16),
+                        // 调查内容列表
+                        const Text(
+                          '其他作业项点',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 10),
+                        if (mappedList.isEmpty)
+                          const Center(
+                            child: Padding(
+                              padding: EdgeInsets.all(20.0),
+                              child: Text(
+                                '暂无调查内容',
+                                style:
+                                    TextStyle(fontSize: 16, color: Colors.grey),
+                              ),
+                            ),
+                          )
+                        else
+                          ...mappedList
+                              .map((masItem) =>
+                                  _buildInvestigateItemCard(context, masItem))
+                              .toList(),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      );
+        );
       },
     );
   }
 
   // 构建修程公里数表格
-  Widget _buildRepairKilometerTable(Map<String, dynamic> item, {bool readOnly = false}) {
+  Widget _buildRepairKilometerTable(Map<String, dynamic> item,
+      {bool readOnly = false}) {
     return _RepairKilometerTableWidget(
       item: item,
       repairProcList: repairProcList,
@@ -877,7 +909,6 @@ class _PlanListPageState extends State<PlanListPage> {
   // 保存修程公里数
   Future<void> _saveRepairKilometer(
       BuildContext context, Map<String, dynamic> item) async {
-
     logger.i('保存修程公里数: ${item['masInvestigateProcList']}');
     try {
       final mainCode = item['code'] ?? item['encode'];
@@ -901,25 +932,31 @@ class _PlanListPageState extends State<PlanListPage> {
         Map<String, dynamic> procMap = Map<String, dynamic>.from(proc);
 
         Map<String, dynamic> cleanProc = {
-          'masInvestigateCode': procMap['masInvestigateCode'] ?? mainCode.toString(),
+          'masInvestigateCode':
+              procMap['masInvestigateCode'] ?? mainCode.toString(),
         };
         if (procMap['code'] != null) cleanProc['code'] = procMap['code'];
-        if (procMap['repairProcCode'] != null && procMap['repairProcCode'].toString().trim().isNotEmpty) {
+        if (procMap['repairProcCode'] != null &&
+            procMap['repairProcCode'].toString().trim().isNotEmpty) {
           cleanProc['repairProcCode'] = procMap['repairProcCode'];
         }
-        if (procMap['repairProcName'] != null && procMap['repairProcName'].toString().trim().isNotEmpty) {
+        if (procMap['repairProcName'] != null &&
+            procMap['repairProcName'].toString().trim().isNotEmpty) {
           cleanProc['repairProcName'] = procMap['repairProcName'];
         }
-        if (procMap['repairTimes'] != null && procMap['repairTimes'].toString().trim().isNotEmpty) {
+        if (procMap['repairTimes'] != null &&
+            procMap['repairTimes'].toString().trim().isNotEmpty) {
           cleanProc['repairTimes'] = procMap['repairTimes'];
         }
-        if (procMap['repairTimesCode'] != null && procMap['repairTimesCode'].toString().trim().isNotEmpty) {
+        if (procMap['repairTimesCode'] != null &&
+            procMap['repairTimesCode'].toString().trim().isNotEmpty) {
           cleanProc['repairTimesCode'] = procMap['repairTimesCode'];
         }
         if (procMap['repairKilometer'] != null) {
           cleanProc['repairKilometer'] = procMap['repairKilometer'];
         }
-        if (procMap['repairDate'] != null && procMap['repairDate'].toString().trim().isNotEmpty) {
+        if (procMap['repairDate'] != null &&
+            procMap['repairDate'].toString().trim().isNotEmpty) {
           cleanProc['repairDate'] = procMap['repairDate'];
         }
         procListToSave.add(cleanProc);
@@ -985,8 +1022,8 @@ class _PlanListPageState extends State<PlanListPage> {
 
         // 上传媒体到服务器
         var uploadResponse = await ProductApi().uploadShuntingInfo(
-            data: selectedMedia.map((xFile) => File(xFile.path)).toList(),
-            code: masItem['code'],
+          data: selectedMedia.map((xFile) => File(xFile.path)).toList(),
+          code: masItem['code'],
         );
 
         logger.i('文件上传成功: $uploadResponse');
@@ -1029,15 +1066,17 @@ class _RepairKilometerTableWidget extends StatefulWidget {
   });
 
   @override
-  _RepairKilometerTableWidgetState createState() => _RepairKilometerTableWidgetState();
+  _RepairKilometerTableWidgetState createState() =>
+      _RepairKilometerTableWidgetState();
 }
 
-class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget> {
+class _RepairKilometerTableWidgetState
+    extends State<_RepairKilometerTableWidget> {
   final logger = AppLogger.logger;
 
   // 存储修程公里数列表
   List<Map<String, dynamic>> repairProcList = [];
-  
+
   // TextField controllers - 使用Map来存储每个记录的controller
   Map<String, TextEditingController> kilometerControllers = {};
 
@@ -1076,11 +1115,13 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
       if (widget.item['masInvestigateProcList'] == null) {
         widget.item['masInvestigateProcList'] = [];
       }
-      final masInvestigateProcList = widget.item['masInvestigateProcList'] as List;
+      final masInvestigateProcList =
+          widget.item['masInvestigateProcList'] as List;
       // 创建新行数据
       final newRow = {
         'code': null, // 新增行没有code
-        'masInvestigateCode': widget.item['code'] ?? widget.item['encode'] ?? '',
+        'masInvestigateCode':
+            widget.item['code'] ?? widget.item['encode'] ?? '',
         'repairProcCode': '',
         'repairProcName': '',
         'repairTimes': '',
@@ -1088,10 +1129,10 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
         'repairKilometer': null,
         'repairDate': null,
       };
-      
+
       repairProcList.add(newRow);
       masInvestigateProcList.add(newRow);
-      
+
       // 为新行创建controller
       final key = 'new_${repairProcList.length - 1}';
       kilometerControllers[key] = TextEditingController();
@@ -1101,21 +1142,21 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
   // 删除修程公里数行
   void _deleteRepairProcRow(int index) {
     if (index < 0 || index >= repairProcList.length) return;
-    
+
     setState(() {
       final proc = repairProcList[index];
       final code = proc['code']?.toString() ?? '';
       final key = code.isNotEmpty ? code : 'new_$index';
       kilometerControllers[key]?.dispose();
       kilometerControllers.remove(key);
-      
+
       repairProcList.removeAt(index);
-      
+
       final raw = widget.item['masInvestigateProcList'];
       if (raw is List && index < raw.length) {
         raw.removeAt(index);
       }
-      
+
       // 重新创建controllers（因为索引改变了）
       kilometerControllers.clear();
       for (var i = 0; i < repairProcList.length; i++) {
@@ -1231,8 +1272,7 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
             }
           });
         } else {
-          SmartDialog.showToast(
-              '该修程下有 ${list.length} 个修次，请点击"修次"单元格手动选择');
+          SmartDialog.showToast('该修程下有 ${list.length} 个修次，请点击"修次"单元格手动选择');
         }
       } catch (e, s) {
         logger.e('[调查清单-修次查询失败] repairProcCode=$procCode, error=$e\n$s');
@@ -1259,7 +1299,9 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
               itemBuilder: (context, idx) {
                 final proc = widget.repairProcList[idx];
                 return ListTile(
-                  title: Text(proc['name']?.toString() ?? proc['repairProcName']?.toString() ?? ''),
+                  title: Text(proc['name']?.toString() ??
+                      proc['repairProcName']?.toString() ??
+                      ''),
                   onTap: () {
                     Navigator.pop(context, proc);
                   },
@@ -1272,8 +1314,9 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
 
       if (selected != null && index < repairProcList.length) {
         final procCode = selected['code']?.toString() ?? '';
-        final procName =
-            selected['name']?.toString() ?? selected['repairProcName']?.toString() ?? '';
+        final procName = selected['name']?.toString() ??
+            selected['repairProcName']?.toString() ??
+            '';
         setState(() {
           repairProcList[index]['repairProcCode'] = procCode;
           repairProcList[index]['repairProcName'] = procName;
@@ -1283,8 +1326,10 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
           repairProcList[index]['repairDate'] = null;
           final raw = widget.item['masInvestigateProcList'];
           if (raw is List && index < raw.length) {
-            raw[index]['repairProcCode'] = repairProcList[index]['repairProcCode'];
-            raw[index]['repairProcName'] = repairProcList[index]['repairProcName'];
+            raw[index]['repairProcCode'] =
+                repairProcList[index]['repairProcCode'];
+            raw[index]['repairProcName'] =
+                repairProcList[index]['repairProcName'];
             raw[index]['repairTimes'] = '';
             raw[index]['repairTimesCode'] = '';
             raw[index]['repairDate'] = null;
@@ -1299,7 +1344,8 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
     // 手动点击修次单元格弹出选择框
     Future<void> selectRepairTimes(int index) async {
       if (index >= repairProcList.length) return;
-      final procCode = repairProcList[index]['repairProcCode']?.toString() ?? '';
+      final procCode =
+          repairProcList[index]['repairProcCode']?.toString() ?? '';
       if (procCode.isEmpty) {
         SmartDialog.showToast('请先选择修程');
         return;
@@ -1345,7 +1391,8 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
               itemCount: list.length,
               itemBuilder: (context, idx) {
                 final t = list[idx];
-                final name = t['name']?.toString() ?? t['code']?.toString() ?? '';
+                final name =
+                    t['name']?.toString() ?? t['code']?.toString() ?? '';
                 final remark = t['remark']?.toString() ?? '';
                 return ListTile(
                   title: Text(name),
@@ -1376,9 +1423,10 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
     // 选择日期
     Future<void> selectDate(int index) async {
       if (index < 0 || index >= repairProcList.length) return;
-      
+
       final proc = repairProcList[index];
-      final currentDate = parseDateFromDynamic(proc['repairDate']) ?? DateTime.now();
+      final currentDate =
+          parseDateFromDynamic(proc['repairDate']) ?? DateTime.now();
       final pickedDate = await showDatePicker(
         context: context,
         initialDate: currentDate,
@@ -1390,7 +1438,8 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
       );
 
       if (pickedDate != null) {
-        final dateStr = '${pickedDate.year}-${pickedDate.month.toString().padLeft(2, '0')}-${pickedDate.day.toString().padLeft(2, '0')}';
+        final dateStr =
+            '${pickedDate.year}-${pickedDate.month.toString().padLeft(2, '0')}-${pickedDate.day.toString().padLeft(2, '0')}';
         setState(() {
           repairProcList[index]['repairDate'] = dateStr;
           final raw = widget.item['masInvestigateProcList'];
@@ -1411,11 +1460,11 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
         }
         return kilometerControllers[key]!;
       }
-      
+
       final proc = repairProcList[index];
       final code = proc['code']?.toString() ?? '';
       final key = code.isNotEmpty ? code : 'new_$index';
-      
+
       if (!kilometerControllers.containsKey(key)) {
         kilometerControllers[key] = TextEditingController(
           text: proc['repairKilometer']?.toString() ?? '',
@@ -1490,7 +1539,8 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
                   child: Text(
                     text,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF0F172A)),
+                    style:
+                        const TextStyle(fontSize: 13, color: Color(0xFF0F172A)),
                   ),
                 );
               }
@@ -1532,7 +1582,8 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
-                                proc['repairTimes']?.toString().isNotEmpty == true
+                                proc['repairTimes']?.toString().isNotEmpty ==
+                                        true
                                     ? proc['repairTimes'].toString()
                                     : '点击选择',
                                 textAlign: TextAlign.center,
@@ -1549,14 +1600,18 @@ class _RepairKilometerTableWidgetState extends State<_RepairKilometerTableWidget
                           child: TextField(
                             controller: getKilometerController(index),
                             textAlign: TextAlign.center,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
                             decoration: const InputDecoration(
                               border: OutlineInputBorder(),
-                              contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 4),
                             ),
                             onChanged: (value) {
-                              final numValue = value.isEmpty ? null : double.tryParse(value);
-                              repairProcList[index]['repairKilometer'] = numValue;
+                              final numValue =
+                                  value.isEmpty ? null : double.tryParse(value);
+                              repairProcList[index]['repairKilometer'] =
+                                  numValue;
                               final raw = widget.item['masInvestigateProcList'];
                               if (raw is List && index < raw.length) {
                                 raw[index]['repairKilometer'] = numValue;
@@ -1651,7 +1706,9 @@ class _InvestigateItemCardWidgetState
     if (currentUserId != null && itemUserId != null && itemUserId.isNotEmpty) {
       return currentUserId == itemUserId;
     }
-    return itemUserName.isNotEmpty && currentName.isNotEmpty && itemUserName == currentName;
+    return itemUserName.isNotEmpty &&
+        currentName.isNotEmpty &&
+        itemUserName == currentName;
   }
 
   @override
@@ -1750,156 +1807,157 @@ class _InvestigateItemCardWidgetState
             const SizedBox(height: 16),
             // 上传附件区域（仅调查人可见）
             if (_isCurrentUserInvestigator) ...[
-            const Text(
-              '上传附件',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 10),
-            // 显示已上传的媒体
-            if (_uploadedMedia.isNotEmpty) ...[
-              const Text('已上传附件:', style: TextStyle(fontSize: 14)),
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 120,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _uploadedMedia.length,
-                  itemBuilder: (context, index) {
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 12),
-                      child: Stack(
-                        children: [
-                          GestureDetector(
-                            onTap: () {
-                              // 预览已上传的媒体
-                              _previewUploadedMedia(_uploadedMedia[index]);
-                            },
-                            child: Container(
-                              width: 120,
-                              height: 120,
-                              decoration: BoxDecoration(
-                                border: Border.all(color: Colors.grey),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: _isVideoUrl(_uploadedMedia[index])
-                                  ? const Icon(Icons.video_library,
-                                      size: 60, color: Colors.blue)
-                                  : Image.network(
-                                      _uploadedMedia[index],
-                                      fit: BoxFit.cover,
-                                      errorBuilder:
-                                          (context, error, stackTrace) {
-                                        return const Icon(Icons.error);
-                                      },
-                                    ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
+              const Text(
+                '上传附件',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
-              const SizedBox(height: 15),
-            ],
-            // 显示新选择的媒体
-            if (_selectedMedia.isNotEmpty) ...[
-              const Text('待上传附件:', style: TextStyle(fontSize: 14)),
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 120,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _selectedMedia.length,
-                  itemBuilder: (context, index) {
-                    final media = _selectedMedia[index];
-                    final isVideo = _isVideoFile(media);
-
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 12),
-                      child: Stack(
-                        children: [
-                          GestureDetector(
-                            onTap: () {
-                              // 预览选择的媒体
-                              _previewSelectedMedia(media);
-                            },
-                            child: Container(
-                              width: 120,
-                              height: 120,
-                              decoration: BoxDecoration(
-                                border: Border.all(color: Colors.grey),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: isVideo
-                                  ? const Icon(Icons.videocam,
-                                      size: 60, color: Colors.blue)
-                                  : FutureBuilder<Uint8List?>(
-                                      future: media.readAsBytes(),
-                                      builder: (context, snapshot) {
-                                        if (snapshot.connectionState ==
-                                                ConnectionState.done &&
-                                            snapshot.hasData) {
-                                          return Image.memory(
-                                            snapshot.data!,
-                                            fit: BoxFit.cover,
-                                          );
-                                        } else {
-                                          return const Center(
-                                            child: CircularProgressIndicator(),
-                                          );
-                                        }
-                                      },
-                                    ),
-                            ),
-                          ),
-                          Positioned(
-                            right: 0,
-                            child: GestureDetector(
+              const SizedBox(height: 10),
+              // 显示已上传的媒体
+              if (_uploadedMedia.isNotEmpty) ...[
+                const Text('已上传附件:', style: TextStyle(fontSize: 14)),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 120,
+                  child: ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _uploadedMedia.length,
+                    itemBuilder: (context, index) {
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: Stack(
+                          children: [
+                            GestureDetector(
                               onTap: () {
-                                setState(() {
-                                  _selectedMedia.removeAt(index);
-                                });
+                                // 预览已上传的媒体
+                                _previewUploadedMedia(_uploadedMedia[index]);
                               },
                               child: Container(
-                                width: 30,
-                                height: 30,
-                                color: Colors.red.withOpacity(0.8),
-                                child: const Icon(
-                                  Icons.close,
-                                  size: 22,
-                                  color: Colors.white,
+                                width: 120,
+                                height: 120,
+                                decoration: BoxDecoration(
+                                  border: Border.all(color: Colors.grey),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: _isVideoUrl(_uploadedMedia[index])
+                                    ? const Icon(Icons.video_library,
+                                        size: 60, color: Colors.blue)
+                                    : Image.network(
+                                        _uploadedMedia[index],
+                                        fit: BoxFit.cover,
+                                        errorBuilder:
+                                            (context, error, stackTrace) {
+                                          return const Icon(Icons.error);
+                                        },
+                                      ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 15),
+              ],
+              // 显示新选择的媒体
+              if (_selectedMedia.isNotEmpty) ...[
+                const Text('待上传附件:', style: TextStyle(fontSize: 14)),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 120,
+                  child: ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _selectedMedia.length,
+                    itemBuilder: (context, index) {
+                      final media = _selectedMedia[index];
+                      final isVideo = _isVideoFile(media);
+
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: Stack(
+                          children: [
+                            GestureDetector(
+                              onTap: () {
+                                // 预览选择的媒体
+                                _previewSelectedMedia(media);
+                              },
+                              child: Container(
+                                width: 120,
+                                height: 120,
+                                decoration: BoxDecoration(
+                                  border: Border.all(color: Colors.grey),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: isVideo
+                                    ? const Icon(Icons.videocam,
+                                        size: 60, color: Colors.blue)
+                                    : FutureBuilder<Uint8List?>(
+                                        future: media.readAsBytes(),
+                                        builder: (context, snapshot) {
+                                          if (snapshot.connectionState ==
+                                                  ConnectionState.done &&
+                                              snapshot.hasData) {
+                                            return Image.memory(
+                                              snapshot.data!,
+                                              fit: BoxFit.cover,
+                                            );
+                                          } else {
+                                            return const Center(
+                                              child:
+                                                  CircularProgressIndicator(),
+                                            );
+                                          }
+                                        },
+                                      ),
+                              ),
+                            ),
+                            Positioned(
+                              right: 0,
+                              child: GestureDetector(
+                                onTap: () {
+                                  setState(() {
+                                    _selectedMedia.removeAt(index);
+                                  });
+                                },
+                                child: Container(
+                                  width: 30,
+                                  height: 30,
+                                  color: Colors.red.withOpacity(0.8),
+                                  child: const Icon(
+                                    Icons.close,
+                                    size: 22,
+                                    color: Colors.white,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 15),
+              ],
+              // 添加媒体按钮（短按拍照 / 长按录像）
+              SizedBox(
+                height: 40,
+                child: ElevatedButton.icon(
+                  onPressed: _pickMedia,
+                  icon: const Icon(Icons.photo_camera, size: 18),
+                  label: const Text('拍照/录像', style: TextStyle(fontSize: 12)),
                 ),
               ),
-              const SizedBox(height: 15),
-            ],
-            // 添加媒体按钮（短按拍照 / 长按录像）
-            SizedBox(
-              height: 40,
-              child: ElevatedButton.icon(
-                onPressed: _pickMedia,
-                icon: const Icon(Icons.photo_camera, size: 18),
-                label: const Text('拍照/录像', style: TextStyle(fontSize: 12)),
+              const SizedBox(height: 16),
+              Align(
+                alignment: Alignment.centerRight,
+                child: ElevatedButton(
+                  onPressed: () async {
+                    await widget.onSave(resultController.text, _selectedMedia);
+                  },
+                  child: const Text('保存'),
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
-            Align(
-              alignment: Alignment.centerRight,
-              child: ElevatedButton(
-                onPressed: () async {
-                  await widget.onSave(resultController.text, _selectedMedia);
-                },
-                child: const Text('保存'),
-              ),
-            ),
             ],
           ],
         ),
@@ -2129,7 +2187,9 @@ class _DispatchDialogState extends State<_DispatchDialog> {
         if (first is Map && first['children'] is List) {
           final level1 = (first['children'] as List);
           // 取第一个一级部门下的 children（车间/班组层级）
-          if (level1.isNotEmpty && level1.first is Map && level1.first['children'] is List) {
+          if (level1.isNotEmpty &&
+              level1.first is Map &&
+              level1.first['children'] is List) {
             tree = level1.first['children'] as List;
           } else {
             tree = level1;
@@ -2260,7 +2320,8 @@ class _DispatchDialogState extends State<_DispatchDialog> {
     SmartDialog.showLoading(msg: '正在保存派工...');
     try {
       final deptId = _selectedDept?['id'] ?? _selectedDept?['deptId'];
-      final deptName = _selectedDept?['name'] ?? _selectedDept?['deptName'] ?? '';
+      final deptName =
+          _selectedDept?['name'] ?? _selectedDept?['deptName'] ?? '';
       final userId = _selectedUser!['userId'] ?? _selectedUser!['id'];
       final userName = _selectedUser!['nickName'] ??
           _selectedUser!['userName'] ??
@@ -2299,8 +2360,7 @@ class _DispatchDialogState extends State<_DispatchDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // ===== 1. 选择调查项点 =====
-            const Text('选择调查项点',
-                style: TextStyle(fontWeight: FontWeight.bold)),
+            const Text('选择调查项点', style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 6),
             Container(
               width: double.infinity,
@@ -2359,7 +2419,8 @@ class _DispatchDialogState extends State<_DispatchDialog> {
                     Expanded(
                       child: Text(
                         _deptPath.map((e) => e['name'] ?? '').join(' > '),
-                        style: const TextStyle(color: Colors.blue, fontSize: 13),
+                        style:
+                            const TextStyle(color: Colors.blue, fontSize: 13),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -2382,20 +2443,15 @@ class _DispatchDialogState extends State<_DispatchDialog> {
                           itemCount: _deptTree.length,
                           itemBuilder: (context, idx) {
                             final dept = _deptTree[idx];
-                            final name = dept['name'] ??
-                                dept['deptName'] ??
-                                '(未命名)';
+                            final name =
+                                dept['name'] ?? dept['deptName'] ?? '(未命名)';
                             final hasChildren = dept['children'] is List &&
                                 (dept['children'] as List).isNotEmpty;
                             return ListTile(
                               dense: true,
                               leading: Icon(
-                                hasChildren
-                                    ? Icons.folder
-                                    : Icons.group,
-                                color: hasChildren
-                                    ? Colors.amber
-                                    : Colors.blue,
+                                hasChildren ? Icons.folder : Icons.group,
+                                color: hasChildren ? Colors.amber : Colors.blue,
                               ),
                               title: Text(name.toString()),
                               trailing: Icon(
@@ -2412,8 +2468,7 @@ class _DispatchDialogState extends State<_DispatchDialog> {
             const SizedBox(height: 8),
 
             // ===== 4. 人员列表 =====
-            const Text('选择调查人',
-                style: TextStyle(fontWeight: FontWeight.bold)),
+            const Text('选择调查人', style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 6),
             SizedBox(
               height: 120,
@@ -2502,5 +2557,342 @@ class _DispatchDialogState extends State<_DispatchDialog> {
         ),
       ],
     );
+  }
+}
+
+/// 调查清单填报完整页面（Scaffold），基本信息与"查看"弹窗一致，
+/// 修程公里数可编辑，底部保存按钮。
+class _InvestigateEditPage extends StatefulWidget {
+  final Map<String, dynamic> item;
+  final List<Map<String, dynamic>> repairProcList;
+  final VoidCallback onSaved;
+  const _InvestigateEditPage({
+    required this.item,
+    required this.repairProcList,
+    required this.onSaved,
+  });
+
+  @override
+  State<_InvestigateEditPage> createState() => _InvestigateEditPageState();
+}
+
+class _InvestigateEditPageState extends State<_InvestigateEditPage> {
+  final _logger = AppLogger.logger;
+  bool _saving = false;
+
+  String pick(dynamic v, [String fallback = '']) {
+    if (v == null) return fallback;
+    final s = v.toString().trim();
+    return s.isEmpty ? fallback : s;
+  }
+
+  Widget sectionHeader(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 20, bottom: 8),
+      child: Row(
+        children: [
+          Container(
+            width: 4,
+            height: 16,
+            decoration: BoxDecoration(
+              color: const Color(0xFF10B981),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(title,
+              style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F172A))),
+        ],
+      ),
+    );
+  }
+
+  Widget fieldCell(String label, dynamic value, {Color? valueColor}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+          const SizedBox(height: 2),
+          Text(pick(value),
+              style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  color: valueColor ?? const Color(0xFF0F172A))),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final titleText =
+        '${pick(item['typeName'])}-${pick(item['trainNum'])}-调查清单';
+
+    final masInvestigateListRaw = item['masInvestigateListList'] ?? [];
+    List<Map<String, dynamic>> subItems = [];
+    if (masInvestigateListRaw is List) {
+      subItems = masInvestigateListRaw
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('调查清单填报'),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => Navigator.pop(context),
+        ),
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // ===== 顶部标题 =====
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF0FDF4),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFBBF7D0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(titleText,
+                            style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF065F46))),
+                        const SizedBox(height: 4),
+                        Text('通知单号: ${pick(item['encode'])}',
+                            style: const TextStyle(
+                                fontSize: 13, color: Color(0xFF64748B))),
+                      ],
+                    ),
+                  ),
+
+                  // ===== 1. 基本信息 =====
+                  sectionHeader('基本信息'),
+                  // 故障现象（整行）
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('故障现象',
+                            style: TextStyle(
+                                fontSize: 12, color: Color(0xFF64748B))),
+                        const SizedBox(height: 4),
+                        Text(pick(item['faultInformation']),
+                            style: const TextStyle(
+                                fontSize: 14,
+                                color: Color(0xFF0F172A),
+                                height: 1.4)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  // 三列网格
+                  GridView.count(
+                    crossAxisCount: 3,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 0,
+                    crossAxisSpacing: 0,
+                    childAspectRatio: 3 / 1.4,
+                    children: [
+                      fieldCell('故障类别', item['failureCategory']),
+                      fieldCell('故障时间', item['faultDate']),
+                      fieldCell('停留地点', item['trainLocation']),
+                      fieldCell('机型', item['typeName']),
+                      fieldCell('车号', item['trainNum']),
+                      fieldCell('填报人', item['reportUserName']),
+                    ],
+                  ),
+
+                  // ===== 2. 修程公里数（可编辑） =====
+                  sectionHeader('修程公里数'),
+                  _RepairKilometerTableWidget(
+                    item: item,
+                    repairProcList: widget.repairProcList,
+                    readOnly: false,
+                    onDataChanged: () {},
+                  ),
+
+                  // ===== 3. 调查部门/班组/人 =====
+                  sectionHeader('调查信息'),
+                  Row(
+                    children: [
+                      Expanded(
+                          child: fieldCell(
+                              '调查部门', pick(item['repairProcDeptName']))),
+                      Expanded(
+                          child:
+                              fieldCell('调查班组', pick(item['repairProcName']))),
+                      Expanded(
+                          child:
+                              fieldCell('调查人', pick(item['reportUserName']))),
+                    ],
+                  ),
+
+                  // ===== 4. 作业项列表 =====
+                  sectionHeader('作业项列表'),
+                  if (subItems.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Center(
+                        child: Text('暂无调查内容',
+                            style: TextStyle(color: Colors.grey, fontSize: 13)),
+                      ),
+                    )
+                  else
+                    ...subItems.map((masItem) => _InvestigateItemCardWidget(
+                          masItem: masItem,
+                          onSave: (result, media) {
+                            _logger.i(
+                                '作业项保存: result=$result, mediaCount=${media.length}');
+                          },
+                        )),
+                ],
+              ),
+            ),
+          ),
+
+          // ===== 底部保存按钮 =====
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: _saving ? null : _onSave,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF10B981),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  icon: _saving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.save, size: 20),
+                  label: Text(_saving ? '保存中...' : '保存'),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _onSave() async {
+    setState(() => _saving = true);
+    try {
+      final item = widget.item;
+      final mainCode = item['code'] ?? item['encode'];
+      if (mainCode == null || mainCode.toString().trim().isEmpty) {
+        if (!mounted) return;
+        showToast('调查单编号缺失');
+        return;
+      }
+
+      final rawList = item['masInvestigateProcList'];
+      if (rawList == null || rawList is! List) {
+        if (!mounted) return;
+        showToast('没有可保存的修程公里数');
+        return;
+      }
+
+      List<Map<String, dynamic>> procListToSave = [];
+      for (var proc in rawList) {
+        if (proc == null || proc is! Map) continue;
+        Map<String, dynamic> procMap = Map<String, dynamic>.from(proc);
+        Map<String, dynamic> cleanProc = {
+          'masInvestigateCode':
+              procMap['masInvestigateCode'] ?? mainCode.toString(),
+        };
+        if (procMap['code'] != null) cleanProc['code'] = procMap['code'];
+        if (procMap['repairProcCode'] != null &&
+            procMap['repairProcCode'].toString().trim().isNotEmpty) {
+          cleanProc['repairProcCode'] = procMap['repairProcCode'];
+        }
+        if (procMap['repairProcName'] != null &&
+            procMap['repairProcName'].toString().trim().isNotEmpty) {
+          cleanProc['repairProcName'] = procMap['repairProcName'];
+        }
+        if (procMap['repairTimes'] != null &&
+            procMap['repairTimes'].toString().trim().isNotEmpty) {
+          cleanProc['repairTimes'] = procMap['repairTimes'];
+        }
+        if (procMap['repairTimesCode'] != null &&
+            procMap['repairTimesCode'].toString().trim().isNotEmpty) {
+          cleanProc['repairTimesCode'] = procMap['repairTimesCode'];
+        }
+        if (procMap['repairKilometer'] != null) {
+          cleanProc['repairKilometer'] = procMap['repairKilometer'];
+        }
+        if (procMap['repairDate'] != null &&
+            procMap['repairDate'].toString().trim().isNotEmpty) {
+          cleanProc['repairDate'] = procMap['repairDate'];
+        }
+        procListToSave.add(cleanProc);
+      }
+
+      Map<String, dynamic> saveData = {
+        'code': mainCode,
+        'masInvestigateProcList': procListToSave,
+        'encode': item['encode'],
+        'trainEntryCode': item['trainEntryCode'],
+        'masInvestigateListList': item['masInvestigateListList'],
+      };
+
+      _logger.i('保存调查清单数据: $saveData');
+      await ProductApi().updateMasInvestigateList(saveData);
+
+      if (!mounted) return;
+      showToast('保存成功');
+      widget.onSaved();
+      Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      showToast('保存失败: $e');
+      _logger.e('保存调查清单失败: $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 }

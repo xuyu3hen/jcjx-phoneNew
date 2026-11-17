@@ -785,28 +785,8 @@ class _TrainShuntingPlanListPageState extends State<TrainShuntingPlanListPage> {
   }
 
   void _previewLocalXFile(String title, XFile f) {
-    showDialog<void>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(title),
-          content: SizedBox(
-            width: 320,
-            height: 320,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: _buildXFilePreview(f),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('关闭'),
-            ),
-          ],
-        );
-      },
-    );
+    // 统一用 previewLocalMedia 全屏预览，保持与其他页面一致
+    ZjcCommonUtils.previewLocalMedia(context, f.path, isVideo: false);
   }
 
   Future<void> _previewRemoteUrl(String title, String url) async {

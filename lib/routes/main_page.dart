@@ -213,27 +213,55 @@ class _MainPage extends State<MainPage> with SingleTickerProviderStateMixin {
       // 使用 getLatestOne 获取最新版本信息
       var r = await ProductApi().getLatestOne(env: env);
       logger.i('服务器返回的版本信息: $r');
-      // if (r == null || r.version == null) {
-      //   logger.i("服务器返回的版本信息为空");
-      //   return;
-      // }
 
-      // 比较版本号（支持语义化版本号比较）
+      if (r == null) {
+        logger.i('服务器返回的版本信息为空');
+        return;
+      }
 
+      // r 是 Map<String, dynamic>，用 [] 取值
+      Map<String, dynamic> m = r is Map ? Map<String, dynamic>.from(r) : {};
 
-      // 更新状态
-  
+      // 比较版本号：优先比 buildNumber（versionCode），其次比 versionName
+      final remoteBuild = (m['buildNumber'] as num?)?.toInt() ?? 0;
+      final remoteVersion = (m['version'] ?? '').toString();
+      bool hasUpdate = false;
 
-      // if (hasUpdate) {
-      //   logger.i("准备弹出更新提示框，下载地址: ${r.url}");
-      //   checkUpdateByUpdateEntity(r);
-      // } else {
-      //   logger.i("无需更新");
-      //   // showToast("已是最新版本");
-      // }
+      if (remoteBuild > currentBuildNumber) {
+        hasUpdate = true;
+        logger.i('buildNumber 比较: 本地=$currentBuildNumber, 远程=$remoteBuild, 有更新');
+      } else if (remoteBuild == currentBuildNumber &&
+          _compareVersionNames(remoteVersion, currentVersion) > 0) {
+        hasUpdate = true;
+        logger.i('versionName 比较: 本地=$currentVersion, 远程=$remoteVersion, 有更新');
+      } else {
+        logger.i('已是最新版本: 本地=$currentVersion+$currentBuildNumber, 远程=$remoteVersion+$remoteBuild');
+      }
+
+      if (hasUpdate) {
+        logger.i('准备弹出更新提示框，下载地址: ${m['url']}');
+        checkUpdateByUpdateEntity(m);
+      }
     } catch (e) {
-      // logger.e("检查更新失败: $e");
-      // 不显示错误提示，避免影响用户体验
+      logger.e('检查更新失败: $e');
+    }
+  }
+
+  /// 语义化版本号比较：1.2.19 < 1.2.20
+  /// 返回 >0 表示 v1 > v2, <0 表示 v1 < v2, 0 表示相等
+  int _compareVersionNames(String v1, String v2) {
+    try {
+      final parts1 = v1.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+      final parts2 = v2.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+      final len = parts1.length > parts2.length ? parts1.length : parts2.length;
+      for (int i = 0; i < len; i++) {
+        final p1 = i < parts1.length ? parts1[i] : 0;
+        final p2 = i < parts2.length ? parts2[i] : 0;
+        if (p1 != p2) return p1.compareTo(p2);
+      }
+      return 0;
+    } catch (_) {
+      return 0;
     }
   }
 
@@ -241,8 +269,20 @@ class _MainPage extends State<MainPage> with SingleTickerProviderStateMixin {
   // 返回值: >0 表示 version1 > version2, <0 表示 version1 < version2, 0 表示相等
   // 转义成UpdateEntity
   UpdateEntity customJsonParse(myapk) {
+    // myapk 可能是 Map<String, dynamic> 或 MyApkVersion 对象，统一转 Map
+    Map<String, dynamic> m = myapk is Map ? Map<String, dynamic>.from(myapk) : {};
+    String pickStr(String key) => (m[key] ?? '').toString();
+    int? pickInt(String key) {
+      final v = m[key];
+      if (v is int) return v;
+      if (v is num) return v.toInt();
+      if (v is String) return int.tryParse(v);
+      return null;
+    }
+    bool pickBool(String key) => m[key] == true;
+
     // 构建完整的下载URL（如果是相对路径，需要添加服务器地址）
-    String downloadUrl = myapk.url ?? '';
+    String downloadUrl = pickStr('url');
     if (downloadUrl.isNotEmpty && !downloadUrl.startsWith('http')) {
       // 相对路径，添加服务器地址
       String baseUrl = UpdateApi.distributionServerUrl;
@@ -252,18 +292,17 @@ class _MainPage extends State<MainPage> with SingleTickerProviderStateMixin {
       downloadUrl = '$baseUrl$downloadUrl';
     }
 
+    final fileSize = pickInt('fileSize') ?? 0;
     return UpdateEntity(
-      isForce: myapk.isForceUpdate ?? false, // 使用服务器返回的强制更新标志
+      isForce: pickBool('isForceUpdate'),
       hasUpdate: true,
-      isIgnorable: !(myapk.isForceUpdate ?? false), // 强制更新时不可忽略
-      versionCode: myapk.buildNumber ?? 1,
-      versionName: myapk.version ?? '未知版本',
-      updateContent: myapk.dec ?? '新版本更新',
+      isIgnorable: !pickBool('isForceUpdate'),
+      versionCode: pickInt('buildNumber') ?? 1,
+      versionName: pickStr('version').isEmpty ? '未知版本' : pickStr('version'),
+      updateContent: pickStr('dec').isEmpty ? '新版本更新' : pickStr('dec'),
       downloadUrl: downloadUrl,
-      apkSize: (myapk.fileSize ?? 0) >= 1024 * 1024
-          ? ((myapk.fileSize ?? 0) / 1024).ceil()
-          : myapk.fileSize,
-      apkMd5: (myapk.md5 ?? '').toString().trim().isEmpty ? null : myapk.md5,
+      apkSize: fileSize >= 1024 * 1024 ? (fileSize / 1024).ceil() : fileSize,
+      apkMd5: pickStr('md5').trim().isEmpty ? null : pickStr('md5'),
     );
   }
 

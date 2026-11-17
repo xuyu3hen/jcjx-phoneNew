@@ -1,8 +1,9 @@
-
 import 'package:flutter/foundation.dart';
 import 'package:jcjx_phone/routes/production/jt28_dispatch_page.dart';
 import 'package:jcjx_phone/routes/production/train_shunting_package_page.dart';
-import 'package:jcjx_phone/routes/production/repair_train_manage.dart' show PreparationDetailPage;
+import 'package:jcjx_phone/routes/production/repair_train_manage.dart'
+    show PreparationDetailPage;
+import 'package:jcjx_phone/routes/production/quality_register_page.dart';
 
 import '../index.dart' hide PreparationDetailPage;
 import '../models/progress.dart';
@@ -29,7 +30,8 @@ class DefaultShuntingNoticeApi implements ShuntingNoticeApi {
 
 /// 消息中心页面
 class MessageCenterPage extends StatefulWidget {
-  const MessageCenterPage({Key? key, this.onMessageCountChanged}) : super(key: key);
+  const MessageCenterPage({Key? key, this.onMessageCountChanged})
+      : super(key: key);
 
   /// 消息列表刷新后回调，用于更新底部角标数量
   final void Function(int count)? onMessageCountChanged;
@@ -68,7 +70,7 @@ class _MessageCenterPageState extends State<MessageCenterPage> {
           ? List<dynamic>.from(data['sysMessageVO'] as List)
           : <dynamic>[];
       final messageCount = (data['count'] as num?)?.toInt() ?? list.length;
-      
+
       // 获取未读调车通知的数量 (status: 0 代表未读)
       int shuntingUnreadCount = 0;
       if (Global.profile.permissions == null) {
@@ -87,15 +89,18 @@ class _MessageCenterPageState extends State<MessageCenterPage> {
           'pageSize': 1, // 只需要 total，不需要拉取具体列表
         },
       );
-      final dataShunting = resShunting is Map ? resShunting : <String, dynamic>{};
+      final dataShunting =
+          resShunting is Map ? resShunting : <String, dynamic>{};
       final shuntingTotal = dataShunting['total'];
       if (shuntingTotal is num) {
         shuntingUnreadCount = shuntingTotal.toInt();
       } else {
-        shuntingUnreadCount = int.tryParse(shuntingTotal?.toString() ?? '') ?? 0;
+        shuntingUnreadCount =
+            int.tryParse(shuntingTotal?.toString() ?? '') ?? 0;
       }
 
-      final totalCount = shuntingUnreadCount > 0 ? shuntingUnreadCount : messageCount;
+      final totalCount =
+          shuntingUnreadCount > 0 ? shuntingUnreadCount : messageCount;
 
       if (mounted) {
         setState(() {
@@ -119,7 +124,8 @@ class _MessageCenterPageState extends State<MessageCenterPage> {
     final isInvestigate = st == 4 || st == '4';
     final isAfterSaleService = st == 17 || st == '17';
     final isRepairProc = st == 13 || st == '13';
-    final shuntingCode = message['shuntingCode']?.toString() ?? message['code']?.toString();
+    final shuntingCode =
+        message['shuntingCode']?.toString() ?? message['code']?.toString();
     if (isInvestigate && shuntingCode != null && shuntingCode.isNotEmpty) {
       final shuntingItem = {'shuntingCode': shuntingCode};
       await Navigator.of(context).push(
@@ -136,7 +142,8 @@ class _MessageCenterPageState extends State<MessageCenterPage> {
     if (isAfterSaleService && shuntingCode != null && shuntingCode.isNotEmpty) {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (context) => AfterSaleServiceNoticePage(shuntingCode: shuntingCode),
+          builder: (context) =>
+              AfterSaleServiceNoticePage(shuntingCode: shuntingCode),
         ),
       );
       await _fetchMessageData();
@@ -451,10 +458,18 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
       };
       final results = await Future.wait([
         _shuntingApi.getShuntingNotice(
-          queryParametrs: {...base, 'status': 0, 'type': [21]},
+          queryParametrs: {
+            ...base,
+            'status': 0,
+            'type': [21]
+          },
         ),
         _shuntingApi.getShuntingNotice(
-          queryParametrs: {...base, 'status': 1, 'type': [21]},
+          queryParametrs: {
+            ...base,
+            'status': 1,
+            'type': [21]
+          },
         ),
       ]).timeout(
         const Duration(seconds: 15),
@@ -504,7 +519,9 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
           _shuntingLoading = false;
           _shuntingPageNum = 1;
           _shuntingRows = rows is List ? List<dynamic>.from(rows) : [];
-          _shuntingTotal = total is num ? total.toInt() : int.tryParse(total?.toString() ?? '');
+          _shuntingTotal = total is num
+              ? total.toInt()
+              : int.tryParse(total?.toString() ?? '');
           if (_shuntingStatus == 0) {
             _shuntingUnreadTotal = _shuntingTotal;
           } else if (_shuntingStatus == 1) {
@@ -658,13 +675,12 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                           value: null,
                           child: Text('调令类型：全部'),
                         ),
-                        ..._noticeMap.entries
-                            .map((e) => DropdownMenuItem<int?>(
-                                  value: e.key,
-                                  child: Text(
-                                    e.value,
-                                  ),
-                                )),
+                        ..._noticeMap.entries.map((e) => DropdownMenuItem<int?>(
+                              value: e.key,
+                              child: Text(
+                                e.value,
+                              ),
+                            )),
                       ],
                       onChanged: (v) {
                         setState(() => _queryType = v);
@@ -687,13 +703,13 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                   ),
                   child: TextField(
                     controller: _queryTrainNumCtrl,
-                    style: const TextStyle(
-                        fontSize: 14, color: Color(0xFF0F172A)),
+                    style:
+                        const TextStyle(fontSize: 14, color: Color(0xFF0F172A)),
                     decoration: const InputDecoration(
                       isDense: true,
                       hintText: '车号',
-                      hintStyle: TextStyle(
-                          fontSize: 14, color: Color(0xFF94A3B8)),
+                      hintStyle:
+                          TextStyle(fontSize: 14, color: Color(0xFF94A3B8)),
                       border: InputBorder.none,
                     ),
                     onSubmitted: (_) => _onSearch(),
@@ -715,8 +731,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                     ),
                     elevation: 0,
                   ),
-                  child: const Text('查询',
-                      style: TextStyle(fontSize: 14)),
+                  child: const Text('查询', style: TextStyle(fontSize: 14)),
                 ),
               ),
               const SizedBox(width: 6),
@@ -731,8 +746,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  child: const Text('清空',
-                      style: TextStyle(fontSize: 14)),
+                  child: const Text('清空', style: TextStyle(fontSize: 14)),
                 ),
               ),
             ],
@@ -806,8 +820,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
   /// 从业务页面退出后，统一刷新列表与已读/未读数量。
   Future<void> _onTapViewShunting(Map<String, dynamic> itemMap) async {
     final st = itemMap['shuntingType'];
-    final needsCompletion =
-        st == 25 || st == '25' || st == 13 || st == '13';
+    final needsCompletion = st == 25 || st == '25' || st == 13 || st == '13';
     if (_shuntingStatus == 0 && !needsCompletion) {
       await _onCompleteShunting(itemMap);
     }
@@ -833,7 +846,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     final isChangeMainNode = st == 8 || st == '8';
     final isRepairProc = st == 13 || st == '13';
     final isFaultHandle = st == 25 || st == '25';
-    final shuntingCode = itemMap['shuntingCode']?.toString() ?? itemMap['code']?.toString();
+    final shuntingCode =
+        itemMap['shuntingCode']?.toString() ?? itemMap['code']?.toString();
 
     if (isFaultHandle && shuntingCode?.isNotEmpty == true) {
       // 所有状态（包括已下发 fillStatus=3）统一进入故障处置单详情页；
@@ -880,7 +894,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     if (isAfterSaleService && shuntingCode != null && shuntingCode.isNotEmpty) {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (context) => AfterSaleServiceNoticePage(shuntingCode: shuntingCode),
+          builder: (context) =>
+              AfterSaleServiceNoticePage(shuntingCode: shuntingCode),
         ),
       );
       return true;
@@ -902,6 +917,19 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
           builder: (context) => ChangeMainNodeShuntingPage(
             shuntingCode: shuntingCode,
             noticeItem: itemMap,
+          ),
+        ),
+      );
+      return true;
+    }
+    // 机车入段质量信息通知单 shuntingType=24
+    if (st == 24 || st == '24') {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => QualityRegisterPage(
+            shuntingItem: itemMap,
+            shuntingCode: shuntingCode,
+            forceReadOnly: true,
           ),
         ),
       );
@@ -929,10 +957,11 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
         if (res != null) {
           await _loadShuntingNotice();
           await _loadShuntingCounts(); // 更新详情页内部数字
-          
+
           // 通知外层重新计算并更新总消息数量（含桌面角标）
           if (mounted) {
-            final state = context.findAncestorStateOfType<_MessageCenterPageState>();
+            final state =
+                context.findAncestorStateOfType<_MessageCenterPageState>();
             if (state != null) {
               state._fetchMessageData();
             }
@@ -1071,15 +1100,17 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
 
     final statusLabel = status == '0'
         ? '未完成'
-        : (status == '1' ? '已完成' : status == '2' ? '已取消' : status);
+        : (status == '1'
+            ? '已完成'
+            : status == '2'
+                ? '已取消'
+                : status);
     final statusColor = status == '0'
         ? const Color(0xFFF59E0B)
         : (status == '1' ? const Color(0xFF10B981) : const Color(0xFFEF4444));
     final statusBg = status == '0'
         ? const Color(0xFFFFF7ED)
-        : (status == '1'
-            ? const Color(0xFFECFDF5)
-            : const Color(0xFFFEF2F2));
+        : (status == '1' ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2));
 
     final typeLabel = _shuntingTypeLabels[shuntingType] ?? '调令';
 
@@ -1115,8 +1146,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
       );
     }
 
-    Widget _sideSection(
-        Color barColor, String title, List<Widget> children) {
+    Widget _sideSection(Color barColor, String title, List<Widget> children) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1155,7 +1185,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
             Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
                     color: const Color(0xFFEFF6FF),
                     borderRadius: BorderRadius.circular(6),
@@ -1171,7 +1202,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                 ),
                 const Spacer(),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
                     color: statusBg,
                     borderRadius: BorderRadius.circular(6),
@@ -1282,7 +1314,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF2563EB),
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
                     minimumSize: const Size(0, 0),
                   ),
                   onPressed: () => _onTapViewShunting(map),
@@ -1308,10 +1341,12 @@ class ChangeMainNodeShuntingPage extends StatefulWidget {
   });
 
   @override
-  State<ChangeMainNodeShuntingPage> createState() => _ChangeMainNodeShuntingPageState();
+  State<ChangeMainNodeShuntingPage> createState() =>
+      _ChangeMainNodeShuntingPageState();
 }
 
-class _ChangeMainNodeShuntingPageState extends State<ChangeMainNodeShuntingPage> {
+class _ChangeMainNodeShuntingPageState
+    extends State<ChangeMainNodeShuntingPage> {
   final _logger = AppLogger.logger;
   bool _loading = true;
   bool _markingRead = false;
@@ -1361,7 +1396,8 @@ class _ChangeMainNodeShuntingPageState extends State<ChangeMainNodeShuntingPage>
     return '';
   }
 
-  String _requiredText(String value) => value.trim().isEmpty ? '-' : value.trim();
+  String _requiredText(String value) =>
+      value.trim().isEmpty ? '-' : value.trim();
 
   String _binaryStatusText(String value) {
     final v = value.trim();
@@ -1371,7 +1407,8 @@ class _ChangeMainNodeShuntingPageState extends State<ChangeMainNodeShuntingPage>
   }
 
   String _trainDisplay(Map<String, dynamic> row) {
-    final trainName = _pickText(row, ['trainName', 'trainNum', 'trainNo', 'serialNumber']);
+    final trainName =
+        _pickText(row, ['trainName', 'trainNum', 'trainNo', 'serialNumber']);
     final ends = _pickText(row, ['ends', 'end', 'trainEnd']);
     return _requiredText('$trainName$ends');
   }
@@ -1457,7 +1494,8 @@ class _ChangeMainNodeShuntingPageState extends State<ChangeMainNodeShuntingPage>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _infoItem('车号', _trainDisplay(row)),
-                _infoItem('机型', _pickText(row, ['typeName', 'trainType', 'model'])),
+                _infoItem(
+                    '机型', _pickText(row, ['typeName', 'trainType', 'model'])),
                 _infoItem(
                   '初始工序节点',
                   _pickText(row, [
@@ -1548,7 +1586,8 @@ class AfterSaleFaultNoticePage extends StatefulWidget {
   });
 
   @override
-  State<AfterSaleFaultNoticePage> createState() => _AfterSaleFaultNoticePageState();
+  State<AfterSaleFaultNoticePage> createState() =>
+      _AfterSaleFaultNoticePageState();
 }
 
 class _AfterSaleFaultNoticePageState extends State<AfterSaleFaultNoticePage> {
@@ -1605,7 +1644,8 @@ class _AfterSaleFaultNoticePageState extends State<AfterSaleFaultNoticePage> {
     return '';
   }
 
-  String _requiredText(String value) => value.trim().isEmpty ? '-' : value.trim();
+  String _requiredText(String value) =>
+      value.trim().isEmpty ? '-' : value.trim();
 
   String _binaryStatusText(String value) {
     final v = value.trim();
@@ -1680,23 +1720,47 @@ class _AfterSaleFaultNoticePageState extends State<AfterSaleFaultNoticePage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _infoItem('故障日期', _pickText(row, ['faultDate'])),
-                _infoItem('填报日期', _pickText(row, ['createdTime', 'reportTime'])),
-                _infoItem('机型', _pickText(row, ['model', 'typeName', 'trainType'])),
-                _infoItem('车号', _pickText(row, ['serialNumber', 'trainNum', 'trainName'])),
+                _infoItem(
+                    '填报日期', _pickText(row, ['createdTime', 'reportTime'])),
+                _infoItem(
+                    '机型', _pickText(row, ['model', 'typeName', 'trainType'])),
+                _infoItem('车号',
+                    _pickText(row, ['serialNumber', 'trainNum', 'trainName'])),
                 _infoItem('交验日期', _pickText(row, ['inspectionDate'])),
-                _infoItem('维修段', _pickText(row, ['maintenanceSection', 'deptName', 'deptNmeString'])),
+                _infoItem(
+                    '维修段',
+                    _pickText(row,
+                        ['maintenanceSection', 'deptName', 'deptNmeString'])),
                 _infoItem('修程情况', _pickText(row, ['repairStatus'])),
-                _infoItem('故障类别', _pickText(row, ['failureCategory', 'failureCategoryName'])),
-                _infoItem('走行公里', _pickText(row, ['kilometersTravelled', 'kilometer', 'mileage'])),
-                _infoItem('故障现象', _pickText(row, ['faultInformation', 'faultPhenomenon'])),
-                _infoItem('故障情况', _pickText(row, ['faultSummary', 'faultSituation'])),
-                _infoItem('责任车间', _pickText(row, ['deptNmeString', 'deptName', 'responsibleDeptName', 'workshop'])),
+                _infoItem('故障类别',
+                    _pickText(row, ['failureCategory', 'failureCategoryName'])),
+                _infoItem(
+                    '走行公里',
+                    _pickText(
+                        row, ['kilometersTravelled', 'kilometer', 'mileage'])),
+                _infoItem('故障现象',
+                    _pickText(row, ['faultInformation', 'faultPhenomenon'])),
+                _infoItem(
+                    '故障情况', _pickText(row, ['faultSummary', 'faultSituation'])),
+                _infoItem(
+                    '责任车间',
+                    _pickText(row, [
+                      'deptNmeString',
+                      'deptName',
+                      'responsibleDeptName',
+                      'workshop'
+                    ])),
                 _infoItem('联系人', _pickText(row, ['contactPerson'])),
                 _infoItem('联系电话', _pickText(row, ['tel'])),
-                _infoItem('机车所在地', _pickText(row, ['trainLocation', 'parkingLocation', 'stopLocation'])),
-                _infoItem('附件', _pickText(row, ['fileCode', 'attachment', 'fileList'])),
+                _infoItem(
+                    '机车所在地',
+                    _pickText(row,
+                        ['trainLocation', 'parkingLocation', 'stopLocation'])),
+                _infoItem('附件',
+                    _pickText(row, ['fileCode', 'attachment', 'fileList'])),
                 _infoItem('填报人', _pickText(row, ['createdBy'])),
-                _infoItem('故障状态', _binaryStatusText(_pickText(row, ['status']))),
+                _infoItem(
+                    '故障状态', _binaryStatusText(_pickText(row, ['status']))),
                 _infoItem(
                   '调查清单',
                   _binaryStatusText(
@@ -1761,7 +1825,8 @@ class AfterSaleServiceNoticePage extends StatefulWidget {
   const AfterSaleServiceNoticePage({super.key, required this.shuntingCode});
 
   @override
-  State<AfterSaleServiceNoticePage> createState() => _AfterSaleServiceNoticePageState();
+  State<AfterSaleServiceNoticePage> createState() =>
+      _AfterSaleServiceNoticePageState();
 }
 
 class RepairProcessNoticeDetailPage extends StatefulWidget {
@@ -1884,7 +1949,8 @@ class _RepairProcessNoticeDetailPageState
     return <Map<String, dynamic>>[];
   }
 
-  String _requiredText(String value) => value.trim().isEmpty ? '-' : value.trim();
+  String _requiredText(String value) =>
+      value.trim().isEmpty ? '-' : value.trim();
 
   Future<void> _markAsRead() async {
     if (_markingRead) return;
@@ -1988,8 +2054,10 @@ class _RepairProcessNoticeDetailPageState
     }
     return Column(
       children: _rows.map((row) {
-        final workRows = _pickList(row, ['masNoticeDeptList', 'masAfterSaleWorkList']);
-        final signRows = _pickList(row, ['shuntingNoticeList', 'masAfterSaleAuditList']);
+        final workRows =
+            _pickList(row, ['masNoticeDeptList', 'masAfterSaleWorkList']);
+        final signRows =
+            _pickList(row, ['shuntingNoticeList', 'masAfterSaleAuditList']);
         return Card(
           margin: const EdgeInsets.only(bottom: 12),
           child: Padding(
@@ -1997,38 +2065,75 @@ class _RepairProcessNoticeDetailPageState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _infoItem('通知单编码', _pickText(row, ['encode', 'noticeCode', 'code'])),
-                _infoItem('故障现象', _pickText(row, ['faultDescription', 'faultInformation'])),
+                _infoItem(
+                    '通知单编码', _pickText(row, ['encode', 'noticeCode', 'code'])),
+                _infoItem('故障现象',
+                    _pickText(row, ['faultDescription', 'faultInformation'])),
                 _infoItem('工序节点', _pickText(row, ['repairMainNodeName'])),
-                _infoItem('停留位置', _pickText(row, ['stoppingPlace', 'trainLocation', 'parkingLocation', 'stopLocation'])),
+                _infoItem(
+                    '停留位置',
+                    _pickText(row, [
+                      'stoppingPlace',
+                      'trainLocation',
+                      'parkingLocation',
+                      'stopLocation'
+                    ])),
                 _infoItem('车号', _pickText(row, ['trainNum', 'trainName'])),
                 _infoItem('机型', _pickText(row, ['typeName', 'model'])),
-                _infoItem('填报人', _pickText(row, ['reportUserName', 'applyUserName'])),
+                _infoItem(
+                    '填报人', _pickText(row, ['reportUserName', 'applyUserName'])),
                 _infoItem('填报部门', _pickText(row, ['reportDeptName'])),
                 _infoItem('发布时间', _pickText(row, ['createdTime', 'applyTime'])),
                 const SizedBox(height: 8),
                 const Text(
                   '工艺信息',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.blue),
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.blue),
                 ),
                 _dataTable(
-                  rows: workRows.isEmpty ? <Map<String, dynamic>>[row] : workRows,
+                  rows:
+                      workRows.isEmpty ? <Map<String, dynamic>>[row] : workRows,
                   columns: [
-                    const MapEntry('关联构型', ['configNodeName', 'configName', 'nodeName']),
-                    const MapEntry('加工方法', ['jtDictName', 'processingMethodName', 'requiredProcessingMethodName']),
+                    const MapEntry(
+                        '关联构型', ['configNodeName', 'configName', 'nodeName']),
+                    const MapEntry('加工方法', [
+                      'jtDictName',
+                      'processingMethodName',
+                      'requiredProcessingMethodName'
+                    ]),
                     const MapEntry('风险等级', ['riskLevel', 'riskLevelName']),
-                    const MapEntry('外包厂家', ['outsourcingVendor', 'outSourcingFactory', 'outsourcingFactory']),
-                    const MapEntry('施修方案', ['repairProcContent', 'maintenanceNotice', 'repairScheme', 'repairPlan']),
-                    const MapEntry('技术指导', ['techGuideName', 'technicalGuidance', 'guide', 'techGuide']),
+                    const MapEntry('外包厂家', [
+                      'outsourcingVendor',
+                      'outSourcingFactory',
+                      'outsourcingFactory'
+                    ]),
+                    const MapEntry('施修方案', [
+                      'repairProcContent',
+                      'maintenanceNotice',
+                      'repairScheme',
+                      'repairPlan'
+                    ]),
+                    const MapEntry('技术指导', [
+                      'techGuideName',
+                      'technicalGuidance',
+                      'guide',
+                      'techGuide'
+                    ]),
                   ],
                 ),
                 const SizedBox(height: 8),
                 const Text(
                   '签收情况',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.blue),
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.blue),
                 ),
                 _dataTable(
-                  rows: signRows.isEmpty ? <Map<String, dynamic>>[row] : signRows,
+                  rows:
+                      signRows.isEmpty ? <Map<String, dynamic>>[row] : signRows,
                   columns: [
                     const MapEntry('发布人', ['applyUserName']),
                     const MapEntry('签收部门', ['auditDeptName']),
@@ -2077,7 +2182,8 @@ class _RepairProcessNoticeDetailPageState
   }
 }
 
-class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage> {
+class _AfterSaleServiceNoticePageState
+    extends State<AfterSaleServiceNoticePage> {
   final _logger = AppLogger.logger;
   bool _loading = true;
   List<Map<String, dynamic>> _rows = [];
@@ -2121,7 +2227,8 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
         'pageSize': 0,
       };
       if (kDebugMode) {
-        _logger.i('getMasAfterSaleShunting query: ${_prettyJson(queryParametrs)}');
+        _logger
+            .i('getMasAfterSaleShunting query: ${_prettyJson(queryParametrs)}');
       }
       final res = await ProductApi().getMasAfterSaleShunting(
         queryParametrs: queryParametrs,
@@ -2130,7 +2237,10 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
         _logger.i('getMasAfterSaleShunting resp: ${_prettyJson(res)}');
       }
       final rows = res is List
-          ? res.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+          ? res
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
           : <Map<String, dynamic>>[];
       if (!mounted) return;
       setState(() {
@@ -2184,7 +2294,8 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
     return '';
   }
 
-  List<Map<String, dynamic>> _pickList(Map<String, dynamic> map, List<String> keys) {
+  List<Map<String, dynamic>> _pickList(
+      Map<String, dynamic> map, List<String> keys) {
     for (final k in keys) {
       final v = map[k];
       final parsed = _parseList(v);
@@ -2202,14 +2313,22 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
   List<Map<String, dynamic>> _parseList(dynamic v) {
     dynamic raw = v;
     if (raw is Map) {
-      raw = raw['rows'] ?? raw['records'] ?? raw['data'] ?? raw['list'] ?? raw['result'] ?? raw;
+      raw = raw['rows'] ??
+          raw['records'] ??
+          raw['data'] ??
+          raw['list'] ??
+          raw['result'] ??
+          raw;
       if (raw is Map) {
         final lists = raw.values.whereType<List>().toList();
         if (lists.length == 1) raw = lists.first;
       }
     }
     if (raw is List) {
-      return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      return raw
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
     }
     return <Map<String, dynamic>>[];
   }
@@ -2237,7 +2356,8 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
     try {
       final queryParametrs = {'jt28Code': jt28Code};
       if (kDebugMode) {
-        _logger.i('getMasSaleInformation query: ${_prettyJson(queryParametrs)}');
+        _logger
+            .i('getMasSaleInformation query: ${_prettyJson(queryParametrs)}');
       }
       final res = await ProductApi().getMasSaleInformation(queryParametrs);
       if (kDebugMode) {
@@ -2332,19 +2452,28 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
       'afterSaleShuntingCode',
       'code',
     ]);
-    final model = _pickText(item, ['typeName', 'trainType', 'model', 'machineModel']);
+    final model =
+        _pickText(item, ['typeName', 'trainType', 'model', 'machineModel']);
     final trainNum = _pickText(item, ['trainNum', 'serialNumber']);
-    final depot = _pickText(item, ['assignSegmentName', 'maintenanceSection', 'depotName']);
-    final repairStatus = _pickText(item, ['repairStatus', 'repairProcName', 'repairTimes']);
+    final depot = _pickText(
+        item, ['assignSegmentName', 'maintenanceSection', 'depotName']);
+    final repairStatus =
+        _pickText(item, ['repairStatus', 'repairProcName', 'repairTimes']);
     final contact = _pickText(item, ['customerContact', 'contactPerson']);
-    final phone = _pickText(item, ['tel', 'customerPhone', 'contactPhone', 'phone', 'phoneNumber']);
-    final location = _pickText(item, ['trainLocation', 'parkingLocation', 'stopLocation']);
-    final faultCategory = _pickText(item, ['failureCategory', 'faultCategory', 'faultType']);
-    final faultTime = _pickText(item, ['faultTime', 'reportTime', 'createdTime', 'applyTime']);
-    final faultDesc = _pickText(item, ['faultInformation', 'faultDesc', 'faultPhenomenon']);
+    final phone = _pickText(
+        item, ['tel', 'customerPhone', 'contactPhone', 'phone', 'phoneNumber']);
+    final location =
+        _pickText(item, ['trainLocation', 'parkingLocation', 'stopLocation']);
+    final faultCategory =
+        _pickText(item, ['failureCategory', 'faultCategory', 'faultType']);
+    final faultTime = _pickText(
+        item, ['faultTime', 'reportTime', 'createdTime', 'applyTime']);
+    final faultDesc =
+        _pickText(item, ['faultInformation', 'faultDesc', 'faultPhenomenon']);
     final faultSituation = _pickText(item, ['faultSituation', 'faultSummary']);
 
-    TableRow row3(String l1, String v1, String l2, String v2, String l3, String v3) {
+    TableRow row3(
+        String l1, String v1, String l2, String v2, String l3, String v3) {
       final headerStyle = TextStyle(color: Colors.grey[700], fontSize: 13);
       const valueStyle = TextStyle(fontSize: 13);
       Widget cell(String text, TextStyle? style, {bool header = false}) {
@@ -2384,7 +2513,8 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minWidth: 980),
                 child: Table(
-                  border: TableBorder.all(color: Colors.grey.shade300, width: 0.8),
+                  border:
+                      TableBorder.all(color: Colors.grey.shade300, width: 0.8),
                   defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                   columnWidths: const {
                     0: FixedColumnWidth(110),
@@ -2396,9 +2526,12 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
                   },
                   children: [
                     row3('故障机型', model, '故障车号', trainNum, '配属段', depot),
-                    row3('客户联系人', contact, '联系电话', phone, '修程/修次', repairStatus),
-                    row3('机车停留地点', location, '故障类别', faultCategory, '故障时间', faultTime),
-                    row3('故障现象', faultDesc, '故障概况', faultSituation, '处置方案', _pickText(item, ['disposalPlan', 'repairScheme'])),
+                    row3(
+                        '客户联系人', contact, '联系电话', phone, '修程/修次', repairStatus),
+                    row3('机车停留地点', location, '故障类别', faultCategory, '故障时间',
+                        faultTime),
+                    row3('故障现象', faultDesc, '故障概况', faultSituation, '处置方案',
+                        _pickText(item, ['disposalPlan', 'repairScheme'])),
                   ],
                 ),
               ),
@@ -2495,7 +2628,12 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
           deptRows.map(
             (e) => _pickText(
               e,
-              ['teamName', 'responsibleTeamName', 'team', 'responsibilityTeamName'],
+              [
+                'teamName',
+                'responsibleTeamName',
+                'team',
+                'responsibilityTeamName'
+              ],
             ),
           ),
         );
@@ -2524,8 +2662,10 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
       mapped['repairPersonnelDisplay'] = peopleDisplay;
       return mapped;
     }).toList();
-    final hasTeam = displayRows.any((r) => _pickText(r, ['responsibleTeamNameDisplay']).isNotEmpty);
-    final hasPeople = displayRows.any((r) => _pickText(r, ['repairPersonnelDisplay']).isNotEmpty);
+    final hasTeam = displayRows
+        .any((r) => _pickText(r, ['responsibleTeamNameDisplay']).isNotEmpty);
+    final hasPeople = displayRows
+        .any((r) => _pickText(r, ['repairPersonnelDisplay']).isNotEmpty);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2544,11 +2684,36 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
           rows: displayRows,
           dataRowMaxHeight: 120,
           columns: [
-            const MapEntry('构型', ['configNodeName', 'structure', 'configName', 'componentName', 'nodeName', 'config']),
-            const MapEntry('加工方法', ['jtDictName', 'jtDictCode', 'processingMethod', 'processingMethodName', 'requiredProcessingMethodName', 'requiredProcessingMethod']),
-            const MapEntry('施修方案', ['repairProcContent', 'repairScheme', 'repairProgram', 'repairPlan', 'repairStatus', 'maintenanceNotice']),
+            const MapEntry('构型', [
+              'configNodeName',
+              'structure',
+              'configName',
+              'componentName',
+              'nodeName',
+              'config'
+            ]),
+            const MapEntry('加工方法', [
+              'jtDictName',
+              'jtDictCode',
+              'processingMethod',
+              'processingMethodName',
+              'requiredProcessingMethodName',
+              'requiredProcessingMethod'
+            ]),
+            const MapEntry('施修方案', [
+              'repairProcContent',
+              'repairScheme',
+              'repairProgram',
+              'repairPlan',
+              'repairStatus',
+              'maintenanceNotice'
+            ]),
             const MapEntry('风险等级', ['riskLevel', 'riskLevelName']),
-            const MapEntry('外包厂家', ['outsourcingVendor', 'outSourcingFactory', 'outsourcingFactory']),
+            const MapEntry('外包厂家', [
+              'outsourcingVendor',
+              'outSourcingFactory',
+              'outsourcingFactory'
+            ]),
             const MapEntry('责任车间', ['responsibleDeptNameDisplay']),
             if (hasTeam) const MapEntry('责任班组', ['responsibleTeamNameDisplay']),
             if (hasPeople) const MapEntry('施修人', ['repairPersonnelDisplay']),
@@ -2564,7 +2729,8 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
     ]);
     final displayRows = rows.map((r) {
       final mapped = Map<String, dynamic>.from(r);
-      final raw = _pickText(r, ['recycleType', 'disposalType', 'disposalWay']).trim();
+      final raw =
+          _pickText(r, ['recycleType', 'disposalType', 'disposalWay']).trim();
       String label;
       if (raw == '0') {
         label = '配送';
@@ -2583,22 +2749,64 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Text(
-            '配件周转要求：${_pickText(item, ['subpartTurnoverRequirements', 'subpartTurnoverReqirements', 'turnoverRequirements'])}',
+            '配件周转要求：${_pickText(item, [
+                  'subpartTurnoverRequirements',
+                  'subpartTurnoverReqirements',
+                  'turnoverRequirements'
+                ])}',
             style: const TextStyle(fontSize: 13, color: Colors.green),
           ),
         ),
         _dataTable(
           rows: displayRows,
           columns: [
-            const MapEntry('配件名称', ['configName', 'configNodeName', 'materialName', 'partsName', 'accessoryName', 'name']),
-            const MapEntry('规格型号', ['modelInfoName', 'modelInfoCode', 'spec', 'specification', 'model', 'materialModel']),
-            const MapEntry('发货时间', ['deliveryTime', 'sendTime', 'materialDeliveryTime']),
+            const MapEntry('配件名称', [
+              'configName',
+              'configNodeName',
+              'materialName',
+              'partsName',
+              'accessoryName',
+              'name'
+            ]),
+            const MapEntry('规格型号', [
+              'modelInfoName',
+              'modelInfoCode',
+              'spec',
+              'specification',
+              'model',
+              'materialModel'
+            ]),
+            const MapEntry(
+                '发货时间', ['deliveryTime', 'sendTime', 'materialDeliveryTime']),
             const MapEntry('数量', ['quantity', 'count', 'num']),
-            const MapEntry('发货方式', ['deliveryMethod', 'sendWay', 'deliveryWay', 'sendType']),
-            const MapEntry('处置方式', ['disposalTypeDisplay', 'recycleType', 'disposalWay', 'disposalType', 'disposalPlan']),
-            const MapEntry('责任车间', ['responsibleDeptName', 'deptName', 'workshop', 'responsibilityDeptName']),
-            const MapEntry('责任班组', ['responsibleTeamName', 'teamName', 'team', 'responsibilityTeamName']),
-            const MapEntry('责任人', ['responsibleUserName', 'responsibilityUserName', 'userName', 'nickName', 'responsibilityUser']),
+            const MapEntry('发货方式',
+                ['deliveryMethod', 'sendWay', 'deliveryWay', 'sendType']),
+            const MapEntry('处置方式', [
+              'disposalTypeDisplay',
+              'recycleType',
+              'disposalWay',
+              'disposalType',
+              'disposalPlan'
+            ]),
+            const MapEntry('责任车间', [
+              'responsibleDeptName',
+              'deptName',
+              'workshop',
+              'responsibilityDeptName'
+            ]),
+            const MapEntry('责任班组', [
+              'responsibleTeamName',
+              'teamName',
+              'team',
+              'responsibilityTeamName'
+            ]),
+            const MapEntry('责任人', [
+              'responsibleUserName',
+              'responsibilityUserName',
+              'userName',
+              'nickName',
+              'responsibilityUser'
+            ]),
           ],
         ),
       ],
@@ -2615,15 +2823,24 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
       'userList',
       'masAfterSaleUserList',
     ]);
-    final peopleCount = _pickText(item, ['personnelNumber', 'peopleCount', 'personCount', 'count']);
-    final startTime = _pickText(item, ['personnelDepartureTime', 'departureTime', 'startTime', 'outTime']);
+    final peopleCount = _pickText(
+        item, ['personnelNumber', 'peopleCount', 'personCount', 'count']);
+    final startTime = _pickText(item,
+        ['personnelDepartureTime', 'departureTime', 'startTime', 'outTime']);
     final remark = _pickText(item, ['personnelRemark', 'remark']);
-    
+
     final displayRows = rows.map((r) {
       final mapped = Map<String, dynamic>.from(r);
       final identityRaw = _pickText(
         r,
-        ['identity', 'userType', 'roleName', 'typeName', 'postName', 'dutyName'],
+        [
+          'identity',
+          'userType',
+          'roleName',
+          'typeName',
+          'postName',
+          'dutyName'
+        ],
       ).trim();
       if (identityRaw == '1') {
         mapped['personTypeDisplay'] = '队长';
@@ -2632,7 +2849,9 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
       } else if (identityRaw == '0') {
         mapped['personTypeDisplay'] = '队员';
       } else if (identityRaw.isNotEmpty &&
-          (identityRaw.contains('队长') || identityRaw.contains('队员') || identityRaw.contains('带队干部'))) {
+          (identityRaw.contains('队长') ||
+              identityRaw.contains('队员') ||
+              identityRaw.contains('带队干部'))) {
         mapped['personTypeDisplay'] = identityRaw;
       } else {
         mapped['personTypeDisplay'] = '-';
@@ -2655,11 +2874,15 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
               runSpacing: 4,
               children: [
                 if (peopleCount.isNotEmpty)
-                  Text('人数：$peopleCount', style: const TextStyle(fontSize: 13, color: Colors.blue)),
+                  Text('人数：$peopleCount',
+                      style: const TextStyle(fontSize: 13, color: Colors.blue)),
                 if (startTime.isNotEmpty)
-                  Text('出发时间：$startTime', style: TextStyle(fontSize: 13, color: Colors.grey[700])),
+                  Text('出发时间：$startTime',
+                      style: TextStyle(fontSize: 13, color: Colors.grey[700])),
                 if (remark.isNotEmpty)
-                  Text('备注：$remark', style: const TextStyle(fontSize: 13, color: Colors.green)),
+                  Text('备注：$remark',
+                      style:
+                          const TextStyle(fontSize: 13, color: Colors.green)),
               ],
             ),
           ),
@@ -2668,7 +2891,8 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
           columns: [
             const MapEntry('车间', ['deptName', 'workshop', 'teamDeptName']),
             const MapEntry('班组', ['teamName', 'team', 'groupName']),
-            const MapEntry('人员', ['userName', 'nickName', 'name', 'personName']),
+            const MapEntry(
+                '人员', ['userName', 'nickName', 'name', 'personName']),
             const MapEntry('人员类型', ['personTypeDisplay']),
             const MapEntry('电话', ['phoneDisplay']),
           ],
@@ -2678,13 +2902,13 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
   }
 
   Widget _safetySection(Map<String, dynamic> item) {
-    const common =
-        '1.服务人员经安全培训合格，熟知电气化区段作业安全注意事项。'
+    const common = '1.服务人员经安全培训合格，熟知电气化区段作业安全注意事项。'
         '2.作业过程穿戴合格劳动防护用品，用品符合放蚀处置标准。'
         '3.禁止单岗作业，必须两人及以上同行，一人做好安全防护工作。'
         '4.必须严格人身安全“十不准”的要求。'
         '5.禁止做与本工作无关的其它事项。';
-    final otherSafetyTips = _pickText(item, ['safetyTips', 'saftyTips', 'otherSafetyTips']);
+    final otherSafetyTips =
+        _pickText(item, ['safetyTips', 'saftyTips', 'otherSafetyTips']);
     if (otherSafetyTips.isEmpty) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2735,7 +2959,8 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
         _dataTable(
           rows: normalized,
           columns: [
-            const MapEntry('调令发布人', ['applyUserName', 'sendUserName', 'createdByName']),
+            const MapEntry(
+                '调令发布人', ['applyUserName', 'sendUserName', 'createdByName']),
             const MapEntry('发布时间', ['applyTime', 'createdTime', 'publishTime']),
             const MapEntry('签收部门', ['auditDeptName', 'deptName']),
             const MapEntry('签收人', ['auditUserName', 'receiveUserName']),
@@ -2782,7 +3007,9 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
   @override
   Widget build(BuildContext context) {
     Map<String, dynamic>? debugItem;
-    if (_rows.isNotEmpty && _selectedIndex >= 0 && _selectedIndex < _rows.length) {
+    if (_rows.isNotEmpty &&
+        _selectedIndex >= 0 &&
+        _selectedIndex < _rows.length) {
       final base = _rows[_selectedIndex];
       final extra = _masSaleInfoByIndex[_selectedIndex];
       final merged = Map<String, dynamic>.from(base);
@@ -2803,7 +3030,8 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
       appBar: AppBar(
         title: const Text('售后服务通知单'),
         actions: [
-          if (debugItem != null && _pickList(debugItem, ['masAfterSaleWorkList']).isNotEmpty)
+          if (debugItem != null &&
+              _pickList(debugItem, ['masAfterSaleWorkList']).isNotEmpty)
             TextButton(
               onPressed: () async {
                 final rows = _pickList(debugItem!, ['masAfterSaleWorkList']);
@@ -2820,7 +3048,8 @@ class _AfterSaleServiceNoticePageState extends State<AfterSaleServiceNoticePage>
                   _load();
                 }
               },
-              child: const Text('派工', style: TextStyle(color: Colors.white, fontSize: 16)),
+              child: const Text('派工',
+                  style: TextStyle(color: Colors.white, fontSize: 16)),
             ),
         ],
       ),

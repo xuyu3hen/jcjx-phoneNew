@@ -44,7 +44,8 @@ class ProductApi extends AppApi {
 
   // 统一异常处理方法
   // [silent=true] 时只打 log 不弹 toast，用于后台预加载等非用户交互路径
-  void _handleException(dynamic e, {StackTrace? stackTrace, bool silent = false}) {
+  void _handleException(dynamic e,
+      {StackTrace? stackTrace, bool silent = false}) {
     String errorMessage = '';
     if (e is DioException) {
       // 根据DioException的不同类型进行更细致的处理，比如网络连接错误、超时等
@@ -1366,8 +1367,7 @@ class ProductApi extends AppApi {
     bool silentError = false,
   }) async {
     try {
-      debugPrintSynchronously(
-          '[调车角色查询] 请求开始 shuntingType=$shuntingType');
+      debugPrintSynchronously('[调车角色查询] 请求开始 shuntingType=$shuntingType');
       final r = await AppApi.dio.get(
         '/dispatch/shuntingRole/selectAll',
         queryParameters: {
@@ -1395,8 +1395,7 @@ class ProductApi extends AppApi {
           if (e is Map) result.add(Map<String, dynamic>.from(e));
         }
       }
-      debugPrintSynchronously(
-          '[调车角色查询] 请求完成 rows=${result.length}');
+      debugPrintSynchronously('[调车角色查询] 请求完成 rows=${result.length}');
       return result;
     } catch (e) {
       debugPrintSynchronously('[调车角色查询] 请求失败 error=$e');
@@ -1409,16 +1408,13 @@ class ProductApi extends AppApi {
     Map<String, dynamic>? queryParametrs,
   }) async {
     try {
-      debugPrintSynchronously(
-          '[检修过程故障处置单JT28明细] 请求开始 query=$queryParametrs');
-      _logLargeTagged(
-          '[检修过程故障处置单JT28明细][QUERY]', queryParametrs ?? {});
+      debugPrintSynchronously('[检修过程故障处置单JT28明细] 请求开始 query=$queryParametrs');
+      _logLargeTagged('[检修过程故障处置单JT28明细][QUERY]', queryParametrs ?? {});
       final r = await AppApi.dio.get(
         '/dispatch/repairProcessFaultShunting/queryDetailsForManualDispatch',
         queryParameters: queryParametrs,
       );
-      _logLargeTagged(
-          '[检修过程故障处置单JT28明细][RAW_RESPONSE]', r.data);
+      _logLargeTagged('[检修过程故障处置单JT28明细][RAW_RESPONSE]', r.data);
       final data = r.data is Map ? r.data as Map : <String, dynamic>{};
       final outer = data['data'];
       final inner = outer is Map ? outer['data'] : null;
@@ -1428,12 +1424,10 @@ class ProductApi extends AppApi {
       final rows = detailList ??
           (inner is List ? inner : (outer is List ? outer : data['rows']));
       final rowsCount = rows is List ? rows.length : 0;
-      debugPrintSynchronously(
-          '[检修过程故障处置单JT28明细] 请求完成 rows=$rowsCount');
+      debugPrintSynchronously('[检修过程故障处置单JT28明细] 请求完成 rows=$rowsCount');
       return inner ?? outer ?? data;
     } catch (e) {
-      debugPrintSynchronously(
-          '[检修过程故障处置单JT28明细] 请求失败 error=$e');
+      debugPrintSynchronously('[检修过程故障处置单JT28明细] 请求失败 error=$e');
       _handleException(e);
     }
   }
@@ -1868,7 +1862,8 @@ class ProductApi extends AppApi {
   // /dispatch/trainEntry/getTrainEntryAndDynamics
   // 查询检修调令
   Future<List<RepairGroup>> getTrainEntryAndDynamics(
-      Map<String, dynamic>? queryParametrs, {bool silentError = false}) async {
+      Map<String, dynamic>? queryParametrs,
+      {bool silentError = false}) async {
     try {
       var r = await AppApi.dio.get(
         '/dispatch/trainEntry/getTrainEntryAndDynamics',
@@ -2979,8 +2974,7 @@ class ProductApi extends AppApi {
             node['code'] != null &&
             '${node['code']}' != '200' &&
             '${node['code']}' != 'S_F_S000') {
-          throw Exception(
-              node['msg'] ?? node['message'] ?? '查询检修作业机车失败');
+          throw Exception(node['msg'] ?? node['message'] ?? '查询检修作业机车失败');
         }
         if (node['data'] != null) {
           node = node['data'];
@@ -3003,9 +2997,8 @@ class ProductApi extends AppApi {
           node.first is Map ? jsonEncode(node.first) : node.first);
     }
     return node
-        .map((e) => e is Map<String, dynamic>
-            ? e
-            : Map<String, dynamic>.from(e as Map))
+        .map((e) =>
+            e is Map<String, dynamic> ? e : Map<String, dynamic>.from(e as Map))
         .toList();
   }
 
@@ -3215,6 +3208,121 @@ class ProductApi extends AppApi {
     } catch (e) {
       logger.e(e);
       return null;
+    }
+  }
+
+  // ===== 机车入段质量信息通知单 technicalNotice (shuntingType=24) =====
+
+  /// 明细/下发前查询
+  /// GET /subparts/technicalNotice/selectAll?trainEntryCode=xxx
+  Future<dynamic> getTechNoticeByTrainEntryCode(
+      {required String trainEntryCode}) async {
+    try {
+      final r = await AppApi.dio.get(
+        '/subparts/technicalNotice/selectAll',
+        queryParameters: {'trainEntryCode': trainEntryCode},
+      );
+      final data = (r.data['data'])['data'];
+      _logLargeTagged('[TechNotice selectAll]', data);
+      return data;
+    } catch (e) {
+      logger.e('TechNotice selectAll 失败: $e');
+      return null;
+    }
+  }
+
+  /// 通过通知单编码查询（消息中心进入）
+  /// GET /subparts/technicalNotice/selectAll?code=xxx
+  Future<dynamic> getTechNoticeByCode({required String code}) async {
+    try {
+      final r = await AppApi.dio.get(
+        '/subparts/technicalNotice/selectAll',
+        queryParameters: {'code': code},
+      );
+      final data = (r.data['data'])['data'];
+      _logLargeTagged('[TechNotice selectAll by code]', data);
+      return data;
+    } catch (e) {
+      logger.e('TechNotice selectAll by code 失败: $e');
+      return null;
+    }
+  }
+
+  /// 下发（走检修进度入口，只发调令列表）
+  /// POST /subparts/technicalNotice/saveShuntingNoticeList
+  /// 后端期望直接接收 ArrayList<ShuntingNotice> 作为 body，不能包在 Map 里
+  Future<dynamic> saveTechNoticeShuntingList({
+    required List<Map<String, dynamic>> shuntingNoticeList,
+  }) async {
+    try {
+      _logLargeTagged('[TechNotice saveShuntingNoticeList 请求体]', shuntingNoticeList);
+      final r = await AppApi.dio.post(
+        '/subparts/technicalNotice/saveShuntingNoticeList',
+        data: shuntingNoticeList,
+      );
+      _logLargeTagged('[TechNotice saveShuntingNoticeList]', r.data);
+      return r.data;
+    } catch (e) {
+      logger.e('TechNotice saveShuntingNoticeList 失败: $e');
+      return null;
+    }
+  }
+
+  /// 保存编辑+下发（写分配+签发+置已下发）
+  /// POST /subparts/technicalNotice/updateShuntingNoticeListAndJt28
+  Future<dynamic> updateTechNoticeAndJt28({
+    required List<Map<String, dynamic>> shuntingNoticeList,
+    required List<Map<String, dynamic>> locomotiveMaintenanceLogDOList,
+    int issued = 1,
+  }) async {
+    try {
+      final r = await AppApi.dio.post(
+        '/subparts/technicalNotice/updateShuntingNoticeListAndJt28',
+        data: {
+          'shuntingNoticeList': shuntingNoticeList,
+          'locomotiveMaintenanceLogDOList': locomotiveMaintenanceLogDOList,
+          'issued': issued,
+        },
+      );
+      _logLargeTagged('[TechNotice updateShuntingNoticeListAndJt28]', r.data);
+      return r.data;
+    } catch (e) {
+      logger.e('TechNotice update 失败: $e');
+      return null;
+    }
+  }
+
+  /// 签收组查询（类型=24）
+  /// GET /dispatch/shuntingRole/selectAll?shuntingType=24
+  /// 复用已有的 getShuntingRoleList
+
+  /// 签收组下拉
+  Future<dynamic> getShuntingGroupForTechNotice() async {
+    try {
+      final r = await AppApi.dio.get(
+        '/dispatch/shuntingReceiveGroup/selectAll',
+        queryParameters: {'shuntingType': 24, 'pageNum': 0, 'pageSize': 0},
+      );
+      // 和 getShuntingReceiveGroup 一样拆三层 data 再找 rows
+      final outer = r.data;
+      final d1 = outer is Map ? outer['data'] : null;
+      final d2 = d1 is Map ? d1['data'] : null;
+      final d3 = d2 is Map ? d2['data'] : null;
+      List rows = [];
+      if (d3 is Map && d3['rows'] is List) {
+        rows = d3['rows'];
+      } else if (d2 is Map && d2['rows'] is List) {
+        rows = d2['rows'];
+      } else if (d1 is Map && d1['rows'] is List) {
+        rows = d1['rows'];
+      } else if (outer is Map && outer['rows'] is List) {
+        rows = outer['rows'];
+      }
+      _logLargeTagged('[TechNotice shuntingReceiveGroup rows]', rows);
+      return rows;
+    } catch (e) {
+      logger.e('TechNotice shuntingReceiveGroup 失败: $e');
+      return [];
     }
   }
 }
