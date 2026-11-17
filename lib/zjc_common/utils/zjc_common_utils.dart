@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 import 'package:video_thumbnail/video_thumbnail.dart' as vt;
 import 'package:wechat_camera_picker/wechat_camera_picker.dart';
+import '../../../index.dart' hide AssetType;
 import '../utils/zjc_device_utils.dart';
 import '../utils/zjc_permission_utils.dart';
 import '../widgets/zjc_progress_hud.dart';
@@ -235,6 +236,282 @@ class ZjcCommonUtils {
         isExecuting = false;
       });
     };
+  }
+
+  // ========================================================
+  // 网络媒体（服务器 URL）工具
+  // ========================================================
+
+  /// 判断是否为视频类型（统一识别：type 字段、fileType 字段、文件名/URL 扩展名）
+  static bool isVideoMedia({
+    dynamic type,
+    dynamic fileType,
+    String? fileName,
+    String? downloadUrl,
+  }) {
+    final t = '$type'.toLowerCase();
+    final ft = '$fileType'.toLowerCase();
+    if (t == 'video' || ft == 'video') return true;
+    const videoExts = ['.mp4', '.mov', '.avi', '.mkv', '.webm', '.m4v', '.3gp', '.flv', '.wmv'];
+    final nameOrUrl = (fileName ?? downloadUrl ?? '').toLowerCase();
+    return videoExts.any((ext) => nameOrUrl.endsWith(ext));
+  }
+
+  /// 从后端返回的相对路径构造完整的文件服务器直链 URL
+  /// 会自动处理已经是 http(s) 开头的完整 URL
+  static String buildFileServerUrl(String? path) {
+    if (path == null || path.trim().isEmpty) return '';
+    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    final base = (F.appBaseURL).replaceAll(RegExp(r'/+$'), '');
+    final encoded = Uri.encodeComponent(path);
+    return '$base/fileserver/FileOperation/generalDownloadFile?url=$encoded';
+  }
+
+  /// 获取统一的鉴权请求头（图片/视频网络请求都需要）
+  static Map<String, String> get authHeaders {
+    final token = Global.profile.accessToken ?? '';
+    final bearer = Global.profile.data?.accessToken ?? '';
+    return {
+      if (token.isNotEmpty) 'token': token,
+      if (bearer.isNotEmpty) 'Authorization': bearer,
+    };
+  }
+
+  /// 预览网络图片或视频（全屏）
+  /// [context] 上下文
+  /// [url] 完整的可访问 URL 或后端返回的相对 path（会自动构造）
+  /// [isVideo] 是否为视频；为 null 时自动从 fileName/url 扩展名推断
+  /// [fileName] 可选，用于视频类型自动推断
+  static Future<void> previewNetworkMedia(
+    BuildContext context,
+    String url, {
+    bool? isVideo,
+    String? fileName,
+  }) async {
+    if (url.isEmpty) {
+      ZjcProgressHUD.showText('文件 URL 为空');
+      return;
+    }
+    final fullUrl = buildFileServerUrl(url);
+    final detectedIsVideo = isVideo ??
+        isVideoMedia(downloadUrl: fullUrl, fileName: fileName);
+
+    if (!context.mounted) return;
+    return showDialog(
+      context: context,
+      builder: (ctx) => _NetworkMediaPreviewDialog(
+        url: fullUrl,
+        isVideo: detectedIsVideo,
+        fileName: fileName,
+      ),
+    );
+  }
+}
+
+/// 网络图片/视频预览对话框（复用本地版 UI，只是数据源换成 URL + auth headers）
+class _NetworkMediaPreviewDialog extends StatefulWidget {
+  final String url;
+  final bool isVideo;
+  final String? fileName;
+  const _NetworkMediaPreviewDialog({
+    required this.url,
+    required this.isVideo,
+    this.fileName,
+  });
+
+  @override
+  State<_NetworkMediaPreviewDialog> createState() =>
+      _NetworkMediaPreviewDialogState();
+}
+
+class _NetworkMediaPreviewDialogState extends State<_NetworkMediaPreviewDialog> {
+  VideoPlayerController? _videoController;
+  bool _videoInitialized = false;
+  bool _videoHasError = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isVideo) _initVideo();
+  }
+
+  void _onVideoChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _initVideo() async {
+    try {
+      _videoController = VideoPlayerController.networkUrl(
+        Uri.parse(widget.url),
+        httpHeaders: ZjcCommonUtils.authHeaders,
+      );
+      _videoController!.addListener(_onVideoChanged);
+      await _videoController!.initialize();
+      if (mounted) {
+        setState(() => _videoInitialized = true);
+        _videoController!.play();
+      }
+    } catch (e) {
+      _logger.e('[NetworkPreview] 视频初始化失败: $e, url=${widget.url}');
+      if (mounted) setState(() => _videoHasError = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _videoController?.removeListener(_onVideoChanged);
+    _videoController?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.black,
+      insetPadding: EdgeInsets.zero,
+      child: Container(
+        width: double.infinity,
+        height: double.infinity,
+        color: Colors.black,
+        child: Stack(
+          children: [
+            Positioned.fill(child: _buildContent()),
+            Positioned(
+              top: 16,
+              right: 16,
+              child: SafeArea(
+                child: CircleAvatar(
+                  backgroundColor: Colors.black54,
+                  child: IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ),
+              ),
+            ),
+            if (widget.isVideo && _videoInitialized && _videoController != null)
+              Positioned(
+                bottom: 16,
+                left: 16,
+                right: 16,
+                child: _buildVideoControls(),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildContent() {
+    if (widget.isVideo) {
+      if (_videoHasError) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: const [
+              Icon(Icons.error_outline, size: 60, color: Colors.white54),
+              SizedBox(height: 12),
+              Text('视频加载失败', style: TextStyle(color: Colors.white70)),
+            ],
+          ),
+        );
+      }
+      if (!_videoInitialized || _videoController == null) {
+        return const Center(child: CircularProgressIndicator(color: Colors.white));
+      }
+      return Center(
+        child: FittedBox(
+          fit: BoxFit.contain,
+          child: SizedBox(
+            width: _videoController!.value.size.width > 0
+                ? _videoController!.value.size.width
+                : 320,
+            height: _videoController!.value.size.height > 0
+                ? _videoController!.value.size.height
+                : 240,
+            child: VideoPlayer(_videoController!),
+          ),
+        ),
+      );
+    }
+    return Center(
+      child: InteractiveViewer(
+        minScale: 0.5,
+        maxScale: 4.0,
+        child: Image.network(
+          widget.url,
+          fit: BoxFit.contain,
+          headers: ZjcCommonUtils.authHeaders,
+          errorBuilder: (context, error, stackTrace) {
+            _logger.e('[NetworkPreview] 图片加载失败: url=${widget.url}, error=$error');
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: const [
+                  Icon(Icons.broken_image, size: 60, color: Colors.white54),
+                  SizedBox(height: 12),
+                  Text('图片加载失败', style: TextStyle(color: Colors.white70)),
+                ],
+              ),
+            );
+          },
+          loadingBuilder: (context, child, progress) {
+            if (progress == null) return child;
+            return const Center(child: CircularProgressIndicator(color: Colors.white));
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVideoControls() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.black54,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            icon: Icon(
+              _videoController!.value.isPlaying ? Icons.pause : Icons.play_arrow,
+              color: Colors.white,
+            ),
+            onPressed: () {
+              setState(() {
+                if (_videoController!.value.isPlaying) {
+                  _videoController!.pause();
+                } else {
+                  _videoController!.play();
+                }
+              });
+            },
+          ),
+          Expanded(
+            child: VideoProgressIndicator(
+              _videoController!,
+              allowScrubbing: true,
+              colors: const VideoProgressColors(
+                playedColor: Colors.white,
+                bufferedColor: Colors.white38,
+                backgroundColor: Colors.white24,
+              ),
+            ),
+          ),
+          Text(
+            '${_formatDuration(_videoController!.value.position)} / ${_formatDuration(_videoController!.value.duration)}',
+            style: const TextStyle(color: Colors.white, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatDuration(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$m:$s';
   }
 }
 

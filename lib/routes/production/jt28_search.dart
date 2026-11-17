@@ -1369,10 +1369,22 @@ class _FaultMediaListDialogState extends State<FaultMediaListDialog> {
   }
 
   void _handlePreviewMedia(Map<String, dynamic> media, int index) {
+    final downloadUrl = media['downloadUrl']?.toString() ??
+        media['dowanloadUrl']?.toString() ??
+        '';
+    final fileName = media['fileName']?.toString();
+    final isVideo = ZjcCommonUtils.isVideoMedia(
+      type: media['type'],
+      fileType: media['fileType'],
+      fileName: fileName,
+      downloadUrl: downloadUrl,
+    );
     Navigator.of(context).pop(); // 先关闭列表对话框
-    showDialog(
-      context: context,
-      builder: (BuildContext context) => ImagePreviewDialog(media: media),
+    ZjcCommonUtils.previewNetworkMedia(
+      context,
+      downloadUrl,
+      isVideo: isVideo,
+      fileName: fileName,
     );
   }
 
@@ -1464,8 +1476,15 @@ class _FaultMediaListDialogState extends State<FaultMediaListDialog> {
         itemCount: _mediaList.length,
         itemBuilder: (context, index) {
           final media = _mediaList[index];
-          final isVideo = media['type']?.toString().toLowerCase() == 'video' ||
-              media['downloadUrl']?.toString().toLowerCase().contains('.mp4') == true;
+          final fileName = media['fileName']?.toString();
+          final downloadUrl = media['downloadUrl']?.toString() ??
+              media['dowanloadUrl']?.toString();
+          final isVideo = ZjcCommonUtils.isVideoMedia(
+            type: media['type'],
+            fileType: media['fileType'],
+            fileName: fileName,
+            downloadUrl: downloadUrl,
+          );
           
           return ListTile(
             leading: Icon(

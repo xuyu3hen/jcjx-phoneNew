@@ -276,22 +276,14 @@ class _DispatchListState extends State<DispatchList> {
   //   );
   // }
 
-  // 照片查看
-  void showPicDialog(url) async {
-    SmartDialog.show(
-      builder: (context){
-        return SizedBox(
-          height: MediaQuery.of(context).size.height,
-          width: MediaQuery.of(context).size.width,
-          child: Image(
-            image: NetworkImage(
-              'http://10.102.72.103:8080/fileserver/FileOperation/previewImage?url=$url',
-              headers: {
-                'Authorization':Global.profile.data!.accessToken!,
-              }
-          ),)
-        );
-    });
+  // 媒体查看（统一支持图片/视频）
+  void showPicDialog(String url, {bool? isVideo, String? fileName}) {
+    ZjcCommonUtils.previewNetworkMedia(
+      context,
+      url,
+      isVideo: isVideo,
+      fileName: fileName,
+    );
   }
 
   Widget _repairDrawer(){

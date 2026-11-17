@@ -276,72 +276,23 @@ class _JtShowPageState extends State<JtWorkAssignTeam> {
     return r;
   }
 
-  // 添加图片预览方法
-  void _previewImage(Map<String, dynamic> photo) async {
-    Image? i = await getPreviewImage(photo);
-    // 实现图片预览逻辑
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 修正内容显示部分，添加错误处理和占位符
-              if (i != null)
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 300),
-                  child: i,
-                )
-              else if (photo['dowanloadUrl'] != null)
-                Image.network(
-                  photo['dowanloadUrl'],
-                  width: 200,
-                  height: 200,
-                  fit: BoxFit.contain,
-                  loadingBuilder: (BuildContext context, Widget child,
-                      ImageChunkEvent? loadingProgress) {
-                    if (loadingProgress == null) return child;
-                    return Center(
-                      child: CircularProgressIndicator(
-                        value: loadingProgress.expectedTotalBytes != null
-                            ? loadingProgress.cumulativeBytesLoaded /
-                                loadingProgress.expectedTotalBytes!
-                            : null,
-                      ),
-                    );
-                  },
-                  errorBuilder: (context, error, stackTrace) {
-                    return const Column(
-                      children: [
-                        Icon(Icons.broken_image, size: 50, color: Colors.grey),
-                        SizedBox(height: 10),
-                        Text('图片加载失败'),
-                      ],
-                    );
-                  },
-                )
-              else
-                const Column(
-                  children: [
-                    Icon(Icons.image, size: 50, color: Colors.grey),
-                    SizedBox(height: 10),
-                    Text('无图片可显示'),
-                  ],
-                ),
-              const SizedBox(height: 10),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.of(context).pop();
-              },
-              child: const Text('关闭'),
-            ),
-          ],
-        );
-      },
+  // 添加媒体预览方法（统一支持图片/视频）
+  void _previewImage(Map<String, dynamic> photo) {
+    final url = photo['downloadUrl']?.toString() ??
+        photo['dowanloadUrl']?.toString() ??
+        '';
+    final fileName = photo['fileName']?.toString();
+    final isVideo = ZjcCommonUtils.isVideoMedia(
+      type: photo['type'],
+      fileType: photo['fileType'],
+      fileName: fileName,
+      downloadUrl: url,
+    );
+    ZjcCommonUtils.previewNetworkMedia(
+      context,
+      url,
+      isVideo: isVideo,
+      fileName: fileName,
     );
   }
 

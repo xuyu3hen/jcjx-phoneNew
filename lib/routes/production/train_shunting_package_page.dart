@@ -751,6 +751,16 @@ class _TrainShuntingPlanListPageState extends State<TrainShuntingPlanListPage> {
     if (trimmed.isEmpty) {
       return const ColoredBox(color: Color(0xFFE0E0E0));
     }
+    final isVideo = ZjcCommonUtils.isVideoMedia(downloadUrl: trimmed);
+    if (isVideo) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Container(color: Colors.black87),
+          const Center(child: Icon(Icons.play_circle_fill, color: Colors.white70, size: 40)),
+        ],
+      );
+    }
     final f = _previewFutureByUrl.putIfAbsent(
       trimmed,
       () => ProductApi().previewImage(queryParametrs: {'url': trimmed}),
@@ -792,45 +802,13 @@ class _TrainShuntingPlanListPageState extends State<TrainShuntingPlanListPage> {
   Future<void> _previewRemoteUrl(String title, String url) async {
     final trimmed = url.trim();
     if (trimmed.isEmpty) return;
-    final nav = Navigator.of(context);
-    SmartDialog.showLoading(msg: '加载中...');
-    Image? image;
-    try {
-      image = await ProductApi().previewImage(queryParametrs: {'url': trimmed});
-    } catch (_) {}
-    if (!nav.mounted) {
-      SmartDialog.dismiss();
-      return;
-    }
-    SmartDialog.dismiss();
-    showDialog<void>(
-      context: nav.context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(title),
-          content: SizedBox(
-            width: 320,
-            height: 320,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: image ??
-                  Image.network(
-                    trimmed,
-                    fit: BoxFit.contain,
-                    errorBuilder: (context, error, stackTrace) {
-                      return const Center(child: Text('图片加载失败'));
-                    },
-                  ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('关闭'),
-            ),
-          ],
-        );
-      },
+    final isVideo = ZjcCommonUtils.isVideoMedia(downloadUrl: trimmed);
+    // 统一用 previewNetworkMedia，自动识别图片/视频
+    ZjcCommonUtils.previewNetworkMedia(
+      context,
+      trimmed,
+      isVideo: isVideo,
+      fileName: title,
     );
   }
 

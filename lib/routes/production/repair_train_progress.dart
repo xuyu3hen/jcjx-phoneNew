@@ -6801,15 +6801,57 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
       }
       final header = headerRows.first;
       final detailRows = <Map<String, dynamic>>[];
-      final details = header['detailList'];
-      if (details is List) {
-        for (final e in details) {
-          if (e is Map) {
-            final row = Map<String, dynamic>.from(e);
-            row['jt28DisplayText'] = _jt28Label(row);
-            detailRows.add(row);
+
+      // —— 从主表对象里尽量挖 detailList：覆盖可能的嵌套层级 ——
+      final tryExtractDetailList = (dynamic root) {
+        if (root == null) return <Map<String, dynamic>>[];
+        if (root is List) {
+          return root.whereType<Map<String, dynamic>>().toList();
+        }
+        if (root is Map<String, dynamic>) {
+          // 直接
+          final direct = root['detailList'];
+          if (direct is List) {
+            return direct.whereType<Map<String, dynamic>>().toList();
+          }
+          // 嵌套一层 data.data.detailList
+          final outer = root['data'];
+          final inner = outer is Map ? outer['data'] : null;
+          for (final level in [inner, outer, root]) {
+            if (level is Map) {
+              final d = level['detailList'];
+              if (d is List && d.isNotEmpty) {
+                return d.whereType<Map<String, dynamic>>().toList();
+              }
+            }
           }
         }
+        return <Map<String, dynamic>>[];
+      };
+
+      var rawDetails = tryExtractDetailList(header);
+      _logger.i('[故障处置单回填] 主表 detailList 条数=${rawDetails.length}');
+
+      // 如果主表里找不到 detailList，降级：用 trainEntryCode 查机统28故障明细
+      final trainEntryCode = _asText(header['trainEntryCode']);
+      if (rawDetails.isEmpty && trainEntryCode.isNotEmpty) {
+        _logger.i('[故障处置单回填] 主表无 detailList，降级用 trainEntryCode=$trainEntryCode 查故障明细');
+        try {
+          final dispatchRes = await ProductApi()
+              .queryRepairProcessFaultDetailsForManualDispatch(
+            queryParametrs: {'trainEntryCode': trainEntryCode},
+          );
+          rawDetails = tryExtractDetailList(dispatchRes);
+          _logger.i('[故障处置单回填] 降级查询到故障明细=${rawDetails.length}条');
+        } catch (e) {
+          _logger.w('[故障处置单回填] 降级查询故障明细失败: $e');
+        }
+      }
+
+      for (final e in rawDetails) {
+        final row = Map<String, dynamic>.from(e);
+        row['jt28DisplayText'] = _jt28Label(row);
+        detailRows.add(row);
       }
       // 重建两套输入控制器：阶段0建议施修方案（vjtWebSearch.repairScheme）、
       // 阶段1施修方案（maintenanceNotice）
@@ -10152,8 +10194,9 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
           maxLines: maxLines);
     }
 
-    // 表头
-    final headerRow = Row(mainAxisSize: MainAxisSize.min, children: [
+    // 表头（注意：外层不做 horizontal SingleChildScrollView 包裹，
+    // 因为 Row 里有 Expanded，无限宽度约束会导致 RenderFlex 崩溃）
+    final headerRow = Row(children: [
       headerCell('序号', width: 46),
       headerCell('故障现象', flex: 1.4),
       headerCell('施修方案', flex: 1.5),
@@ -10271,7 +10314,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                               color: deptSelName.isEmpty
                                   ? const Color(0xFFE2E8F0)
                                   : const Color(0xFFBFDBFE))),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      child: Row(children: [
                         Expanded(
                             child: Text(
                                 deptSelName.isEmpty ? '请选择' : deptSelName,
@@ -10311,7 +10354,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                               color: nodeSelName.isEmpty
                                   ? const Color(0xFFE2E8F0)
                                   : const Color(0xFFBFDBFE))),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      child: Row(children: [
                         Expanded(
                             child: Text(
                                 nodeSelName.isEmpty ? '请选择' : nodeSelName,
@@ -10370,9 +10413,7 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
       allRows.add(rowWidget);
     }
 
-    return SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(mainAxisSize: MainAxisSize.min, children: allRows));
+    return Column(children: allRows);
   }
 
   /// 统一表格中「完成节点」点击选择：先选工序节点（若未选），再选排程节点
@@ -11628,17 +11669,37 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                           ),
                         ),
                       )
-                    else
-                      // 统一表格：一行同时展示 序号/故障现象/施修方案/责任部门/完成节点
+                    else if (_isFillMode &&
+                        !_fillReadOnly &&
+                        _activeFillStage == 2) ...[
+                      // 阶段2：卡片式逐条编辑责任部门/工序节点/排程节点
+                      _sectionCard(
+                        accentColor: const Color(0xFF0891B2),
+                        title: '故障明细',
+                        titleIcon: Icons.build_circle_outlined,
+                        children: _buildStage2Cards(),
+                      ),
+                    ] else if ((_isFillMode && _fillReadOnly) ||
+                        (!_isFillMode && widget.noticeType == 22)) ...[
+                      // 回填只读 或 发布模式（noticeType=22）：完整 13 列横向表格（对齐 Web 施修明细）
+                      _sectionCard(
+                        accentColor: const Color(0xFF10B981),
+                        title: '施修明细',
+                        titleIcon: Icons.build_circle_outlined,
+                        children: [readOnlyFullTable()],
+                      ),
+                    ] else ...[
+                      // 阶段0/1填写模式：带展开折叠的表头+行（header/rows 已在上方定义）
                       _sectionCard(
                         accentColor: const Color(0xFF0891B2),
                         title: '故障明细',
                         titleIcon: Icons.build_circle_outlined,
                         children: [
-                          _buildUnifiedFaultTable(
-                              editable: _canEditFaultDetails),
+                          header,
+                          ...rows,
                         ],
                       ),
+                    ],
                     // 签收流程：只读详情展示完整表格（对齐 Web）；其余模式展示签收组+签收人编辑
                     if (_isFillMode && _fillReadOnly)
                       _buildShuntingNoticeFlowTable()

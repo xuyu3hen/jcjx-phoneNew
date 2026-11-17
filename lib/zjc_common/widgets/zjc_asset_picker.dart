@@ -63,13 +63,14 @@ class ZjcAssetPicker extends StatefulWidget {
 }
 
 class _ZjcAssetPickerState extends State<ZjcAssetPicker> {
-  late final Color _themeColor;
+  Color? _themeColor;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _themeColor =
-        KColors.dynamicColor(context, Theme.of(context).primaryColor, KColors.kThemeColor);
+    // 只初始化一次；didChangeDependencies 可能被多次调用
+    _themeColor ??= KColors.dynamicColor(
+        context, Theme.of(context).primaryColor, KColors.kThemeColor);
   }
 
   @override
