@@ -111,8 +111,9 @@ android {
     buildTypes {
         release {
             // 使用团队共享的 release 签名证书（不要改回 debug，否则换电脑打包签名就变了）
+            // 注意：minify/shrink 由 Flutter 插件统一设置（minifyEnabled=true、shrinkResources=true），
+            // 这里不要单独改 minifyEnabled，否则与 shrinkResources 冲突导致构建失败
             signingConfig signingConfigs.release
-            minifyEnabled false
         }
     }
 
