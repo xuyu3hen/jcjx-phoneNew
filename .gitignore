@@ -43,6 +43,10 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# Android 签名密码（keystore 文件 upload-keystore.jks 不忽略，要提交让所有电脑共享同一份）
+/android/key.properties
+/android/local.properties
+
 # Debug/diff scratch files
 diff.txt
 diff2.txt

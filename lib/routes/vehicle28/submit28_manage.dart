@@ -738,6 +738,7 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
                           title: '机型',
                           text: jcTypeListSelected['name'],
                           hintText: '请选择',
+                          space: 48,
                           clickCallBack: () {
                             if (jcTypeList.isEmpty) {
                               showToast('无机型可以选择');
@@ -771,6 +772,7 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
                           title: '车号',
                           text: trainNumSelected['trainNum'],
                           hintText: '请选择',
+                          space: 48,
                           clickCallBack: () {
                             if (trainNumCodeList.isEmpty) {
                               showToast('无车号可以选择');
@@ -938,10 +940,15 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
                             Expanded(
                               child: ChoiceChip(
                                 label: const Text('车间自修'),
+                                showCheckmark: false,
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                                 selected: dispatchMode == 0,
                                 selectedColor: const Color(0xFF16A34A),
                                 backgroundColor: Colors.white,
                                 labelStyle: TextStyle(
+                                  fontSize: 12,
                                   color: dispatchMode == 0 ? Colors.white : const Color(0xFF6B7280),
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -965,10 +972,15 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
                             Expanded(
                               child: ChoiceChip(
                                 label: const Text('安指派工'),
+                                showCheckmark: false,
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                                 selected: dispatchMode == 1,
                                 selectedColor: const Color(0xFF2563EB),
                                 backgroundColor: Colors.white,
                                 labelStyle: TextStyle(
+                                  fontSize: 12,
                                   color: dispatchMode == 1 ? Colors.white : const Color(0xFF6B7280),
                                   fontWeight: FontWeight.w600,
                                 ),

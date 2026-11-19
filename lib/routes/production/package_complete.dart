@@ -538,30 +538,39 @@ class _InspectionVertexOnePageState extends State<InspectionVertexOnePage> {
             ),
             const SizedBox(height: 16),
 
-            // 3. 作业区域标题（车外 + 第二工位）
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Text(
-                      currentPackagePoint['name']?.toString() ?? '',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
+            // 3. 作业项点卡片：名称过长时换行完整展示，「作业内容」按钮放卡片下方
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.grey.shade300),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    currentPackagePoint['name']?.toString() ?? '未知项点',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () =>
+                          _gotoSecondStation(taskInstructContentList),
+                      child: const Text(
+                        '作业内容',
+                        style: TextStyle(color: Colors.blue),
                       ),
                     ),
                   ),
-                ),
-                TextButton(
-                  onPressed: () => _gotoSecondStation(taskInstructContentList),
-                  child: const Text(
-                    '作业内容',
-                    style: TextStyle(color: Colors.blue),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
             // const SizedBox(height: 8),
 
@@ -789,6 +798,12 @@ class _InspectionVertexOnePageState extends State<InspectionVertexOnePage> {
                                 });
                               } else {
                                 debugPrint('已完成所有项');
+                                // 最后一项完成：给出一次轻量反馈，自动消失后返回列表
+                                await ZjcCommonUtils.showAllPointsCompleted(
+                                  context,
+                                  count: packagePoints.length,
+                                );
+                                if (!context.mounted) return;
                                 Navigator.pop(context, true);
                               }
                             }, // 当没有图片时禁用按钮

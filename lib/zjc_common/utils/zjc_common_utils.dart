@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:logger/logger.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 import 'package:video_thumbnail/video_thumbnail.dart' as vt;
@@ -30,11 +31,20 @@ class ZjcCommonUtils {
       return null;
     }
     // 相机权限
+    final bool cameraGrantedBefore = await Permission.camera.isGranted;
     final okCamera = await ZjcPermissionUtils.camera();
     if (!okCamera) return null;
     // 麦克风权限（录像用）
+    final bool micGrantedBefore = await Permission.microphone.isGranted;
     final okMic = await ZjcPermissionUtils.microphone();
     if (!okMic) return null;
+
+    // 首次授权时系统权限弹窗刚关闭，App 还没完全 resume 就创建相机会导致预览黑屏；
+    // 等页面恢复后再给系统相机一点启动时间（之后再打开时权限已授予，无需等待）
+    if (!cameraGrantedBefore || !micGrantedBefore) {
+      await _waitForAppResumed();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
 
     AssetEntity? entity;
     try {
@@ -69,6 +79,16 @@ class ZjcCommonUtils {
     };
   }
 
+  /// 等待 App 回到前台（权限弹窗关闭后 Activity 需要时间恢复），最多等 3 秒
+  static Future<void> _waitForAppResumed() async {
+    final binding = WidgetsBinding.instance;
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    while (binding.lifecycleState != AppLifecycleState.resumed &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  }
+
   /// 预览本地照片或视频（点击缩略图全屏预览）
   /// [file] 本地文件路径
   /// [isVideo] 是否为视频文件
@@ -96,6 +116,37 @@ class ZjcCommonUtils {
       ),
     );
   }
+  /// 作业项点全部完成后的轻量反馈
+  /// 自动消失、无需点击，只在最后一项完成时出现一次，避免打断现场作业
+  /// [count] 本次完成的项点数量
+  static Future<void> showAllPointsCompleted(
+    BuildContext context, {
+    required int count,
+  }) {
+    return showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierLabel: '全部项点已完成',
+      barrierColor: Colors.black.withOpacity(0.2),
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (_, __, ___) => _AllPointsCompletedTip(count: count),
+      transitionBuilder: (_, animation, __, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutBack,
+          reverseCurve: Curves.easeIn,
+        );
+        return FadeTransition(
+          opacity: animation,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.86, end: 1).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
   /// 获取随机整数（默认包含最大最小值）
   static int getRandomInt(int min, int max, {bool inclusiveMin = true, bool inclusiveMax = true}) {
     assert(min <= max, 'Min must be less than or equal to Max，Invalid arguments: min=$min, max=$max');
@@ -789,6 +840,100 @@ class _VideoCoverWidgetState extends State<VideoCoverWidget> {
           child: const Icon(Icons.video_library, size: 30, color: Colors.blue),
         );
       },
+    );
+  }
+}
+
+/// 全部项点完成提示（自动关闭，无需用户操作）
+class _AllPointsCompletedTip extends StatefulWidget {
+  final int count;
+  const _AllPointsCompletedTip({required this.count});
+
+  @override
+  State<_AllPointsCompletedTip> createState() => _AllPointsCompletedTipState();
+}
+
+class _AllPointsCompletedTipState extends State<_AllPointsCompletedTip> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    // 1.8 秒后自动关闭，不打断后续返回列表的操作
+    _timer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitle = widget.count > 0
+        ? '共完成 ${widget.count} 项，辛苦了！'
+        : '作业包已完成，辛苦了！';
+    return Center(
+      child: Material(
+        color: Colors.transparent,
+        child: Container(
+          width: 236,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 26),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.12),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 64,
+                height: 64,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFE7F7F0),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.check_rounded,
+                  color: Color(0xFF059669),
+                  size: 40,
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                '全部项点已完成',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF111827),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                subtitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: Color(0xFF6B7280),
+                  height: 1.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

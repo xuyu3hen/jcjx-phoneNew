@@ -98,7 +98,7 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
   bool isAssigned = false;
   String completeLabel = '车间派工';
   int completeStatus = 1;
-  // 派工方式编码：2 自检自修 / 3 车间派工
+  // 派工方式编码：1 安指派工（与管理版一致） / 2 自检自修 / 3 车间派工
   int dispatchMode = 3;
 
   Map<dynamic, dynamic> dynamciTypeSelected = {};
@@ -767,6 +767,7 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
                           title: '机型',
                           text: jcTypeListSelected['name'],
                           hintText: '请选择',
+                          space: 48,
                           clickCallBack: () {
                             if (jcTypeList.isEmpty) {
                               showToast('无机型可以选择');
@@ -799,6 +800,7 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
                           title: '车号',
                           text: trainNumSelected['trainNum'],
                           hintText: '请选择',
+                          space: 48,
                           clickCallBack: () {
                             if (trainNumCodeList.isEmpty) {
                               showToast('无车号可以选择');
@@ -921,10 +923,15 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
                             Expanded(
                               child: ChoiceChip(
                                 label: const Text('自检自修'),
+                                showCheckmark: false,
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                                 selected: dispatchMode == 2,
                                 selectedColor: const Color(0xFF16A34A),
                                 backgroundColor: Colors.white,
                                 labelStyle: TextStyle(
+                                  fontSize: 12,
                                   color: dispatchMode == 2 ? Colors.white : const Color(0xFF6B7280),
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -948,10 +955,15 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
                             Expanded(
                               child: ChoiceChip(
                                 label: const Text('车间派工'),
+                                showCheckmark: false,
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                                 selected: dispatchMode == 3,
                                 selectedColor: const Color(0xFF2563EB),
                                 backgroundColor: Colors.white,
                                 labelStyle: TextStyle(
+                                  fontSize: 12,
                                   color: dispatchMode == 3 ? Colors.white : const Color(0xFF6B7280),
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -967,6 +979,48 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
                                     completeStatus = 1;
                                     dispatchMode = 3;
                                     completeLabel = '车间派工';
+                                    workshop = null;
+                                    workshopId = null;
+                                    team = null;
+                                    teamCode = null;
+                                    repairMainNodeName = null;
+                                    repairMainNodeCode = null;
+                                    repairMainNodeList = [];
+                                    scheduleNodeName = null;
+                                    scheduleNodeCode = null;
+                                    scheduleNodeList = [];
+                                  });
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Text('安指派工'),
+                                showCheckmark: false,
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                selected: dispatchMode == 1,
+                                selectedColor: const Color(0xFF059669),
+                                backgroundColor: Colors.white,
+                                labelStyle: TextStyle(
+                                  fontSize: 12,
+                                  color: dispatchMode == 1 ? Colors.white : const Color(0xFF6B7280),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  side: BorderSide(
+                                    color: dispatchMode == 1 ? const Color(0xFF059669) : const Color(0xFFD1D5DB),
+                                  ),
+                                ),
+                                onSelected: (bool selected) {
+                                  if (!selected) return;
+                                  setState(() {
+                                    completeStatus = 1;
+                                    dispatchMode = 1;
+                                    completeLabel = '安指派工';
                                     workshop = null;
                                     workshopId = null;
                                     team = null;
@@ -1150,6 +1204,8 @@ class _Vehicle28FormState extends State<Vehicle28Form> {
               // 车间派工：传提报车间（parentId），team 由后端统一置空
               queryParameters['deptId'] =
                   Global.profile.permissions?.user.dept?.parentId;
+            } else if (dispatchMode == 1) {
+              // 安指派工：与管理版一致，不传 deptId，后端会置空
             }
             if (faultPics.isNotEmpty) {
               await JtApi().uploadMixJt(imagedata: faultPics).then(

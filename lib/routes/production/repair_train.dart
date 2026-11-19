@@ -1309,72 +1309,7 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
   }
 
   Widget _buildTrainInfo() {
-    final timeFormat = DateFormat('yyyy-MM-dd HH:mm:ss');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              '${widget.locoInfo?['typeName'] ?? ''} ${formatTrainNumWithEnds(widget.locoInfo?['trainNum'], extractEnds(widget.locoInfo))}',
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            Text(
-              widget.locoInfo != null &&
-                      widget.locoInfo!['arrivePlatformTime'] != null
-                  ? '入段:${timeFormat.format(DateTime.parse(widget.locoInfo!['arrivePlatformTime']))}'
-                  : '入段:',
-              style: const TextStyle(
-                fontSize: 14,
-                color: Colors.grey,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        // 每一项单独一行显示
-        _InfoItem(
-            label: '停留地点',
-            value: widget.locoInfo?['stopPlace'] != 'null-null'
-                ? (widget.locoInfo?['stopPlace'] ?? '无')
-                : '无'),
-        const SizedBox(height: 8),
-        _InfoItem(
-            label: '工序节点',
-            value: widget.locoInfo?['repairMainNodeName'] != ''
-                ? (widget.locoInfo?['repairMainNodeName'] ?? '无')
-                : '无'),
-        const SizedBox(height: 8),
-        _InfoItem(
-            label: '排程节点',
-            value: ((widget.locoInfo?['scheduleNodeName']?.toString().trim() ?? '') != '' ||
-                    (widget.locoInfo?['currentScheduleNodeName']?.toString().trim() ?? '') != '')
-                ? (widget.locoInfo?['scheduleNodeName']?.toString().trim() ??
-                    widget.locoInfo?['currentScheduleNodeName']?.toString().trim() ??
-                    '无')
-                : '无'),
-        const SizedBox(height: 8),
-        _InfoItem(
-            label: '工序转入时间',
-            value: widget.locoInfo != null &&
-                    widget.locoInfo!['mainNodeChangeTime'] != null
-                ? timeFormat.format(
-                    DateTime.parse(widget.locoInfo!['mainNodeChangeTime']))
-                : '无'),
-        const SizedBox(height: 8),
-        _InfoItem(
-            label: '工序转出时间',
-            value: widget.locoInfo != null &&
-                    widget.locoInfo!['theoreticEndTime'] != null
-                ? timeFormat.format(
-                    DateTime.parse(widget.locoInfo!['theoreticEndTime']))
-                : '无'),
-      ],
-    );
+    return LocoInfoCard(locoInfo: widget.locoInfo);
   }
 
   Widget _buildActionButtons() {
@@ -1440,33 +1375,134 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
   }
 }
 
-class _InfoItem extends StatelessWidget {
-  final String label;
-  final String value;
+/// 机车基本信息紧凑卡片（明细 / 作业包 / 项点 共用）
+/// 工序节点与排程节点放同一行，整体压缩高度，把空间留给更重要的作业包
+class LocoInfoCard extends StatelessWidget {
+  final Map<String, dynamic>? locoInfo;
+  const LocoInfoCard({super.key, required this.locoInfo});
 
-  const _InfoItem({required this.label, required this.value});
+  String _fmt(dynamic v) {
+    if (v == null) return '无';
+    try {
+      return DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.parse(v.toString()));
+    } catch (_) {
+      return '无';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 16.0),
-      child: RichText(
-        text: TextSpan(
-          children: [
-            TextSpan(
-              text: '$label ',
-              style: const TextStyle(
-                color: Colors.black,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            TextSpan(
-              text: value,
-              style: const TextStyle(color: Colors.black),
-            ),
-          ],
-        ),
+    final li = locoInfo;
+    final stopRaw = li?['stopPlace']?.toString() ?? '';
+    final stop = stopRaw != 'null-null' && stopRaw.trim().isNotEmpty
+        ? stopRaw
+        : '无';
+    final mainNode =
+        (li?['repairMainNodeName']?.toString().trim() ?? '').isNotEmpty
+            ? li!['repairMainNodeName'].toString()
+            : '无';
+    final schedA = li?['scheduleNodeName']?.toString().trim() ?? '';
+    final schedB = li?['currentScheduleNodeName']?.toString().trim() ?? '';
+    final schedNode =
+        (schedA.isNotEmpty || schedB.isNotEmpty) ? (schedA.isNotEmpty ? schedA : schedB) : '无';
+    final header =
+        '${li?['typeName'] ?? ''} ${formatTrainNumWithEnds(li?['trainNum'], extractEnds(li))}';
+    final arrive = li != null && li['arrivePlatformTime'] != null
+        ? '入段：${_fmt(li['arrivePlatformTime'])}'
+        : '入段：--';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.grey.shade300),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  header,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                arrive,
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // 工序节点 + 排程节点：同一行
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _pair('工序节点', mainNode)),
+              const SizedBox(width: 12),
+              Expanded(child: _pair('排程节点', schedNode)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _pair('停留地点', stop)),
+              const SizedBox(width: 12),
+              Expanded(child: _pair('工序转入', _fmt(li?['mainNodeChangeTime']))),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _pair('工序转出', _fmt(li?['theoreticEndTime']))),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pair(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: const TextStyle(
+            fontSize: 14,
+            color: Colors.black87,
+            fontWeight: FontWeight.w500,
+          ),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ],
     );
   }
 }
@@ -1668,6 +1704,23 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
   // 在状态类中添加变量
   List<Map<String, dynamic>> pendingUploadData = [];
   bool isUploading = false;
+
+  // 工序节点分组：code → name / sort
+  final Map<String, String> _nodeNameMap = {};
+  final Map<String, int> _nodeSortMap = {};
+  // 工序节点分组的展开状态；未设置时默认展开当前节点分组
+  final Map<String, bool> _nodeExpandedOverride = {};
+
+  // 作业包按机车缓存：再次进入同一机车时先展示缓存，再后台静默刷新
+  static final Map<String, List<Map<String, dynamic>>> _packageCache = {};
+  // 工序节点名称/排序按修程缓存：避免每次进入都重复请求
+  static final Map<String, Map<String, String>> _nodeNameCache = {};
+  static final Map<String, Map<String, int>> _nodeSortCache = {};
+  bool _isLoadingPackages = true;
+  bool _loadPackagesFailed = false;
+
+  String get _packageCacheKey =>
+      '${widget.locoInfo?['code']}_${Global.profile.permissions?.user.userId}';
 
 // 添加方法用于加载本地待上传数据
   Future<void> _loadPendingUploadData() async {
@@ -1980,33 +2033,127 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
   @override
   void initState() {
     super.initState();
+    // 命中缓存先立即展示，避免每次进入都白屏等待
+    final cached = _packageCache[_packageCacheKey];
+    if (cached != null && cached.isNotEmpty) {
+      Global.packageList = cached;
+      _isLoadingPackages = false;
+    } else {
+      // 没有本机车的缓存时先清空，避免短暂显示上一台机车的数据
+      Global.packageList = [];
+    }
     getWorkPackage();
     _loadPendingUploadData();
   }
 
-  void getWorkPackage() async {
+  Future<void> getWorkPackage() async {
     Map<String, dynamic> params = {
       'trainEntryCode': widget.locoInfo?['code'],
       'userId': Global.profile.permissions?.user.userId
     };
     logger.i(params);
-    var r = await ProductApi().getPersonalWorkPackage(queryParametrs: params);
-    if (mounted) {
-      setState(() {
-        Global.packageList = (r as List<dynamic>)
-            .map((item) => item is Map<String, dynamic>
-                ? item
-                : Map<String, dynamic>.from(item as Map))
-            .toList();
-        for (var item in Global.packageList) {
-          // int i = 0;
-          // item['taskCertainPackageList']
-          for (var v in item['taskCertainPackageList']) {
-            if (v['complete'] == 0) {}
-          }
+    // 工序节点与作业包互不依赖：并行请求，缩短首屏等待
+    final locoProcCode = (widget.locoInfo?['repairProcCode'] ??
+            widget.locoInfo?['repair_procode'] ??
+            widget.locoInfo?['procCode'])
+        ?.toString() ??
+        '';
+    final nodeFuture = _ensureMainNodes(locoProcCode);
+    try {
+      final r = await ProductApi().getPersonalWorkPackage(queryParametrs: params);
+      // 接口异常时可能返回非 List（错误对象），这里统一兜底，避免页面一直空着
+      final list = (r is List)
+          ? r
+              .map((item) => item is Map<String, dynamic>
+                  ? item
+                  : Map<String, dynamic>.from(item as Map))
+              .toList()
+          : <Map<String, dynamic>>[];
+      final itemNodeNames = <String, String>{};
+      for (final item in list) {
+        final code = (item['repairMainNodeCode'] ?? '').toString();
+        final name = (item['repairMainNodeName'] ?? '').toString();
+        if (code.isNotEmpty && name.isNotEmpty) {
+          itemNodeNames[code] = name;
         }
+      }
+      if (!mounted) return;
+      setState(() {
+        Global.packageList = list;
+        _nodeNameMap.addAll(itemNodeNames);
+        _isLoadingPackages = false;
+        _loadPackagesFailed = false;
+      });
+      if (list.isNotEmpty) {
+        _packageCache[_packageCacheKey] = list;
+      }
+      logger.i('[检修作业-作业包] 作业包=${list.length} 修程=$locoProcCode');
+    } catch (e) {
+      logger.e('[检修作业-作业包] 加载作业包失败: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoadingPackages = false;
+        _loadPackagesFailed = Global.packageList.isEmpty;
       });
     }
+    await nodeFuture;
+  }
+
+  /// 工序节点名称/排序：命中缓存则直接使用，否则按修程加载一次并缓存
+  Future<void> _ensureMainNodes(String procCode) async {
+    final cachedNames = _nodeNameCache[procCode];
+    if (cachedNames != null && cachedNames.isNotEmpty) {
+      _nodeNameMap.addAll(cachedNames);
+      final cachedSort = _nodeSortCache[procCode];
+      if (cachedSort != null) _nodeSortMap.addAll(cachedSort);
+      if (mounted) setState(() {});
+      return;
+    }
+    await _loadMainNodes(procCode);
+    _nodeNameCache[procCode] = Map<String, String>.from(_nodeNameMap);
+    _nodeSortCache[procCode] = Map<String, int>.from(_nodeSortMap);
+    if (mounted) setState(() {});
+  }
+
+  /// 加载工序节点列表，构建 code → name / sort 映射
+  Future<void> _loadMainNodes(String repairProcCode) async {
+    try {
+      await _fetchMainNodes(repairProcCode);
+      // 修程过滤后仍有节点没有中文名 → 再查一次全量，保证分组标题始终是中文名称
+      final missing = <String>{};
+      for (final item in Global.packageList) {
+        final code = (item['repairMainNodeCode'] ?? '').toString();
+        if (code.isEmpty) continue;
+        if ((_nodeNameMap[code] ?? '').trim().isEmpty) missing.add(code);
+      }
+      if (missing.isNotEmpty) {
+        logger.w('[检修作业-作业包] 缺少节点名称 $missing，改查全量工序节点');
+        await _fetchMainNodes('');
+      }
+      logger.i('[检修作业-作业包] 工序节点=${_nodeNameMap.length} 个: $_nodeNameMap');
+    } catch (e) {
+      logger.e('[检修作业-作业包] 加载工序节点失败: $e');
+    }
+  }
+
+  Future<void> _fetchMainNodes(String repairProcCode) async {
+    final query = <String, dynamic>{'pageNum': 0, 'pageSize': 0};
+    if (repairProcCode.isNotEmpty) query['repairProcCode'] = repairProcCode;
+    final r = await ProductApi().getRepairMainNodeAll(queryParametrs: query);
+    if (!mounted) return;
+    setState(() {
+      final rows = r.rows ?? const [];
+      for (int i = 0; i < rows.length; i++) {
+        final code = rows[i].code?.toString() ?? '';
+        if (code.isEmpty) continue;
+        _nodeSortMap[code] = rows[i].sort ?? i;
+        final name = rows[i].name?.toString() ?? '';
+        // 已有名称（来自作业包数据）时不覆盖
+        if (name.isNotEmpty && !_nodeNameMap.containsKey(code)) {
+          _nodeNameMap[code] = name;
+        }
+      }
+    });
   }
 
   @override
@@ -2040,12 +2187,8 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
             const SizedBox(height: 16),
             _buildPendingUploadSection(),
 
-            // 2. 作业项列表
-            ...Global.packageList.asMap().entries.map((entry) {
-              int index = entry.key;
-              Map<String, dynamic> task = entry.value;
-              return _buildTaskItem(task, index);
-            }).toList(),
+            // 2. 作业包按工序节点分组展示（可折叠）
+            ..._buildPackageContent(),
           ],
         ),
       ),
@@ -2054,72 +2197,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
 
   /// 构建机车基本信息区域
   Widget _buildTrainInfo() {
-    final timeFormat = DateFormat('yyyy-MM-dd HH:mm:ss');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              '${widget.locoInfo?['typeName'] ?? ''} ${formatTrainNumWithEnds(widget.locoInfo?['trainNum'], extractEnds(widget.locoInfo))}',
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            Text(
-              widget.locoInfo != null &&
-                      widget.locoInfo!['arrivePlatformTime'] != null
-                  ? '入段:${timeFormat.format(DateTime.parse(widget.locoInfo!['arrivePlatformTime']))}'
-                  : '入段:',
-              style: const TextStyle(
-                fontSize: 14,
-                color: Colors.grey,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        // 每一项单独一行显示
-        _InfoItem(
-            label: '停留地点',
-            value: widget.locoInfo?['stopPlace'] != 'null-null'
-                ? (widget.locoInfo?['stopPlace'] ?? '无')
-                : '无'),
-        const SizedBox(height: 8),
-        _InfoItem(
-            label: '工序节点',
-            value: widget.locoInfo?['repairMainNodeName'] != ''
-                ? (widget.locoInfo?['repairMainNodeName'] ?? '无')
-                : '无'),
-        const SizedBox(height: 8),
-        _InfoItem(
-            label: '排程节点',
-            value: ((widget.locoInfo?['scheduleNodeName']?.toString().trim() ?? '') != '' ||
-                    (widget.locoInfo?['currentScheduleNodeName']?.toString().trim() ?? '') != '')
-                ? (widget.locoInfo?['scheduleNodeName']?.toString().trim() ??
-                    widget.locoInfo?['currentScheduleNodeName']?.toString().trim() ??
-                    '无')
-                : '无'),
-        const SizedBox(height: 8),
-        _InfoItem(
-            label: '工序转入时间',
-            value: widget.locoInfo != null &&
-                    widget.locoInfo!['mainNodeChangeTime'] != null
-                ? timeFormat.format(
-                    DateTime.parse(widget.locoInfo!['mainNodeChangeTime']))
-                : '无'),
-        const SizedBox(height: 8),
-        _InfoItem(
-            label: '工序转出时间',
-            value: widget.locoInfo != null &&
-                    widget.locoInfo!['theoreticEndTime'] != null
-                ? timeFormat.format(
-                    DateTime.parse(widget.locoInfo!['theoreticEndTime']))
-                : '无'),
-      ],
-    );
+    return LocoInfoCard(locoInfo: widget.locoInfo);
   }
 
   /// 辅助方法：信息项（标签+值）
@@ -2143,6 +2221,195 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
           ),
         ),
       ],
+    );
+  }
+
+  /// 当前机车所属工序节点编码（locoInfo 未带编码时用名称兜底）
+  String get _currentNodeCode {
+    final code = (widget.locoInfo?['repairMainNodeCode'] ?? '').toString();
+    if (code.isNotEmpty) return code;
+    final name = (widget.locoInfo?['repairMainNodeName'] ?? '').toString();
+    if (name.isEmpty) return '';
+    for (final entry in _nodeNameMap.entries) {
+      if (entry.value == name) return entry.key;
+    }
+    return '';
+  }
+
+  bool _isCurrentNode(String nodeCode) {
+    final current = _currentNodeCode;
+    if (current.isNotEmpty) return nodeCode == current;
+    // 编码对不上时按名称匹配
+    final name = (widget.locoInfo?['repairMainNodeName'] ?? '').toString();
+    return name.isNotEmpty && (_nodeNameMap[nodeCode] ?? '') == name;
+  }
+
+  /// 作业包内容：加载中/加载失败给出明确反馈，避免白屏
+  List<Widget> _buildPackageContent() {
+    if (Global.packageList.isEmpty && _isLoadingPackages) {
+      return const [
+        Padding(
+          padding: EdgeInsets.symmetric(vertical: 48),
+          child: Center(
+            child: Column(
+              children: [
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2.5),
+                ),
+                SizedBox(height: 12),
+                Text('正在加载作业包...', style: TextStyle(color: Colors.grey)),
+              ],
+            ),
+          ),
+        ),
+      ];
+    }
+    if (Global.packageList.isEmpty && _loadPackagesFailed) {
+      return [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.grey.shade300),
+          ),
+          child: Column(
+            children: [
+              const Text('作业包加载失败，请检查网络后重试',
+                  style: TextStyle(color: Color(0xFF6B7280))),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: () {
+                  setState(() {
+                    _isLoadingPackages = true;
+                    _loadPackagesFailed = false;
+                  });
+                  getWorkPackage();
+                },
+                child: const Text('重新加载'),
+              ),
+            ],
+          ),
+        ),
+      ];
+    }
+    return _buildGroupedPackageList();
+  }
+
+  /// 按工序节点（repairMainNodeCode）分组，当前节点置顶，其余按节点 sort 排序
+  List<Widget> _buildGroupedPackageList() {
+    final Map<String, List<MapEntry<int, Map<String, dynamic>>>> grouped = {};
+    for (int i = 0; i < Global.packageList.length; i++) {
+      final item = Global.packageList[i];
+      final key = (item['repairMainNodeCode'] ?? '').toString();
+      grouped.putIfAbsent(key, () => []).add(MapEntry(i, item));
+    }
+
+    final keys = grouped.keys.toList()
+      ..sort((a, b) {
+        final ca = _isCurrentNode(a);
+        final cb = _isCurrentNode(b);
+        if (ca != cb) return ca ? -1 : 1;
+        final sa = _nodeSortMap[a] ?? 9999;
+        final sb = _nodeSortMap[b] ?? 9999;
+        if (sa != sb) return sa.compareTo(sb);
+        return (_nodeNameMap[a] ?? '').compareTo(_nodeNameMap[b] ?? '');
+      });
+
+    final widgets = <Widget>[];
+    for (final key in keys) {
+      final entries = grouped[key]!;
+      final isCurrent = _isCurrentNode(key);
+      // 默认展开当前节点分组（无法识别当前节点时展开第一组），其余收起
+      final expanded =
+          _nodeExpandedOverride[key] ?? (isCurrent || (key == keys.first && _currentNodeCode.isEmpty));
+      widgets.add(_buildGroupHeader(
+        key,
+        entries.length,
+        expanded: expanded,
+        isCurrent: isCurrent,
+      ));
+      if (expanded) {
+        for (final entry in entries) {
+          // 保留原下标，供项点页回写 Global.packageList
+          widgets.add(_buildTaskItem(entry.value, entry.key));
+        }
+      }
+    }
+    return widgets;
+  }
+
+  /// 工序节点分组标题（下拉/收起）
+  Widget _buildGroupHeader(
+    String nodeCode,
+    int count, {
+    required bool expanded,
+    required bool isCurrent,
+  }) {
+    final name = (_nodeNameMap[nodeCode] ?? '').trim();
+    // 始终展示中文名称：映射缺失时用当前机车自带的节点名称兜底，绝不展示编码
+    final currentName =
+        (widget.locoInfo?['repairMainNodeName'] ?? '').toString().trim();
+    final displayName = name.isNotEmpty
+        ? name
+        : (_isCurrentNode(nodeCode) && currentName.isNotEmpty
+            ? currentName
+            : '');
+    final title = displayName.isNotEmpty
+        ? displayName
+        : (nodeCode.isEmpty ? '未分组作业包' : '未知工序节点');
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        setState(() {
+          _nodeExpandedOverride[nodeCode] = !expanded;
+        });
+      },
+      child: Container(
+        margin: const EdgeInsets.only(top: 12, bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: isCurrent ? const Color(0xFFDBEAFE) : Colors.grey.shade100,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isCurrent
+                ? const Color(0xFF3B82F6).withOpacity(0.5)
+                : Colors.grey.shade300,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.account_tree_rounded,
+                size: 18,
+                color: isCurrent
+                    ? const Color(0xFF1E40AF)
+                    : Colors.grey.shade600),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                isCurrent ? '$title（当前） ($count)' : '$title ($count)',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: isCurrent
+                      ? const Color(0xFF1E40AF)
+                      : Colors.grey.shade800,
+                ),
+              ),
+            ),
+            Icon(
+              expanded ? Icons.expand_less : Icons.expand_more,
+              size: 20,
+              color: isCurrent
+                  ? const Color(0xFF1E40AF)
+                  : Colors.grey.shade600,
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2192,6 +2459,70 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                     color: Colors.blue,
                     minHeight: 8,
                   ),
+                  // 已完成：标识与查看按钮放在进度条下一行
+                  if (task['completeCount'] == task['total'] &&
+                      (task['total'] ?? 0) > 0) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.green.withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: Colors.green),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.check_circle,
+                                  size: 14, color: Colors.green),
+                              SizedBox(width: 4),
+                              Text(
+                                '已完成',
+                                style: TextStyle(
+                                  color: Colors.green,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          height: 30,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () async {
+                              logger.i(
+                                  '[检修作业-作业包] 点击查看: 机车=${widget.locoInfo?['typeName']} ${widget.locoInfo?['trainNum']} 入段码=${widget.locoInfo?['code']} 作业包=$task');
+                              await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => InspectionVertexPage(
+                                    locoInfo: widget.locoInfo,
+                                    packageInfo: task,
+                                    count: 0,
+                                    index: index,
+                                    readOnly: true,
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.visibility, size: 16),
+                            label: const Text('查看',
+                                style: TextStyle(fontSize: 13)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -2291,23 +2622,6 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                   foregroundColor: Colors.white, // 文字颜色设为白色
                 ),
                 child: const Text('分包'),
-              )
-            else if (task['completeCount'] == task['total'])
-              //展示已完成按钮
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.grey,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: const Text(
-                  '已完成',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
               ),
             const SizedBox(width: 12),
           ],
@@ -2324,13 +2638,16 @@ class InspectionVertexPage extends StatefulWidget {
   final int? index;
   //count代表完成的第几个
   final int count;
+  //只读查看模式：仅翻阅已完成的项点内容，不允许拍照/编辑/提交
+  final bool readOnly;
 
   const InspectionVertexPage(
       {super.key,
       required this.packageInfo,
       required this.locoInfo,
       required this.index,
-      required this.count});
+      required this.count,
+      this.readOnly = false});
 
   @override
   State<InspectionVertexPage> createState() => _InspectionVertexPageState();
@@ -2400,6 +2717,10 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
     }
     logger.i(packagePoints);
     _loadPendingUploadData();
+    // 只读查看已完成的作业包时，从后端补全各作业项已上传的图片/视频
+    if (widget.readOnly) {
+      _loadReviewFiles();
+    }
   }
 
   // 从本地存储加载待上传数据
@@ -2440,6 +2761,105 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
     }
   }
 
+  /// 只读查看：重新拉取作业项，补全 taskCertainContentFileList（已上传的图片/视频）
+  Future<void> _loadReviewFiles() async {
+    final packageCode = (widget.packageInfo?['packageCode'] ??
+            (packagePoints.isNotEmpty
+                ? packagePoints.first['packageCode']
+                : null) ??
+            widget.packageInfo?['code'] ??
+            '')
+        .toString();
+    if (packageCode.isEmpty) {
+      logger.w('[作业项查看] 缺少 packageCode，无法加载已上传文件');
+      return;
+    }
+    try {
+      final r = await ProductApi().getTaskCertainPackage(
+          queryParametrs: {
+            'packageCode': packageCode,
+            'pageSize': 0,
+            'pageNum': 0,
+          });
+      final rows = r is List ? r : const [];
+      if (rows.isNotEmpty && rows.first is Map) {
+        logger.i('[作业项查看] selectAll 字段: ${(rows.first as Map).keys.toList()}');
+      }
+      final fileMap = <String, List<dynamic>>{};
+      for (final row in rows) {
+        if (row is! Map) continue;
+        final code = (row['code'] ?? '').toString();
+        final files = row['taskCertainContentFileList'];
+        if (code.isNotEmpty && files is List && files.isNotEmpty) {
+          fileMap[code] = files;
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        for (final point in packagePoints) {
+          final code = (point['code'] ?? '').toString();
+          final files = fileMap[code];
+          if (files != null && files.isNotEmpty) {
+            point['taskCertainContentFileList'] = files;
+          }
+        }
+      });
+      logger.i('[作业项查看] 已加载文件作业项=${fileMap.length}/${packagePoints.length}');
+    } catch (e) {
+      logger.e('[作业项查看] 加载已上传文件失败: $e');
+    }
+  }
+
+  /// 只读查看：展示该项点已完成时上传的图片/视频，点击可翻阅
+  Widget _buildUploadedMediaArea() {
+    final raw = currentPackagePoint['taskCertainContentFileList'];
+    final media = raw is List
+        ? raw.whereType<Map<String, dynamic>>().toList()
+        : <Map<String, dynamic>>[];
+    if (media.isEmpty) {
+      return const Text('暂无采集内容', style: TextStyle(color: Colors.grey));
+    }
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        onPressed: () => PhotoPreviewDialog.show2(
+          context,
+          media,
+          title: '已采集内容（${media.length}）',
+        ),
+        icon: const Icon(Icons.photo_library_outlined, size: 18),
+        label: Text('查看已采集内容（${media.length}）'),
+      ),
+    );
+  }
+
+  /// 只读查看：切换上一项/下一项，重新构建当前项点的内容
+  void _selectIndex(int index) {
+    if (index < 0 || index >= packagePoints.length) return;
+    setState(() {
+      _currentIndex = index;
+      currentPackagePoint = packagePoints[index];
+      taskContentItemList = [];
+      taskInstructContentList = [];
+      if (currentPackagePoint['taskInstructContentList'] is List) {
+        taskInstructContentList =
+            (currentPackagePoint['taskInstructContentList'] as List)
+                .whereType<Map<String, dynamic>>()
+                .map((item) => item)
+                .toList();
+      }
+      for (final item in taskInstructContentList) {
+        if (item['taskContentItemList'] is List) {
+          taskContentItemList.addAll(
+              (item['taskContentItemList'] as List)
+                  .whereType<Map<String, dynamic>>()
+                  .map((item) => item)
+                  .toList());
+        }
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     int number = packagePoints.length;
@@ -2452,7 +2872,9 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
         title: const Text('检修作业-项点'),
         backgroundColor: Colors.white,
         actions: [
-          Container(
+          // 只读查看模式不提供上报入口
+          if (!widget.readOnly)
+            Container(
             margin: const EdgeInsets.only(right: 12, top: 8, bottom: 8),
             child: ElevatedButton.icon(
               onPressed: () {
@@ -2527,30 +2949,39 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
             ),
             const SizedBox(height: 16),
 
-            // 3. 作业区域标题（车外 + 第二工位）
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Text(
-                      currentPackagePoint['name']?.toString() ?? '未知项点',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
+            // 3. 作业项点卡片：名称过长时换行完整展示，「作业内容」按钮放卡片下方
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.grey.shade300),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    currentPackagePoint['name']?.toString() ?? '未知项点',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () =>
+                          _gotoSecondStation(taskInstructContentList),
+                      child: const Text(
+                        '作业内容',
+                        style: TextStyle(color: Colors.blue),
                       ),
                     ),
                   ),
-                ),
-                TextButton(
-                  onPressed: () => _gotoSecondStation(taskInstructContentList),
-                  child: const Text(
-                    '作业内容',
-                    style: TextStyle(color: Colors.blue),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
             // const SizedBox(height: 8),
 
@@ -2594,17 +3025,21 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                         ),
                       ),
                       const Spacer(),
-                      IconButton(
-                        onPressed: _pickMedia, // 拍照逻辑（可扩展）
-                        icon: const Icon(
-                          Icons.camera_alt,
-                          color: Colors.blue,
+                      // 只读查看模式不允许再拍照/录像
+                      if (!widget.readOnly)
+                        IconButton(
+                          onPressed: _pickMedia, // 拍照逻辑（可扩展）
+                          icon: const Icon(
+                            Icons.camera_alt,
+                            color: Colors.blue,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  if (_files.isNotEmpty)
+                  // 只读查看：展示该项点已完成时上传的媒体，可点击翻阅
+                  if (widget.readOnly) _buildUploadedMediaArea(),
+                  if (!widget.readOnly && _files.isNotEmpty)
                     Wrap(
                       spacing: 8,
                       children: _files.map((media) {
@@ -2735,18 +3170,23 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                             ],
                           ),
                         ),
-                        subtitle: TextField(
-                          decoration: const InputDecoration(
-                            hintText: '请输入实际数值',
-                            border: OutlineInputBorder(),
-                          ),
-                          keyboardType: TextInputType.number,
-                          onChanged: (value) {
-                            // 在这里处理输入值的变化
-                            // 你可以将值保存到 taskContentItemList[index] 的某个字段中
-                            taskContentItemList[index]['realValue'] = value;
-                          },
-                        ),
+                        subtitle: widget.readOnly
+                            ? Text(
+                                '实际值: ${taskContentItemList[index]['realValue'] ?? '—'}',
+                                style: const TextStyle(color: Colors.black87),
+                              )
+                            : TextField(
+                                decoration: const InputDecoration(
+                                  hintText: '请输入实际数值',
+                                  border: OutlineInputBorder(),
+                                ),
+                                keyboardType: TextInputType.number,
+                                onChanged: (value) {
+                                  // 在这里处理输入值的变化
+                                  // 你可以将值保存到 taskContentItemList[index] 的某个字段中
+                                  taskContentItemList[index]['realValue'] = value;
+                                },
+                              ),
                       );
                     }),
             const SizedBox(height: 20),
@@ -2755,6 +3195,30 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
               width: double.infinity,
               child: Column(
                 children: [
+                  // 只读查看：上一项 / 下一项 翻阅
+                  if (widget.readOnly)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _currentIndex > 0
+                                ? () => _selectIndex(_currentIndex - 1)
+                                : null,
+                            child: const Text('上一项'),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: _currentIndex < packagePoints.length - 1
+                                ? () => _selectIndex(_currentIndex + 1)
+                                : null,
+                            child: const Text('下一项'),
+                          ),
+                        ),
+                      ],
+                    )
+                  else
                   Row(
                     children: [
                       // 下一项/完成按钮
@@ -2825,6 +3289,12 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                                       });
                                     } else {
                                       debugPrint('已完成所有项');
+                                      // 最后一项完成：给出一次轻量反馈，自动消失后返回列表
+                                      await ZjcCommonUtils.showAllPointsCompleted(
+                                        context,
+                                        count: packagePoints.length,
+                                      );
+                                      if (!context.mounted) return;
                                       Navigator.pop(context, true);
                                     }
                                   }, // 当没有图片时禁用按钮
@@ -3157,72 +3627,7 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
   // ---------------------- 辅助方法：机车信息展示 ----------------------
   /// 构建机车基本信息区域
   Widget _buildTrainInfo() {
-    final timeFormat = DateFormat('yyyy-MM-dd HH:mm:ss');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              '${widget.locoInfo?['typeName'] ?? ''} ${formatTrainNumWithEnds(widget.locoInfo?['trainNum'], extractEnds(widget.locoInfo))}',
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            Text(
-              widget.locoInfo != null &&
-                      widget.locoInfo!['arrivePlatformTime'] != null
-                  ? '入段:${timeFormat.format(DateTime.parse(widget.locoInfo!['arrivePlatformTime']))}'
-                  : '入段:',
-              style: const TextStyle(
-                fontSize: 14,
-                color: Colors.grey,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        // 每一项单独一行显示
-        _InfoItem(
-            label: '停留地点',
-            value: widget.locoInfo?['stopPlace'] != 'null-null'
-                ? (widget.locoInfo?['stopPlace'] ?? '无')
-                : '无'),
-        const SizedBox(height: 8),
-        _InfoItem(
-            label: '工序节点',
-            value: widget.locoInfo?['repairMainNodeName'] != ''
-                ? (widget.locoInfo?['repairMainNodeName'] ?? '无')
-                : '无'),
-        const SizedBox(height: 8),
-        _InfoItem(
-            label: '排程节点',
-            value: ((widget.locoInfo?['scheduleNodeName']?.toString().trim() ?? '') != '' ||
-                    (widget.locoInfo?['currentScheduleNodeName']?.toString().trim() ?? '') != '')
-                ? (widget.locoInfo?['scheduleNodeName']?.toString().trim() ??
-                    widget.locoInfo?['currentScheduleNodeName']?.toString().trim() ??
-                    '无')
-                : '无'),
-        const SizedBox(height: 8),
-        _InfoItem(
-            label: '工序转入时间',
-            value: widget.locoInfo != null &&
-                    widget.locoInfo!['mainNodeChangeTime'] != null
-                ? timeFormat.format(
-                    DateTime.parse(widget.locoInfo!['mainNodeChangeTime']))
-                : '无'),
-        const SizedBox(height: 8),
-        _InfoItem(
-            label: '工序转出时间',
-            value: widget.locoInfo != null &&
-                    widget.locoInfo!['theoreticEndTime'] != null
-                ? timeFormat.format(
-                    DateTime.parse(widget.locoInfo!['theoreticEndTime']))
-                : '无'),
-      ],
-    );
+    return LocoInfoCard(locoInfo: widget.locoInfo);
   }
 
   Widget _buildInfoItem(String label, String value) {
