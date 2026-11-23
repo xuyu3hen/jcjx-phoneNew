@@ -84,6 +84,7 @@ class InspectionPackagePage extends StatefulWidget {
 
 class _InspectionPackagePageState extends State<InspectionPackagePage> {
   List<Map<String, dynamic>> packageListUse = [];
+  bool _isLoading = true;
   var logger = AppLogger.logger;
 
   @override
@@ -104,11 +105,27 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     if (mounted) {
       setState(() {
         //将List<dynamic>转换为List<Map<String, dynamic>>
-        packageListUse = (certainPackageList as List)
+        final rows = certainPackageList is List ? certainPackageList : const [];
+        packageListUse = rows
             .whereType<Map>()
             .map((item) => Map<String, dynamic>.from(item))
             .toList();
-        logger.i(packageListUse.length);
+        _isLoading = false;
+        logger.i('[分包] 作业项数=${packageListUse.length} 状态='
+            '${packageListUse.take(10).map((e) => "${e['code']}:${e['complete']}(${e['complete'].runtimeType})").toList()}');
+        // 打印未识别状态，便于排查线上“做完了但什么都不显示”
+        final unknown = packageListUse
+            .where((e) {
+              final flag = _completeFlag(e);
+              return !_isCompleted(e) && flag != '0' && flag != '6';
+            })
+            .map((e) =>
+                '${e['code']}(complete=${e['complete']}, completeTime=${e['completeTime']})')
+            .take(10)
+            .toList();
+        if (unknown.isNotEmpty) {
+          logger.w('[分包] 未识别状态作业项=$unknown');
+        }
       });
     }
   }
@@ -134,7 +151,9 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         backgroundColor: Colors.white,
         elevation: 1,
       ),
-      body: SingleChildScrollView(
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : SingleChildScrollView(
         // 支持滚动（防止内容溢出）
         padding: const EdgeInsets.all(16.0),
         child: Column(
@@ -238,6 +257,8 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
 
   // 构建单个作业项（如车内2、车底）
   Widget _buildTaskItem(Map<String, dynamic> task) {
+    final completeFlag = _completeFlag(task);
+    final isCompleted = _isCompleted(task);
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -281,11 +302,12 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
             const SizedBox(width: 12),
 
             // 开工按钮 - 仅在任务未完成时显示
-            if (task['complete'] == '0')
+            if (!isCompleted && completeFlag == '0')
               ElevatedButton(
                 onPressed: () async {
                   task['startTime'] = DateTime.now().toString();
-                  Map<String, dynamic> queryParametrs = task;
+                  Map<String, dynamic> queryParametrs =
+                      _buildStartWorkPayload(task);
                   await ProductApi().startCertainPackageWork(queryParametrs);
                   var result = await Navigator.push(
                     context,
@@ -310,7 +332,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                 child: const Text('开工'),
               ),
 
-            if (task['complete'] == '6')
+            if (!isCompleted && completeFlag == '6')
               ElevatedButton(
                 onPressed: () async {
                   // task['startTime'] = DateTime.now().toString();
@@ -338,21 +360,30 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                 ),
                 child: const Text('继续作业'),
               )
-            else if (task['complete'] == '1')
+            else if (isCompleted)
               //展示已完成
               Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: Colors.grey,
+                  color: Colors.green.withOpacity(0.12),
                   borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: Colors.green),
                 ),
-                child: const Text(
-                  '已完成',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_circle, size: 14, color: Colors.green),
+                    SizedBox(width: 4),
+                    Text(
+                      '已完成',
+                      style: TextStyle(
+                        color: Colors.green,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             const SizedBox(width: 12),
@@ -360,6 +391,45 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         ),
       ),
     );
+  }
+
+  /// 兼容后端 complete 返回字符串/数字/布尔的差异，统一成 '0'/'1'/'6'
+  String _completeFlag(Map<String, dynamic> task) {
+    final raw = task['complete'];
+    if (raw == null) return '';
+    if (raw is bool) return raw ? '1' : '0';
+    return raw.toString();
+  }
+
+  /// 是否已完成：1=旧版已完成，2=待互检，3=待专检，4=已完成，5=已放行，
+  /// 只要进入这几种状态都说明现场作业已做完；
+  /// 另外有完成时间也按已完成处理，避免线上已完成却什么都不显示
+  bool _isCompleted(Map<String, dynamic> task) {
+    final flag = _completeFlag(task);
+    if (flag == '1' ||
+        flag == '2' ||
+        flag == '3' ||
+        flag == '4' ||
+        flag == '5') {
+      return true;
+    }
+    final completeTime = (task['completeTime'] ?? '').toString().trim();
+    return completeTime.isNotEmpty && completeTime != 'null';
+  }
+
+  /// 开工接口只传必要字段：剔除作业项/作业内容/数据项等大集合
+  Map<String, dynamic> _buildStartWorkPayload(Map<String, dynamic> task) {
+    final payload = <String, dynamic>{};
+    final removed = <String>[];
+    task.forEach((key, value) {
+      if (value is List || value is Map) {
+        removed.add(key);
+        return;
+      }
+      payload[key] = value;
+    });
+    logger.i('[开工] 精简入参=${jsonEncode(payload)} 已剔除=$removed');
+    return payload;
   }
 }
 
@@ -469,6 +539,63 @@ class _InspectionVertexOnePageState extends State<InspectionVertexOnePage> {
     }
   }
 
+  /// 取当前项点的风险等级：优先项点自身，其次取作业内容里的
+  String _currentRiskLevel() {
+    final own = currentPackagePoint['riskLevel']?.toString().trim() ?? '';
+    if (own.isNotEmpty) return own;
+    for (final item in taskInstructContentList) {
+      final value = item['riskLevel']?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    return '';
+  }
+
+  /// 风险等级 A1~A3、B1~B3 必须拍照；C、D 无需拍照即可进入下一项
+  bool _needPhoto() {
+    final value = _currentRiskLevel().toUpperCase();
+    // 后端未返回等级时沿用原来必须采集的逻辑
+    if (value.isEmpty) return true;
+    if (value.startsWith('C') || value.startsWith('D')) return false;
+    return true;
+  }
+
+  /// 项点风险等级标签（A 高风险红 / B 中风险橙 / C 一般风险蓝）
+  Widget _buildRiskLevelBadge(String riskLevel) {
+    final value = riskLevel.trim();
+    Color bg;
+    Color fg;
+    final upper = value.toUpperCase();
+    if (upper.startsWith('A') || value.contains('高')) {
+      bg = const Color(0xFFFDECEC);
+      fg = const Color(0xFFD32F2F);
+    } else if (upper.startsWith('B') || value.contains('中')) {
+      bg = const Color(0xFFFFF3E0);
+      fg = const Color(0xFFEF6C00);
+    } else if (upper.startsWith('C') || value.contains('低')) {
+      bg = const Color(0xFFE8F1FE);
+      fg = const Color(0xFF1E6FD9);
+    } else {
+      bg = const Color(0xFFF2F2F2);
+      fg = const Color(0xFF616161);
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: fg.withOpacity(0.35)),
+      ),
+      child: Text(
+        '风险等级 $value',
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: fg,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     int number = packagePoints.length;
@@ -550,12 +677,23 @@ class _InspectionVertexOnePageState extends State<InspectionVertexOnePage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    currentPackagePoint['name']?.toString() ?? '未知项点',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          currentPackagePoint['name']?.toString() ?? '未知项点',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      if (_currentRiskLevel().isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        _buildRiskLevelBadge(_currentRiskLevel()),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 4),
                   Align(
@@ -607,11 +745,12 @@ class _InspectionVertexOnePageState extends State<InspectionVertexOnePage> {
                   // 标题行：必须采集 + 拍照按钮
                   Row(
                     children: [
-                      const Text(
-                        '必须采集',
+                      Text(
+                        _needPhoto() ? '必须采集' : '按需采集',
                         style: TextStyle(
-                          color: Colors.red,
+                          color: _needPhoto() ? Colors.red : Colors.grey[700],
                           fontWeight: FontWeight.bold,
+                          fontSize: 13,
                         ),
                       ),
                       const Spacer(),
@@ -782,7 +921,8 @@ class _InspectionVertexOnePageState extends State<InspectionVertexOnePage> {
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton(
-                      onPressed: _files.isEmpty
+                      // 风险等级 A/B 必须拍照才能进入下一项；C、D 可直接下一步
+                      onPressed: _needPhoto() && _files.isEmpty
                           ? null
                           : () async {
                               // 完成所有操作后返回成功结果
@@ -910,8 +1050,8 @@ class _InspectionVertexOnePageState extends State<InspectionVertexOnePage> {
   }
 
   void _gotoNextItem() {
-    // 检查是否上传了必须采集的图片
-    if (_files.isEmpty) {
+    // 风险等级 A/B 必须拍照；C、D 无需拍照
+    if (_needPhoto() && _files.isEmpty) {
       // 如果没有图片，显示提示信息并返回
       SmartDialog.showToast('请上传"必须采集"的照片');
       return;

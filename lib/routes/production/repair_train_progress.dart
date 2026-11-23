@@ -6977,6 +6977,19 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
         if (mainObj != null) 'main': mainObj,
         if (schedObj != null) 'sched': schedObj,
       };
+      // 完成排程节点：vjt.scheduleNodeCode/scheduleNodeName
+      var schedNodeCode = _pickFromItem(row, const ['scheduleNodeCode']);
+      var schedNodeName = _pickFromItem(row, const ['scheduleNodeName']);
+      // 后端会把完成排程节点默认初始化成来源节点（如"入段"），
+      // 这不是安指真正要填的完成节点，视为未填并清空，强制手动选择，
+      // 避免用户不留意直接发送导致完成节点被错填成"入段"
+      final originSchedName =
+          _pickFromItem(row, const ['originalScheduleNodeName']);
+      if (schedNodeName == '入段' ||
+          (originSchedName.isNotEmpty && schedNodeName == originSchedName)) {
+        schedNodeCode = '';
+        schedNodeName = '';
+      }
       _fillStage2Sel[i] = <String, String>{
         // 责任部门：vjt.deptId/deptName
         'deptCode': _pickFromItem(row, ['deptId']),
@@ -6984,9 +6997,8 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
         // 完成工序节点：vjt.mainProcessPoint(编码)/processMainNode(名称)
         'mainNodeCode': _pickFromItem(row, const ['mainProcessPoint']),
         'mainNodeName': _pickFromItem(row, const ['processMainNode']),
-        // 完成排程节点：vjt.scheduleNodeCode/scheduleNodeName
-        'schedNodeCode': _pickFromItem(row, const ['scheduleNodeCode']),
-        'schedNodeName': _pickFromItem(row, const ['scheduleNodeName']),
+        'schedNodeCode': schedNodeCode,
+        'schedNodeName': schedNodeName,
       };
     }
   }
@@ -9401,21 +9413,24 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
           return;
         }
       }
-      for (int i = 0; i < _jt28Options.length; i++) {
-        final sel = _fillStage2Sel[i];
-        if (sel == null) {
-          showToast('第${i + 1}行数据异常，请重新进入页面');
-          return;
-        }
-        if ((sel['deptCode'] ?? '').isEmpty ||
-            (sel['deptName'] ?? '').isEmpty) {
-          showToast('第${i + 1}行请选择责任部门');
-          return;
-        }
-        if ((sel['schedNodeCode'] ?? '').isEmpty ||
-            (sel['schedNodeName'] ?? '').isEmpty) {
-          showToast('第${i + 1}行请选择完成节点');
-          return;
+      // 责任部门/完成节点只在阶段2（安指）需要填写，阶段0/1不校验
+      if (_activeFillStage == 2) {
+        for (int i = 0; i < _jt28Options.length; i++) {
+          final sel = _fillStage2Sel[i];
+          if (sel == null) {
+            showToast('第${i + 1}行数据异常，请重新进入页面');
+            return;
+          }
+          if ((sel['deptCode'] ?? '').isEmpty ||
+              (sel['deptName'] ?? '').isEmpty) {
+            showToast('第${i + 1}行请选择责任部门');
+            return;
+          }
+          if ((sel['schedNodeCode'] ?? '').isEmpty ||
+              (sel['schedNodeName'] ?? '').isEmpty) {
+            showToast('第${i + 1}行请选择完成节点');
+            return;
+          }
         }
       }
       // 发送时必须选签收人
@@ -9440,11 +9455,14 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
             ? (_fillSchemeControllers[i]?.text.trim() ?? '')
             : (_fillPlanControllers[i]?.text.trim() ?? '');
         if (schemeText.isEmpty) missing.add('第${i + 1}行施修方案');
-        final sel = _fillStage2Sel[i];
-        if (sel != null) {
-          if ((sel['deptCode'] ?? '').isEmpty) missing.add('第${i + 1}行责任部门');
-          if ((sel['schedNodeCode'] ?? '').isEmpty)
-            missing.add('第${i + 1}行完成节点');
+        // 责任部门/完成节点只在阶段2（安指）需要填写
+        if (_activeFillStage == 2) {
+          final sel = _fillStage2Sel[i];
+          if (sel != null) {
+            if ((sel['deptCode'] ?? '').isEmpty) missing.add('第${i + 1}行责任部门');
+            if ((sel['schedNodeCode'] ?? '').isEmpty)
+              missing.add('第${i + 1}行完成节点');
+          }
         }
       }
       if (missing.isNotEmpty) {
@@ -9509,7 +9527,11 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('确认$actionLabel该故障处置单的施修方案/责任部门/完成节点？'),
+              Text(_activeFillStage == 2
+                  ? '确认$actionLabel该故障处置单的施修方案/责任部门/完成节点？'
+                  : _activeFillStage == 1
+                      ? '确认$actionLabel该故障处置单的施修方案？'
+                      : '确认$actionLabel该故障处置单的建议施修方案？'),
               if (send) ...[
                 const SizedBox(height: 12),
                 Text(

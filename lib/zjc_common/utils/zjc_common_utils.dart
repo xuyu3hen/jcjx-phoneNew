@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'package:dio/dio.dart' show Options, ResponseType;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:logger/logger.dart';
@@ -314,8 +315,10 @@ class ZjcCommonUtils {
     if (path == null || path.trim().isEmpty) return '';
     if (path.startsWith('http://') || path.startsWith('https://')) return path;
     final base = (F.appBaseURL).replaceAll(RegExp(r'/+$'), '');
+    // release 环境网关统一前缀（与 AppApi 请求拦截器保持一致），否则线上取文件会 404
+    final prefix = F.apiPrefix;
     final encoded = Uri.encodeComponent(path);
-    return '$base/fileserver/FileOperation/generalDownloadFile?url=$encoded';
+    return '$base$prefix/fileserver/FileOperation/generalDownloadFile?url=$encoded';
   }
 
   /// 获取统一的鉴权请求头（图片/视频网络请求都需要）
@@ -346,26 +349,50 @@ class ZjcCommonUtils {
     final fullUrl = buildFileServerUrl(url);
     final detectedIsVideo = isVideo ??
         isVideoMedia(downloadUrl: fullUrl, fileName: fileName);
+    _logger.i('[媒体预览] 原始地址=$url 完整地址=$fullUrl 是否视频=$detectedIsVideo');
 
     if (!context.mounted) return;
     return showDialog(
       context: context,
       builder: (ctx) => _NetworkMediaPreviewDialog(
         url: fullUrl,
+        path: url,
         isVideo: detectedIsVideo,
         fileName: fileName,
       ),
     );
+  }
+
+  /// 通过 dio 拉取图片字节：复用 release 环境的自签 CA 与网关前缀，
+  /// 避免 Image.network 在线上因证书/前缀问题加载不到图片
+  static Future<Uint8List?> loadImageBytes(String path) async {
+    try {
+      final r = await AppApi.dio.get(
+        '/fileserver/FileOperation/previewImage',
+        queryParameters: {'url': path},
+        options: Options(responseType: ResponseType.bytes),
+      );
+      final data = r.data;
+      if (data is Uint8List) return data;
+      if (data is List<int>) return Uint8List.fromList(data);
+      _logger.w('[媒体预览] 图片字节为空 url=$path 返回类型=${data.runtimeType}');
+    } catch (e) {
+      _logger.e('[媒体预览] 图片下载失败 url=$path error=$e');
+    }
+    return null;
   }
 }
 
 /// 网络图片/视频预览对话框（复用本地版 UI，只是数据源换成 URL + auth headers）
 class _NetworkMediaPreviewDialog extends StatefulWidget {
   final String url;
+  /// 后端返回的原始地址，用于通过 dio 下载（带上环境证书与网关前缀）
+  final String path;
   final bool isVideo;
   final String? fileName;
   const _NetworkMediaPreviewDialog({
     required this.url,
+    required this.path,
     required this.isVideo,
     this.fileName,
   });
@@ -379,11 +406,29 @@ class _NetworkMediaPreviewDialogState extends State<_NetworkMediaPreviewDialog> 
   VideoPlayerController? _videoController;
   bool _videoInitialized = false;
   bool _videoHasError = false;
+  Uint8List? _imageBytes;
+  bool _imageLoading = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.isVideo) _initVideo();
+    if (widget.isVideo) {
+      _initVideo();
+    } else {
+      _loadImage();
+    }
+  }
+
+  /// 图片优先走 dio 下载字节（线上 https 自签证书 + 网关前缀都能正确处理），
+  /// dio 失败时再退回 Image.network 直连完整地址
+  Future<void> _loadImage() async {
+    _imageLoading = true;
+    final bytes = await ZjcCommonUtils.loadImageBytes(widget.path);
+    if (!mounted) return;
+    setState(() {
+      _imageBytes = bytes;
+      _imageLoading = false;
+    });
   }
 
   void _onVideoChanged() {
@@ -482,6 +527,19 @@ class _NetworkMediaPreviewDialogState extends State<_NetworkMediaPreviewDialog> 
                 : 240,
             child: VideoPlayer(_videoController!),
           ),
+        ),
+      );
+    }
+    if (_imageLoading) {
+      return const Center(child: CircularProgressIndicator(color: Colors.white));
+    }
+    // dio 已拿到字节：直接展示，避免线上证书校验失败
+    if (_imageBytes != null) {
+      return Center(
+        child: InteractiveViewer(
+          minScale: 0.5,
+          maxScale: 4.0,
+          child: Image.memory(_imageBytes!, fit: BoxFit.contain),
         ),
       );
     }

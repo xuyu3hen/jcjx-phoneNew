@@ -1727,14 +1727,28 @@ class ProductApi extends AppApi {
   Future<dynamic> getWorkProgress(
       {Map<String, dynamic>? queryParametrs}) async {
     try {
-      log(queryParametrs.toString());
-      var r = await AppApi.dio.post(
-        '/tasks/taskInstructPackage/getRepairMainNodeProgress',
-        data: queryParametrs,
-      );
-      logger.i((r.data['data'])['data']);
-      return (r.data['data'])['data'];
-    } catch (e) {
+      final path = '/tasks/taskInstructPackage/getRepairMainNodeProgress';
+      final body = queryParametrs ?? const <String, dynamic>{};
+      logger.i('====== [范围作业进度接口] 开始 ======');
+      logger.i('[范围作业进度] HTTP=POST path=$path');
+      logger.i('[范围作业进度] baseURL=${AppApi.dio.options.baseUrl}');
+      logger.i('[范围作业进度] 请求参数(JSON)=${jsonEncode(body)}');
+      final sw = Stopwatch()..start();
+      final r = await AppApi.dio.post(path, data: body);
+      sw.stop();
+      logger.i('[范围作业进度] 耗时=${sw.elapsedMilliseconds}ms statusCode=${r.statusCode}');
+      logger.i('[范围作业进度] Dio原始响应=${jsonEncode(r.data)}');
+      dynamic parsed;
+      try {
+        parsed = (r.data['data'])['data'];
+      } catch (_) {
+        parsed = null;
+      }
+      logger.i('[范围作业进度] 解析后返回=${jsonEncode(parsed)}');
+      logger.i('====== [范围作业进度接口] 结束 ======');
+      return parsed ?? [];
+    } catch (e, stack) {
+      logger.e('[范围作业进度接口][ERR] $e', e, stack);
       _handleException(e);
       return [];
     }
@@ -1745,14 +1759,30 @@ class ProductApi extends AppApi {
   Future<dynamic> getPackageProgress(
       {Map<String, dynamic>? queryParametrs}) async {
     try {
-      log(queryParametrs.toString());
-      final r = await AppApi.dio.post(
-        '/tasks/taskInstructPackage/getPackageProgress',
-        data: queryParametrs,
-      );
-      logger.i((r.data['data'])['data']);
-      return (r.data['data'])['data'];
-    } catch (e) {
+      final path = '/tasks/taskInstructPackage/getPackageProgress';
+      final body = queryParametrs ?? const <String, dynamic>{};
+      logger.i('====== [班组作业进度接口] 开始 ======');
+      logger.i('[班组作业进度] HTTP=POST path=$path');
+      logger.i('[班组作业进度] baseURL=${AppApi.dio.options.baseUrl}');
+      logger.i('[班组作业进度] 请求参数(JSON)=${jsonEncode(body)}');
+      final sw = Stopwatch()..start();
+      final r = await AppApi.dio.post(path, data: body);
+      sw.stop();
+      logger.i('[班组作业进度] 耗时=${sw.elapsedMilliseconds}ms statusCode=${r.statusCode}');
+      logger.i('[班组作业进度] Dio原始响应类型=${r.data.runtimeType}');
+      logger.i('[班组作业进度] Dio原始响应=${jsonEncode(r.data)}');
+      dynamic parsed;
+      try {
+        parsed = (r.data['data'])['data'];
+      } catch (_) {
+        parsed = null;
+      }
+      logger.i('[班组作业进度] 解析后返回类型=${parsed?.runtimeType}');
+      logger.i('[班组作业进度] 解析后返回=${jsonEncode(parsed)}');
+      logger.i('====== [班组作业进度接口] 结束 ======');
+      return parsed ?? [];
+    } catch (e, stack) {
+      logger.e('[班组作业进度接口][ERR] $e', e, stack);
       _handleException(e);
       return [];
     }
@@ -2205,12 +2235,49 @@ class ProductApi extends AppApi {
         '/tasks/taskCertainPackage/selectAll',
         queryParameters: queryParametrs,
       );
-      logger.i(((r.data['data'])['data'])['rows']);
-      return ((r.data['data'])['data'])['rows'];
+      final rows = parseSelectAllRows(r.data);
+      if (rows == null) {
+        final dynamic data = r.data is Map ? r.data['data'] : null;
+        logger.w('[作业项查看][API] selectAll 未解析到数据，data类型=${data.runtimeType} '
+            'data字段=${data is Map ? data.keys.toList() : '-'}');
+        return RepairPlan();
+      }
+      logger.i('[作业项查看][API] selectAll 解析成功 '
+          '条数=${rows is List ? rows.length : rows.runtimeType}');
+      return rows;
     } catch (e) {
       _handleException(e);
       return RepairPlan();
     }
+  }
+
+  /// 线上排查用：返回 selectAll 的完整原始响应（不做解析，便于落盘分析）
+  Future<dynamic> getTaskCertainPackageRaw(
+      {Map<String, dynamic>? queryParametrs}) async {
+    final r = await AppApi.dio.get(
+      '/tasks/taskCertainPackage/selectAll',
+      queryParameters: queryParametrs,
+    );
+    return r.data;
+  }
+
+  /// 兼容不同环境后端的分页结构：data.data.rows / data.rows / data.records / data（List）
+  static dynamic parseSelectAllRows(dynamic responseData) {
+    final dynamic data =
+        responseData is Map ? responseData['data'] : responseData;
+    dynamic rows;
+    if (data is Map) {
+      final dynamic inner = data['data'];
+      if (inner is Map) {
+        rows = inner['rows'] ?? inner['records'] ?? inner['list'];
+      } else if (inner is List) {
+        rows = inner;
+      }
+      rows ??= data['rows'] ?? data['records'] ?? data['list'];
+    } else if (data is List) {
+      rows = data;
+    }
+    return rows;
   }
 
   // 获取作业包 tasks/taskInstructPackage/selectAll

@@ -16,6 +16,7 @@ class _FeatureEntry {
   final Icon icon;
   final String? route; // 命名路由
   final VoidCallback? onTap; // 自定义点击（优先级高于 route）
+  final bool alwaysShow; // 不受后台菜单权限过滤，固定展示
 
   const _FeatureEntry({
     required this.permTitle,
@@ -23,6 +24,7 @@ class _FeatureEntry {
     required this.icon,
     this.route,
     this.onTap,
+    this.alwaysShow = false,
   });
 }
 
@@ -337,12 +339,20 @@ class _NormalMainPageState extends State<NormalMainPage> {
         icon: Icon(Icons.assignment_outlined, color: Colors.blue[200]),
         route: 'afterSaleTempRepairRegister',
       ),
+      // 工位提报入口暂时隐藏，页面与路由（stationSubmit）保留，后续需要时恢复该 _FeatureEntry 即可
+      // _FeatureEntry(
+      //   permTitle: '工位提报',
+      //   title: '工位提报',
+      //   icon: Icon(Icons.place_outlined, color: Colors.blue[200]),
+      //   route: 'stationSubmit',
+      //   alwaysShow: true,
+      // ),
     ];
 
     // 先按权限过滤掉无权限项，剩下的是连续的；
     // 再统一每 3 个一行布局，后面的自动向前补齐，中间不会留空位
     final visibleWidgets = allFeatures
-        .where((f) => _canShowByRouterTitle(f.permTitle))
+        .where((f) => f.alwaysShow || _canShowByRouterTitle(f.permTitle))
         .map((f) => _buildFeatureItem(
               f.icon,
               f.onTap ??

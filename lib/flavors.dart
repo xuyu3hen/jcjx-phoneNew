@@ -43,6 +43,16 @@ class F {
     }
   }
 
+  /// 后端网关路径前缀：release 环境所有接口都要加 /jcjx-prod-api
+  static String get apiPrefix {
+    switch (appFlavor) {
+      case Flavor.env_release:
+        return '/jcjx-prod-api';
+      default:
+        return '';
+    }
+  }
+
   static String get appBaseURL {
     switch (appFlavor) {
       case Flavor.env_dev:

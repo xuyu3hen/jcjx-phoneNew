@@ -1557,12 +1557,17 @@ class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
         'workShop': false,
       };
       logger.i('======================================================');
+      final flavor = F.appFlavor?.name ?? '';
+      final fullUrl = '${F.appBaseURL}/jcjx-prod-api/tasks/taskInstructPackage/getPackageProgress';
       logger.i('[班组作业进度][API] POST /tasks/taskInstructPackage/getPackageProgress');
-      logger.i('[班组作业进度][API][入参] $body');
+      logger.i('[班组作业进度][API][环境=$flavor] 完整URL=$fullUrl');
+      logger.i('[班组作业进度][API][入参] ${jsonEncode(body)}');
       final sw = Stopwatch()..start();
       final r = await ProductApi().getPackageProgress(queryParametrs: body);
       sw.stop();
       logger.i('[班组作业进度][API] 耗时=${sw.elapsedMilliseconds}ms');
+      logger.i('[班组作业进度][API][原始返回类型]=${r.runtimeType}');
+      logger.i('[班组作业进度][API][原始返回]=${jsonEncode(r)}');
       if (!mounted) return;
       if (r is List) {
         final list = r.whereType<Map<String, dynamic>>().toList();
@@ -1575,10 +1580,11 @@ class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
         _cache[cacheKey] = _CachedPackages(list, DateTime.now());
         logger.i('[班组作业进度] 解析后作业包数=${list.length}（静默=$silent）');
       } else {
+        logger.w('[班组作业进度] 接口未返回 List，mounted=$mounted');
         if (mounted) setState(() => _isLoading = false);
       }
-    } catch (e) {
-      logger.e('[班组作业进度][ERR] $e');
+    } catch (e, stack) {
+      logger.e('[班组作业进度][ERR] $e', e, stack);
       if (mounted) setState(() => _isLoading = false);
     }
   }

@@ -87,7 +87,11 @@ class _MediaListDialog extends StatelessWidget {
                       media['remark']?.toString();
                   final downloadUrl = media['downloadUrl']?.toString() ??
                       media['dowanloadUrl']?.toString() ??
+                      media['url']?.toString() ??
                       '';
+                  if (downloadUrl.isEmpty) {
+                    AppLogger.logger.w('[媒体预览] 文件缺少下载地址: ${media.toString()}');
+                  }
                   final isVideo = ZjcCommonUtils.isVideoMedia(
                     type: media['type'],
                     fileType: media['fileType'],

@@ -103,8 +103,9 @@ static Future<void> init() async {
   // #region agent log
   _agentLog('app_api.dart:before disableCert', 'before disableCertificateVerification', {'dioAdapter': dio.httpClientAdapter.runtimeType.toString()}, 'H5');
   // #endregion
-  if (F.appFlavor == Flavor.env_release) {
-    const prefix = '/jcjx-prod-api';
+  final apiPrefix = F.apiPrefix;
+  if (apiPrefix.isNotEmpty) {
+    final prefix = apiPrefix;
     final addPrefix = InterceptorsWrapper(
       onRequest: (options, handler) {
         final p = options.path;

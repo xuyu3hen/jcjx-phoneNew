@@ -4,6 +4,7 @@ import 'package:jcjx_phone/routes/production/package_complete.dart';
 import 'package:jcjx_phone/routes/production/package_mutual.dart';
 import 'package:jcjx_phone/routes/production/package_special.dart';
 import 'package:jcjx_phone/routes/production/special_work.dart';
+import 'package:path_provider/path_provider.dart';
 import '../../index.dart';
 import 'mutual_work.dart';
 
@@ -1718,6 +1719,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
   static final Map<String, Map<String, int>> _nodeSortCache = {};
   bool _isLoadingPackages = true;
   bool _loadPackagesFailed = false;
+  int _packageLoadSeq = 0;
 
   String get _packageCacheKey =>
       '${widget.locoInfo?['code']}_${Global.profile.permissions?.user.userId}';
@@ -2047,6 +2049,8 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
   }
 
   Future<void> getWorkPackage() async {
+    // 请求序号：慢的旧请求返回时不再覆盖新数据，避免出现作业包“变少”
+    final seq = ++_packageLoadSeq;
     Map<String, dynamic> params = {
       'trainEntryCode': widget.locoInfo?['code'],
       'userId': Global.profile.permissions?.user.userId
@@ -2077,7 +2081,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
           itemNodeNames[code] = name;
         }
       }
-      if (!mounted) return;
+      if (!mounted || seq != _packageLoadSeq) return;
       setState(() {
         Global.packageList = list;
         _nodeNameMap.addAll(itemNodeNames);
@@ -2090,7 +2094,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
       logger.i('[检修作业-作业包] 作业包=${list.length} 修程=$locoProcCode');
     } catch (e) {
       logger.e('[检修作业-作业包] 加载作业包失败: $e');
-      if (!mounted) return;
+      if (!mounted || seq != _packageLoadSeq) return;
       setState(() {
         _isLoadingPackages = false;
         _loadPackagesFailed = Global.packageList.isEmpty;
@@ -2175,23 +2179,46 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         title: const Text('检修作业-作业包'),
         backgroundColor: Colors.white,
         elevation: 1,
+        actions: [
+          // 手动刷新：作业包数量异常或未加载全时可直接重拉
+          IconButton(
+            tooltip: '刷新',
+            icon: const Icon(Icons.refresh),
+            onPressed: () {
+              setState(() {
+                _isLoadingPackages = Global.packageList.isEmpty;
+                _loadPackagesFailed = false;
+              });
+              getWorkPackage();
+            },
+          ),
+        ],
       ),
-      body: SingleChildScrollView(
-        // 支持滚动（防止内容溢出）
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 1. 机车基本信息
-            _buildTrainInfo(),
-            const SizedBox(height: 16),
-            _buildPendingUploadSection(),
+      body: _buildLazyBody(),
+    );
+  }
 
-            // 2. 作业包按工序节点分组展示（可折叠）
-            ..._buildPackageContent(),
-          ],
+  /// 懒加载渲染：作业包较多时只构建可视区域内的卡片，
+  /// 避免整页一次性构建几十上百个卡片导致卡顿或灰屏
+  Widget _buildLazyBody() {
+    final rows = <Widget Function()>[
+      // 1. 机车基本信息
+      () => _buildTrainInfo(),
+      () => const SizedBox(height: 16),
+      () => _buildPendingUploadSection(),
+      // 2. 作业包按工序节点分组展示（可折叠）
+      ..._buildPackageContent(),
+    ];
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.all(16.0),
+          sliver: SliverList.builder(
+            itemCount: rows.length,
+            itemBuilder: (context, index) => rows[index](),
+          ),
         ),
-      ),
+      ],
     );
   }
 
@@ -2245,62 +2272,62 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
   }
 
   /// 作业包内容：加载中/加载失败给出明确反馈，避免白屏
-  List<Widget> _buildPackageContent() {
+  List<Widget Function()> _buildPackageContent() {
     if (Global.packageList.isEmpty && _isLoadingPackages) {
-      return const [
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: 48),
-          child: Center(
-            child: Column(
-              children: [
-                SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2.5),
+      return [
+        () => const Padding(
+              padding: EdgeInsets.symmetric(vertical: 48),
+              child: Center(
+                child: Column(
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    ),
+                    SizedBox(height: 12),
+                    Text('正在加载作业包...', style: TextStyle(color: Colors.grey)),
+                  ],
                 ),
-                SizedBox(height: 12),
-                Text('正在加载作业包...', style: TextStyle(color: Colors.grey)),
-              ],
+              ),
             ),
-          ),
-        ),
       ];
     }
     if (Global.packageList.isEmpty && _loadPackagesFailed) {
       return [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: Colors.grey.shade300),
-          ),
-          child: Column(
-            children: [
-              const Text('作业包加载失败，请检查网络后重试',
-                  style: TextStyle(color: Color(0xFF6B7280))),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                onPressed: () {
-                  setState(() {
-                    _isLoadingPackages = true;
-                    _loadPackagesFailed = false;
-                  });
-                  getWorkPackage();
-                },
-                child: const Text('重新加载'),
+        () => Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.grey.shade300),
               ),
-            ],
-          ),
-        ),
+              child: Column(
+                children: [
+                  const Text('作业包加载失败，请检查网络后重试',
+                      style: TextStyle(color: Color(0xFF6B7280))),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: () {
+                      setState(() {
+                        _isLoadingPackages = true;
+                        _loadPackagesFailed = false;
+                      });
+                      getWorkPackage();
+                    },
+                    child: const Text('重新加载'),
+                  ),
+                ],
+              ),
+            ),
       ];
     }
     return _buildGroupedPackageList();
   }
 
   /// 按工序节点（repairMainNodeCode）分组，当前节点置顶，其余按节点 sort 排序
-  List<Widget> _buildGroupedPackageList() {
+  List<Widget Function()> _buildGroupedPackageList() {
     final Map<String, List<MapEntry<int, Map<String, dynamic>>>> grouped = {};
     for (int i = 0; i < Global.packageList.length; i++) {
       final item = Global.packageList[i];
@@ -2319,27 +2346,68 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         return (_nodeNameMap[a] ?? '').compareTo(_nodeNameMap[b] ?? '');
       });
 
-    final widgets = <Widget>[];
+    final rows = <Widget Function()>[
+      () => _buildGroupToolbar(Global.packageList.length, keys),
+    ];
     for (final key in keys) {
       final entries = grouped[key]!;
       final isCurrent = _isCurrentNode(key);
-      // 默认展开当前节点分组（无法识别当前节点时展开第一组），其余收起
-      final expanded =
-          _nodeExpandedOverride[key] ?? (isCurrent || (key == keys.first && _currentNodeCode.isEmpty));
-      widgets.add(_buildGroupHeader(
-        key,
-        entries.length,
-        expanded: expanded,
-        isCurrent: isCurrent,
-      ));
+      // 默认全部展开，避免只看到当前节点分组以为作业包“变少”
+      final expanded = _nodeExpandedOverride[key] ?? true;
+      rows.add(() => _buildGroupHeader(
+            key,
+            entries.length,
+            expanded: expanded,
+            isCurrent: isCurrent,
+          ));
       if (expanded) {
         for (final entry in entries) {
           // 保留原下标，供项点页回写 Global.packageList
-          widgets.add(_buildTaskItem(entry.value, entry.key));
+          rows.add(() => _buildTaskItem(entry.value, entry.key));
         }
       }
     }
-    return widgets;
+    return rows;
+  }
+
+  /// 分组工具条：显示总数并提供全部展开/收起
+  Widget _buildGroupToolbar(int total, List<String> keys) {
+    final smallStyle =
+        TextStyle(fontSize: 12, color: Colors.grey.shade600);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        children: [
+          Text('共 $total 个作业包 · ${keys.length} 个工序节点',
+              style: smallStyle),
+          const Spacer(),
+          GestureDetector(
+            onTap: () => _setAllGroupsExpanded(true, keys),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Text('展开全部',
+                  style: smallStyle.copyWith(color: const Color(0xFF2563EB))),
+            ),
+          ),
+          GestureDetector(
+            onTap: () => _setAllGroupsExpanded(false, keys),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Text('收起全部',
+                  style: smallStyle.copyWith(color: const Color(0xFF2563EB))),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _setAllGroupsExpanded(bool expanded, List<String> keys) {
+    setState(() {
+      for (final key in keys) {
+        _nodeExpandedOverride[key] = expanded;
+      }
+    });
   }
 
   /// 工序节点分组标题（下拉/收起）
@@ -2413,10 +2481,34 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     );
   }
 
+  /// 开工接口只传必要字段：剔除作业包内嵌的作业项/作业内容/数据项等大集合
+  Map<String, dynamic> _buildStartWorkPayload(Map<String, dynamic> task) {
+    final payload = <String, dynamic>{};
+    final removed = <String>[];
+    task.forEach((key, value) {
+      if (value is List || value is Map) {
+        removed.add(key);
+        return;
+      }
+      payload[key] = value;
+    });
+    logger.i('[开工] 精简入参=${jsonEncode(payload)} 已剔除=$removed');
+    return payload;
+  }
+
+  /// 兼容后端返回字符串/数字/null 的数值字段
+  int _toInt(dynamic value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
+
   // 构建单个作业项（如车内2、车底）
   Widget _buildTaskItem(Map<String, dynamic> task, [int? index]) {
+    final total = _toInt(task['total']);
+    final completeCount = _toInt(task['completeCount']);
     final progress =
-        task['total'] == 0 ? 0.0 : task['completeCount'] / task['total'];
+        total > 0 ? (completeCount / total).clamp(0.0, 1.0).toDouble() : 0.0;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -2444,7 +2536,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    "${index != null ? '${index + 1}. ' : ''}${task['name']} ${task['completeCount']}/${task['total']}",
+                    "${index != null ? '${index + 1}. ' : ''}${task['name']} $completeCount/$total",
                     style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
@@ -2460,8 +2552,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                     minHeight: 8,
                   ),
                   // 已完成：标识与查看按钮放在进度条下一行
-                  if (task['completeCount'] == task['total'] &&
-                      (task['total'] ?? 0) > 0) ...[
+                  if (completeCount == total && total > 0) ...[
                     const SizedBox(height: 8),
                     Row(
                       children: [
@@ -2530,11 +2621,13 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
             const SizedBox(width: 12),
 
             // 开工按钮 - 仅在任务未完成时显示
-            if (task['completeCount'] == 0 && task['wholePackage'] == true)
+            if (completeCount == 0 && task['wholePackage'] == true)
               ElevatedButton(
                 onPressed: () async {
                   task['startTime'] = DateTime.now().toString();
-                  List<Map<String, dynamic>> queryParametrs = [task];
+                  List<Map<String, dynamic>> queryParametrs = [
+                    _buildStartWorkPayload(task)
+                  ];
                   ProductApi().startWork(queryParametrs);
                   var result = await Navigator.push(
                     context,
@@ -2559,8 +2652,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                 ),
                 child: const Text('开工'),
               )
-            else if (task['completeCount'] < task['total'] &&
-                task['wholePackage'] == true)
+            else if (completeCount < total && task['wholePackage'] == true)
               ElevatedButton(
                 onPressed: () async {
                   var result = await Navigator.push(
@@ -2569,7 +2661,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                       builder: (context) => InspectionVertexPage(
                         locoInfo: widget.locoInfo,
                         packageInfo: task,
-                        count: task['completeCount'],
+                        count: completeCount,
                         index: index,
                       ),
                     ),
@@ -2586,13 +2678,14 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                 ),
                 child: const Text('继续作业'),
               )
-            else if (task['completeCount'] < task['total'] &&
-                task['wholePackage'] == false)
+            else if (completeCount < total && task['wholePackage'] == false)
               ElevatedButton(
                 onPressed: () async {
                   task['startTime'] = DateTime.now().toString();
 
-                  List<Map<String, dynamic>> queryParametrs = [task];
+                  List<Map<String, dynamic>> queryParametrs = [
+                    _buildStartWorkPayload(task)
+                  ];
                   ProductApi().startWork(queryParametrs);
 
                   List<Map<String, dynamic>> taskList =
@@ -2761,6 +2854,46 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
     }
   }
 
+  /// 解析文件列表字段：兼容 List 与 JSON 字符串两种返回形式
+  List<dynamic> _parseFileList(dynamic value) {
+    dynamic list;
+    if (value is List) {
+      list = value;
+    } else if (value is String && value.trim().startsWith('[')) {
+      try {
+        list = jsonDecode(value);
+      } catch (_) {
+        return const [];
+      }
+    }
+    if (list is! List) return const [];
+    return list
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  /// 从作业项行中取已上传文件，兼容不同后端字段命名
+  List<dynamic> _extractFileList(Map row) {
+    const preferred = [
+      'taskCertainContentFileList',
+      'taskCertainFileList',
+      'fileList',
+      'files'
+    ];
+    for (final key in preferred) {
+      final files = _parseFileList(row[key]);
+      if (files.isNotEmpty) return files;
+    }
+    // 兜底：扫描所有名字里带 file 的字段
+    for (final entry in row.entries) {
+      if (!entry.key.toString().toLowerCase().contains('file')) continue;
+      final files = _parseFileList(entry.value);
+      if (files.isNotEmpty) return files;
+    }
+    return const [];
+  }
+
   /// 只读查看：重新拉取作业项，补全 taskCertainContentFileList（已上传的图片/视频）
   Future<void> _loadReviewFiles() async {
     final packageCode = (widget.packageInfo?['packageCode'] ??
@@ -2775,24 +2908,44 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
       return;
     }
     try {
-      final r = await ProductApi().getTaskCertainPackage(
-          queryParametrs: {
-            'packageCode': packageCode,
-            'pageSize': 0,
-            'pageNum': 0,
-          });
+      final params = <String, dynamic>{
+        'packageCode': packageCode,
+        'pageSize': 0,
+        'pageNum': 0,
+      };
+      logger.i('[作业项查看][API] GET /tasks/taskCertainPackage/selectAll '
+          '环境=${F.appFlavor?.name} baseURL=${F.appBaseURL} 参数=${jsonEncode(params)}');
+      final raw =
+          await ProductApi().getTaskCertainPackageRaw(queryParametrs: params);
+      // 把请求参数 + 原始返回落盘，便于线上排查“暂无采集内容”
+      await _dumpReviewApi(params: params, raw: raw);
+      final r = ProductApi.parseSelectAllRows(raw);
       final rows = r is List ? r : const [];
+      logger.i('[作业项查看][API] 返回类型=${r.runtimeType} 作业项数=${rows.length}');
       if (rows.isNotEmpty && rows.first is Map) {
-        logger.i('[作业项查看] selectAll 字段: ${(rows.first as Map).keys.toList()}');
+        logger.i('[作业项查看][API] 首条字段: ${(rows.first as Map).keys.toList()}');
       }
       final fileMap = <String, List<dynamic>>{};
       for (final row in rows) {
         if (row is! Map) continue;
-        final code = (row['code'] ?? '').toString();
-        final files = row['taskCertainContentFileList'];
-        if (code.isNotEmpty && files is List && files.isNotEmpty) {
+        final code =
+            (row['code'] ?? row['certainPackageCode'] ?? '').toString();
+        final files = _extractFileList(row);
+        if (files.isNotEmpty) {
+          logger.i('[作业项查看][API] code=$code 文件数=${files.length} '
+              '首条文件=${jsonEncode(files.first)}');
+        }
+        if (code.isNotEmpty && files.isNotEmpty) {
           fileMap[code] = files;
         }
+      }
+      if (rows.isNotEmpty && rows.first is Map) {
+        final firstRow = rows.first as Map;
+        final fileKeys = firstRow.entries
+            .where((e) => e.key.toString().toLowerCase().contains('file'))
+            .map((e) => '${e.key}(${e.value is List ? (e.value as List).length : e.value.runtimeType})')
+            .join(', ');
+        logger.i('[作业项查看][API] 首条作业项文件相关字段=[$fileKeys]');
       }
       if (!mounted) return;
       setState(() {
@@ -2804,9 +2957,82 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
           }
         }
       });
+      final unmatched = fileMap.keys
+          .where((code) =>
+              !packagePoints.any((p) => (p['code'] ?? '').toString() == code))
+          .toList();
+      if (unmatched.isNotEmpty) {
+        logger.w('[作业项查看][API] 有文件但页面上找不到对应项点 code=$unmatched');
+      }
+      final pageCodes = packagePoints
+          .map((p) => (p['code'] ?? '').toString())
+          .take(20)
+          .toList();
+      final rowCodes = rows
+          .whereType<Map>()
+          .map((r) => (r['code'] ?? r['certainPackageCode'] ?? '').toString())
+          .take(20)
+          .toList();
+      logger.i('[作业项查看][API] 对照 页面项点code=$pageCodes 返回行code=$rowCodes');
       logger.i('[作业项查看] 已加载文件作业项=${fileMap.length}/${packagePoints.length}');
+    } catch (e, stack) {
+      logger.e('[作业项查看] 加载已上传文件失败: $e', e, stack);
+    }
+  }
+
+  /// 把查看页 selectAll 的请求参数、原始返回与解析摘要写入文件，便于线上排查
+  Future<void> _dumpReviewApi({
+    required Map<String, dynamic> params,
+    required dynamic raw,
+  }) async {
+    try {
+      final rows = ProductApi.parseSelectAllRows(raw);
+      final rowList = rows is List ? rows : const [];
+      final summary = rowList.whereType<Map>().map((row) {
+        final files = _parseFileList(row['taskCertainContentFileList']);
+        return {
+          'code': row['code'],
+          'complete': row['complete'],
+          'fileCount': files.length,
+          'fileKeys': row.keys
+              .map((k) => k.toString())
+              .where((k) => k.toLowerCase().contains('file'))
+              .toList(),
+        };
+      }).toList();
+      final content = const JsonEncoder.withIndent('  ').convert({
+        'time': DateTime.now().toString(),
+        'env': F.appFlavor?.name,
+        'baseURL': F.appBaseURL,
+        'apiPrefix': F.apiPrefix,
+        'method': 'GET',
+        'url':
+            '${F.appBaseURL}${F.apiPrefix}/tasks/taskCertainPackage/selectAll',
+        'params': params,
+        'pagePointCodes':
+            packagePoints.map((p) => (p['code'] ?? '').toString()).toList(),
+        'pagePointsMedia': packagePoints.map((p) {
+          final media = p['taskCertainContentFileList'];
+          return {
+            'code': (p['code'] ?? '').toString(),
+            'mediaCount': media is List ? media.length : 0,
+            'mediaType': media.runtimeType.toString(),
+          };
+        }).toList(),
+        'rowCount': rowList.length,
+        'rowsSummary': summary,
+        'rawResponse': raw,
+      });
+      Directory? dir;
+      try {
+        dir = await getExternalStorageDirectory();
+      } catch (_) {}
+      dir ??= await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/review_select_all_debug.json');
+      await file.writeAsString(content);
+      logger.i('[作业项查看][API] 请求与原始返回已写入: ${file.path}');
     } catch (e) {
-      logger.e('[作业项查看] 加载已上传文件失败: $e');
+      logger.e('[作业项查看][API] 写排查文件失败: $e');
     }
   }
 
@@ -2858,6 +3084,63 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
         }
       }
     });
+  }
+
+  /// 取当前项点的风险等级：优先项点自身，其次取作业内容里的
+  String _currentRiskLevel() {
+    final own = currentPackagePoint['riskLevel']?.toString().trim() ?? '';
+    if (own.isNotEmpty) return own;
+    for (final item in taskInstructContentList) {
+      final value = item['riskLevel']?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    return '';
+  }
+
+  /// 风险等级 A1~A3、B1~B3 必须拍照；C、D 无需拍照即可进入下一项
+  bool _needPhoto() {
+    final value = _currentRiskLevel().toUpperCase();
+    // 后端未返回等级时沿用原来必须采集的逻辑
+    if (value.isEmpty) return true;
+    if (value.startsWith('C') || value.startsWith('D')) return false;
+    return true;
+  }
+
+  /// 项点风险等级标签（A 高风险红 / B 中风险橙 / C 一般风险蓝）
+  Widget _buildRiskLevelBadge(String riskLevel) {
+    final value = riskLevel.trim();
+    Color bg;
+    Color fg;
+    final upper = value.toUpperCase();
+    if (upper.startsWith('A') || value.contains('高')) {
+      bg = const Color(0xFFFDECEC);
+      fg = const Color(0xFFD32F2F);
+    } else if (upper.startsWith('B') || value.contains('中')) {
+      bg = const Color(0xFFFFF3E0);
+      fg = const Color(0xFFEF6C00);
+    } else if (upper.startsWith('C') || value.contains('低')) {
+      bg = const Color(0xFFE8F1FE);
+      fg = const Color(0xFF1E6FD9);
+    } else {
+      bg = const Color(0xFFF2F2F2);
+      fg = const Color(0xFF616161);
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: fg.withOpacity(0.35)),
+      ),
+      child: Text(
+        '风险等级 $value',
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: fg,
+        ),
+      ),
+    );
   }
 
   @override
@@ -2961,12 +3244,23 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    currentPackagePoint['name']?.toString() ?? '未知项点',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          currentPackagePoint['name']?.toString() ?? '未知项点',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      if (_currentRiskLevel().isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        _buildRiskLevelBadge(_currentRiskLevel()),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 4),
                   Align(
@@ -3017,11 +3311,12 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                 children: [
                   Row(
                     children: [
-                      const Text(
-                        '必须采集',
+                      Text(
+                        _needPhoto() ? '必须采集' : '按需采集',
                         style: TextStyle(
-                          color: Colors.red,
+                          color: _needPhoto() ? Colors.red : Colors.grey[700],
                           fontWeight: FontWeight.bold,
+                          fontSize: 13,
                         ),
                       ),
                       const Spacer(),
@@ -3226,8 +3521,8 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                         child: SizedBox(
                           width: double.infinity,
                           child: ElevatedButton(
-                            // 替换原有的 onPressed 方法中的代码
-                            onPressed: _files.isEmpty
+                            // 风险等级 A/B 必须拍照才能进入下一项；C、D 可直接下一步
+                            onPressed: _needPhoto() && _files.isEmpty
                                 ? null
                                 : () async {
                                     // ... existing code ...
@@ -3562,8 +3857,8 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
   }
 
   void _gotoNextItem() {
-    // 检查是否上传了必须采集的图片
-    if (_files.isEmpty) {
+    // 风险等级 A/B 必须拍照；C、D 无需拍照
+    if (_needPhoto() && _files.isEmpty) {
       // 如果没有图片，显示提示信息并返回
       SmartDialog.showToast('请上传"必须采集"的照片');
       return;
