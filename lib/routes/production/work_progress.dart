@@ -813,9 +813,9 @@ class _WorkProgressPageState extends State<WorkProgressPage> {
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: total == 0
-          ? null
-          : () {
+      onTap: () {
+              logger.i(
+                  '[作业进度] 点击 $label：total=$total complete=$complete kind=$kind');
               final trainInfo = widget.trainInfo ?? <String, dynamic>{};
               if (isJt28) {
                 Navigator.of(context).push(
@@ -906,11 +906,9 @@ class _WorkProgressPageState extends State<WorkProgressPage> {
                 ],
               ),
             ),
-            if (total > 0) ...[
-              const SizedBox(width: 8),
-              const Icon(Icons.chevron_right,
-                  size: 18, color: Color(0xFF94A3B8)),
-            ],
+            const SizedBox(width: 8),
+            const Icon(Icons.chevron_right,
+                size: 18, color: Color(0xFF94A3B8)),
           ],
         ),
       ),
@@ -1035,7 +1033,18 @@ class _RangeWorkProgressPageState extends State<_RangeWorkProgressPage> {
           await ProductApi().getDeptTreeByParentIdList(queryParametrs: params);
       logger.i('[范围作业进度][API:班组][完整JSON] $res');
       if (res is List && res.isNotEmpty) {
-        final children = res[0]['children'];
+        final root = res[0];
+        final children = root is Map
+            ? (root['children'] ??
+                root['childList'] ??
+                root['deptList'] ??
+                root['list'])
+            : null;
+        if (children is! List) {
+          logger.w(
+              '[范围作业进度] 未识别班组树结构，root类型=${root.runtimeType}'
+              '${root is Map ? ' 键=${root.keys.toList()}' : ''}');
+        }
         if (children is List && mounted) {
           setState(() {
             _teams
@@ -1342,6 +1351,8 @@ class _RangeWorkProgressPageState extends State<_RangeWorkProgressPage> {
     final specialDone = node.completeSpecialInspectionCount ?? 0;
 
     void onTapStage(String stageName) {
+      logger.i(
+          '[范围作业进度] 点击 班组=${dept.deptName}(${dept.deptId}) 节点=${node.repairMainNodeName} 阶段=$stageName');
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => _TeamWorkProgressPage(
@@ -1397,7 +1408,7 @@ class _RangeWorkProgressPageState extends State<_RangeWorkProgressPage> {
     final allDone = total > 0 && done == total;
     final clickable = onTap != null;
     return GestureDetector(
-      onTap: clickable && total > 0 ? onTap : null,
+      onTap: clickable ? onTap : null,
       child: Row(
         children: [
           SizedBox(
@@ -1423,21 +1434,27 @@ class _RangeWorkProgressPageState extends State<_RangeWorkProgressPage> {
           ),
           const SizedBox(width: 8),
           SizedBox(
-            width: 52,
+            width: 72,
             child: Row(
-              mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                Text(
-                  total == 0 ? '—' : '$done/$total',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: total == 0 ? const Color(0xFF94A3B8) : color,
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      total == 0 ? '—' : '$done/$total',
+                      textAlign: TextAlign.right,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: total == 0 ? const Color(0xFF94A3B8) : color,
+                      ),
+                    ),
                   ),
                 ),
-                if (clickable && total > 0)
+                if (clickable)
                   Icon(Icons.chevron_right, size: 16, color: color),
               ],
             ),
@@ -1558,7 +1575,7 @@ class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
       };
       logger.i('======================================================');
       final flavor = F.appFlavor?.name ?? '';
-      final fullUrl = '${F.appBaseURL}/jcjx-prod-api/tasks/taskInstructPackage/getPackageProgress';
+      final fullUrl = '${F.appBaseURL}${F.apiPrefix}/tasks/taskInstructPackage/getPackageProgress';
       logger.i('[班组作业进度][API] POST /tasks/taskInstructPackage/getPackageProgress');
       logger.i('[班组作业进度][API][环境=$flavor] 完整URL=$fullUrl');
       logger.i('[班组作业进度][API][入参] ${jsonEncode(body)}');
