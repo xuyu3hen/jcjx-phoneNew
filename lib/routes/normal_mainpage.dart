@@ -339,20 +339,24 @@ class _NormalMainPageState extends State<NormalMainPage> {
         icon: Icon(Icons.assignment_outlined, color: Colors.blue[200]),
         route: 'afterSaleTempRepairRegister',
       ),
-      // 工位提报入口暂时隐藏，页面与路由（stationSubmit）保留，后续需要时恢复该 _FeatureEntry 即可
-      // _FeatureEntry(
-      //   permTitle: '工位提报',
-      //   title: '工位提报',
-      //   icon: Icon(Icons.place_outlined, color: Colors.blue[200]),
-      //   route: 'stationSubmit',
-      //   alwaysShow: true,
-      // ),
+      _FeatureEntry(
+        permTitle: '工位提报',
+        title: '工位提报',
+        icon: Icon(Icons.place_outlined, color: Colors.blue[200]),
+        route: 'stationSubmit',
+      ),
     ];
 
     // 先按权限过滤掉无权限项，剩下的是连续的；
     // 再统一每 3 个一行布局，后面的自动向前补齐，中间不会留空位
     final visibleWidgets = allFeatures
-        .where((f) => f.alwaysShow || _canShowByRouterTitle(f.permTitle))
+        .where(
+          (f) =>
+              f.alwaysShow ||
+              _canShowByRouterTitle(f.permTitle) ||
+              (f.route == 'stationSubmit' &&
+                  _canShowByRouterTitle('工位缺失登记')),
+        )
         .map((f) => _buildFeatureItem(
               f.icon,
               f.onTap ??

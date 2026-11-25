@@ -8,9 +8,30 @@ import '../index.dart';
 import '../models/prework/package_user.dart';
 import '../models/progress.dart';
 
+/// 兼容不同环境的响应结构，提取列表数据。
+/// 支持：直接返回 List、{data: List}、{data: {data|records|list|rows: List}}、
+/// {records|list|rows: List}。线上网关与线下后端结构不一致时避免解析成 null。
+dynamic _extractListPayload(dynamic payload) {
+  if (payload is List) return payload;
+  if (payload is! Map) return null;
+  for (final key in const ['data', 'records', 'list', 'rows']) {
+    final value = payload[key];
+    if (value is List) return value;
+    if (value is Map) {
+      for (final innerKey in const ['data', 'records', 'list', 'rows']) {
+        final inner = value[innerKey];
+        if (inner is List) return inner;
+      }
+    }
+  }
+  return null;
+}
+
 class ProductApi extends AppApi {
   // 创建 Logger 实例
   var logger = Logger(
+    // release 构建同样输出日志，否则线上问题无任何日志可查
+    filter: ProductionFilter(),
     printer: PrettyPrinter(), // 漂亮的日志格式化
   );
 
@@ -67,7 +88,7 @@ class ProductApi extends AppApi {
             errorMessage = '权限不足，无法访问该资源';
           } else if (e.response?.statusCode == 404) {
             errorMessage = '请求的资源不存在，请检查请求地址';
-          } else if (e.response!.statusCode! >= 500) {
+          } else if ((e.response?.statusCode ?? 0) >= 500) {
             errorMessage = '服务器内部错误，请稍后重试';
           } else {
             errorMessage = '服务器返回错误，状态码: ${e.response?.statusCode}';
@@ -1737,13 +1758,15 @@ class ProductApi extends AppApi {
       final r = await AppApi.dio.post(path, data: body);
       sw.stop();
       logger.i('[范围作业进度] 耗时=${sw.elapsedMilliseconds}ms statusCode=${r.statusCode}');
+      logger.i('[范围作业进度] 实际URL=${r.requestOptions.uri}');
       logger.i('[范围作业进度] Dio原始响应=${jsonEncode(r.data)}');
-      dynamic parsed;
-      try {
-        parsed = (r.data['data'])['data'];
-      } catch (_) {
-        parsed = null;
+      final parsed = _extractListPayload(r.data);
+      if (parsed == null) {
+        logger.w(
+            '[范围作业进度] 未解析出列表，响应顶层类型=${r.data.runtimeType}'
+            '${r.data is Map ? ' 键=${(r.data as Map).keys.toList()}' : ''}');
       }
+      logger.i('[范围作业进度] 解析后返回类型=${parsed?.runtimeType}');
       logger.i('[范围作业进度] 解析后返回=${jsonEncode(parsed)}');
       logger.i('====== [范围作业进度接口] 结束 ======');
       return parsed ?? [];
@@ -1769,13 +1792,14 @@ class ProductApi extends AppApi {
       final r = await AppApi.dio.post(path, data: body);
       sw.stop();
       logger.i('[班组作业进度] 耗时=${sw.elapsedMilliseconds}ms statusCode=${r.statusCode}');
+      logger.i('[班组作业进度] 实际URL=${r.requestOptions.uri}');
       logger.i('[班组作业进度] Dio原始响应类型=${r.data.runtimeType}');
       logger.i('[班组作业进度] Dio原始响应=${jsonEncode(r.data)}');
-      dynamic parsed;
-      try {
-        parsed = (r.data['data'])['data'];
-      } catch (_) {
-        parsed = null;
+      final parsed = _extractListPayload(r.data);
+      if (parsed == null) {
+        logger.w(
+            '[班组作业进度] 未解析出列表，响应顶层类型=${r.data.runtimeType}'
+            '${r.data is Map ? ' 键=${(r.data as Map).keys.toList()}' : ''}');
       }
       logger.i('[班组作业进度] 解析后返回类型=${parsed?.runtimeType}');
       logger.i('[班组作业进度] 解析后返回=${jsonEncode(parsed)}');
@@ -2219,11 +2243,186 @@ class ProductApi extends AppApi {
         '/tasks/taskInstructPackage/getIndividualTaskPackage',
         queryParameters: queryParametrs,
       );
-      logger.i((r.data['data'])['data']);
-      return (r.data['data'])['data'];
+      final dynamic body = r.data is Map ? r.data['data'] : null;
+      final dynamic list = body is Map ? body['data'] : body;
+      logger.i(list);
+      return list is List ? list : <dynamic>[];
     } catch (e) {
       _handleException(e);
-      return WorkPackageList(data: []);
+      return <dynamic>[];
+    }
+  }
+
+  // ===== 工位缺失台账（手持机） =====
+  List<Map<String, dynamic>> _asListOfMaps(dynamic raw) {
+    dynamic v = raw;
+    for (var i = 0; i < 3; i++) {
+      if (v is Map) {
+        final next = v['data'] ?? v['rows'] ?? v['list'];
+        if (next == null) break;
+        v = next;
+      } else {
+        break;
+      }
+    }
+    if (v is List) {
+      return v
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const <Map<String, dynamic>>[];
+  }
+
+  /// 工位卡片列表
+  Future<List<Map<String, dynamic>>> getWorkstationMissingWorkstations({
+    int? deptId,
+    String? keyword,
+    bool onlyMissing = false,
+  }) async {
+    try {
+      final r = await AppApi.dio.get(
+        '/subparts/workstationMissingApp/workstation/list',
+        queryParameters: {
+          if (deptId != null) 'deptId': deptId,
+          if (keyword != null && keyword.trim().isNotEmpty)
+            'keyword': keyword.trim(),
+          if (onlyMissing) 'onlyMissing': true,
+        },
+      );
+      return _asListOfMaps(r.data);
+    } catch (e) {
+      _handleException(e);
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  /// 某工位下的缺失台账与作业内容
+  Future<List<Map<String, dynamic>>> getWorkstationMissingLedgers({
+    required String workstationCode,
+    int? ledgerStatus,
+    String? typeCode,
+    String? repairProcCode,
+  }) async {
+    try {
+      final r = await AppApi.dio.get(
+        '/subparts/workstationMissingApp/ledger/list',
+        queryParameters: {
+          'workstationCode': workstationCode,
+          if (ledgerStatus != null) 'ledgerStatus': ledgerStatus,
+          if (typeCode != null && typeCode.isNotEmpty) 'typeCode': typeCode,
+          if (repairProcCode != null && repairProcCode.isNotEmpty)
+            'repairProcCode': repairProcCode,
+        },
+      );
+      return _asListOfMaps(r.data);
+    } catch (e) {
+      _handleException(e);
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  /// 该工位已配置的作业内容（提报查重参照）
+  Future<List<Map<String, dynamic>>> getWorkstationMissingConfigured({
+    required String workstationCode,
+    String? typeCode,
+    String? repairProcCode,
+  }) async {
+    try {
+      final r = await AppApi.dio.get(
+        '/subparts/workstationMissingApp/configured/list',
+        queryParameters: {
+          'workstationCode': workstationCode,
+          if (typeCode != null && typeCode.isNotEmpty) 'typeCode': typeCode,
+          if (repairProcCode != null && repairProcCode.isNotEmpty)
+            'repairProcCode': repairProcCode,
+        },
+      );
+      return _asListOfMaps(r.data);
+    } catch (e) {
+      _handleException(e);
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  /// 作业类型下拉
+  Future<List<Map<String, dynamic>>> getWorkstationMissingItemTypes({
+    int? category,
+  }) async {
+    try {
+      final r = await AppApi.dio.get(
+        '/subparts/workstationMissingApp/itemType/list',
+        queryParameters: {
+          if (category != null) 'category': category,
+        },
+      );
+      return _asListOfMaps(r.data);
+    } catch (e) {
+      _handleException(e);
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  /// 提报工位缺失（新建台账）；业务异常抛出带后端中文提示的 Exception
+  Future<Map<String, dynamic>> submitWorkstationMissingReport(
+    Map<String, dynamic> data,
+  ) async {
+    final r = await AppApi.dio.post(
+      '/subparts/workstationMissingApp/report/submit',
+      data: data,
+    );
+    final body = r.data;
+    if (body is Map) {
+      final code = body['code'];
+      final ok = code == null || code == 200 || code.toString() == '200';
+      if (!ok) {
+        final msg = (body['message'] ?? body['msg'] ?? '提报失败').toString();
+        throw Exception(msg);
+      }
+      final d = body['data'];
+      final inner = (d is Map && d['data'] is Map) ? d['data'] : d;
+      if (inner is Map) {
+        return Map<String, dynamic>.from(inner);
+      }
+    }
+    return <String, dynamic>{};
+  }
+
+  /// 现场照片上传，返回 MinIO 对象路径
+  Future<String?> uploadWorkstationMissingImage(XFile file) async {
+    try {
+      final fileName = file.name.isNotEmpty
+          ? file.name
+          : file.path.split(RegExp(r'[\\/]+')).last;
+      final bytes = await file.readAsBytes();
+      final formData = FormData.fromMap({
+        'file': MultipartFile.fromBytes(bytes, filename: fileName),
+      });
+      final r = await AppApi.dio.post(
+        '/fileserver/FileOperation/generalUploadFile',
+        queryParameters: {'folderName': 'workstationMissingLedger'},
+        data: formData,
+      );
+      final body = r.data;
+      if (body is String) {
+        final s = body.trim();
+        return s.isEmpty ? null : s;
+      }
+      if (body is Map) {
+        final d = body['data'];
+        if (d is String) return d.trim().isEmpty ? null : d.trim();
+        if (d is Map) {
+          final v = d['url'] ?? d['path'] ?? d['fileName'] ?? d['data'];
+          if (v is String && v.trim().isNotEmpty) return v.trim();
+        }
+        final v = body['url'] ?? body['path'];
+        if (v is String && v.trim().isNotEmpty) return v.trim();
+      }
+      logger.w('[工位提报] 上传返回无法解析: $body');
+      return null;
+    } catch (e) {
+      _handleException(e);
+      return null;
     }
   }
 
