@@ -516,7 +516,6 @@ class _MainPage extends State<MainPage> with SingleTickerProviderStateMixin {
         'trainDepartureConfirm': (context) => const TrainDepartureConfirmPage(),
         'stationSubmit': (context) => const StationSubmitPage(),
       },
-      builder: FlutterSmartDialog.init(),
     );
   }
 
