@@ -156,6 +156,9 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
 
   String? _currentScheduleTag;
 
+  /// 车号搜索命中后要高亮的车号（手动切换节点时清除）
+  String? _searchHighlightNum;
+
   List<Map<String, dynamic>> _extractScheduleNodesFromProc(
       Map<String, dynamic> proc) {
     final trains = _safeTrainEntryList(proc['trainEntryList']);
@@ -522,6 +525,8 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
       _currentScheduleTag = null;
       repairTrainInfo = [];
     }
+    // 切换修程标签页时清除搜索高亮
+    _searchHighlightNum = null;
     // postframe 调用时需要主动触发一次重建，右侧机车列表才能立即显示
     if (mounted) setState(() {});
   }
@@ -713,6 +718,7 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
   void _onProcTagTap(Map<String, dynamic> proc) {
     final scheduleNodes = _extractScheduleNodesFromProc(proc);
     setState(() {
+      _searchHighlightNum = null;
       _currentProcTag = proc['repairMainNodeCode'];
       if (scheduleNodes.isNotEmpty) {
         final firstSchedule = scheduleNodes[0];
@@ -731,6 +737,7 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
   /// 排程节点标签点击事件
   void _onScheduleTagTap(Map<String, dynamic> proc, Map<String, dynamic> sched) {
     setState(() {
+      _searchHighlightNum = null;
       _currentProcTag = proc['repairMainNodeCode'];
       _currentScheduleTag = _procScheduleKey(
           _currentProcTag, sched['scheduleNodeName']);
@@ -777,38 +784,131 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
     );
   }
 
-  /// 根据车号搜索机车
+  /// 根据车号搜索机车，跳转到对应修程(C4/C5/临修)和工序/排程节点
   void _searchTrainByNum(String trainNum) {
-    // 查找包含该车号的机车信息
-    List<Map<String, dynamic>> foundTrains = [];
+    // 命中结果：记录机车所在的修程标签页、工序节点、排程节点
+    List<Map<String, dynamic>> hits = [];
 
-    // 遍历所有工序下的机车数据
-    void searchInNodeList(List<Map<String, dynamic>> nodeList) {
+    void searchInNodeList(int tabIndex, String tabName,
+        List<Map<String, dynamic>> nodeList) {
       for (var node in nodeList) {
         if (node['trainEntryList'] is List) {
           for (var train in node['trainEntryList']) {
             if (train is Map<String, dynamic> &&
                 (train['trainNum']?.toString().contains(trainNum) ?? false)) {
-              foundTrains.add(train);
+              hits.add({
+                'tabIndex': tabIndex,
+                'tabName': tabName,
+                'proc': node,
+                'procName': (node['repairMainNodeName'] ?? '').toString(),
+                'schedName': (train['scheduleNodeName'] ??
+                        train['currentScheduleNodeName'] ??
+                        '未排程')
+                    .toString(),
+                'trainNum': (train['trainNum'] ?? '').toString(),
+              });
             }
           }
         }
       }
     }
 
-    // 在所有三个标签页中搜索
-    searchInNodeList(repairMainNodeInfo);
-    searchInNodeList(repairMainNodeInfo1);
-    searchInNodeList(repairMainNodeInfo2);
+    // 在所有三个修程标签页中搜索
+    searchInNodeList(0, 'C4', repairMainNodeInfo);
+    searchInNodeList(1, 'C5', repairMainNodeInfo1);
+    searchInNodeList(2, '临修', repairMainNodeInfo2);
 
-    if (foundTrains.isNotEmpty) {
-      setState(() {
-        repairTrainInfo = foundTrains;
-      });
-      showToast('找到 ${foundTrains.length} 条记录');
-    } else {
+    if (hits.isEmpty) {
       showToast('未找到相关车号');
+      return;
     }
+
+    // 按位置(标签页+工序+排程)去重，同一位置可能有多条机车
+    final List<Map<String, dynamic>> locations = [];
+    final Set<String> seen = {};
+    for (final h in hits) {
+      final key =
+          '${h['tabIndex']}_${h['proc']['repairMainNodeCode']}_${h['schedName']}';
+      if (seen.add(key)) locations.add(h);
+    }
+
+    if (locations.length == 1) {
+      _jumpToTrainLocation(locations.first);
+    } else {
+      _showTrainLocationDialog(locations);
+    }
+  }
+
+  /// 跳转到机车所在的修程标签页与工序/排程节点，并高亮匹配车号
+  void _jumpToTrainLocation(Map<String, dynamic> hit) {
+    final proc = hit['proc'] as Map<String, dynamic>;
+    final schedName = hit['schedName'].toString();
+    final procCode = proc['repairMainNodeCode'];
+    final scheduleNodes = _extractScheduleNodesFromProc(proc);
+    Map<String, dynamic>? sched;
+    for (final s in scheduleNodes) {
+      if ((s['scheduleNodeName'] ?? '').toString() == schedName) {
+        sched = s;
+        break;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _currentTab = hit['tabIndex'] as int;
+      _currentProcTag = procCode;
+      if (sched != null) {
+        _currentScheduleTag = _procScheduleKey(procCode, schedName);
+        repairTrainInfo = _safeTrainEntryList(sched['trainEntryList']);
+      } else {
+        _currentScheduleTag = null;
+        repairTrainInfo = _safeTrainEntryList(proc['trainEntryList']);
+      }
+      _searchHighlightNum = hit['trainNum'].toString();
+    });
+    showToast('已定位到 ${hit['tabName']} · ${hit['procName']} · $schedName');
+  }
+
+  /// 多处命中时弹窗选择要跳转的位置
+  void _showTrainLocationDialog(List<Map<String, dynamic>> locations) {
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          title: Text('找到 ${locations.length} 处，请选择'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: locations.map((loc) {
+                return ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.train, color: Colors.blue),
+                  title: Text(
+                    '${loc['tabName']} · ${loc['procName']}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    '排程节点：${loc['schedName']}  车号：${loc['trainNum']}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _jumpToTrainLocation(loc);
+                  },
+                );
+              }).toList(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('取消'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   /// 构建机车详细信息列表
@@ -826,6 +926,10 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
       itemBuilder: (context, index) {
         final loco = repairTrainInfo[index];
         final timeFormat = DateFormat('yyyy-MM-dd HH:mm:ss');
+        // 车号搜索跳转后高亮命中的机车卡片
+        final isHighlighted = _searchHighlightNum != null &&
+            (loco['trainNum']?.toString().contains(_searchHighlightNum!) ??
+                false);
         return GestureDetector(
           onTap: () {
             Navigator.push(
@@ -838,8 +942,13 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
           },
           child: Card(
             margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            color: isHighlighted ? Colors.blue.withOpacity(0.08) : null,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+              side: isHighlighted
+                  ? const BorderSide(color: Colors.blue, width: 1.5)
+                  : BorderSide.none,
+            ),
             elevation: 1,
             child: Padding(
               padding: const EdgeInsets.all(12),
@@ -1409,8 +1518,8 @@ class LocoInfoCard extends StatelessWidget {
     final header =
         '${li?['typeName'] ?? ''} ${formatTrainNumWithEnds(li?['trainNum'], extractEnds(li))}';
     final arrive = li != null && li['arrivePlatformTime'] != null
-        ? '入段：${_fmt(li['arrivePlatformTime'])}'
-        : '入段：--';
+        ? _fmt(li['arrivePlatformTime'])
+        : '--';
 
     return Container(
       width: double.infinity,
@@ -1430,8 +1539,9 @@ class LocoInfoCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // 标题行：车型车号 + 入段时间（紧凑并排）
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: Text(
@@ -1440,68 +1550,59 @@ class LocoInfoCard extends StatelessWidget {
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                arrive,
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  '入段 $arrive',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
               ),
             ],
           ),
           const SizedBox(height: 10),
-          // 工序节点 + 排程节点：同一行
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _pair('工序节点', mainNode)),
-              const SizedBox(width: 12),
-              Expanded(child: _pair('排程节点', schedNode)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _pair('停留地点', stop)),
-              const SizedBox(width: 12),
-              Expanded(child: _pair('工序转入', _fmt(li?['mainNodeChangeTime']))),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _pair('工序转出', _fmt(li?['theoreticEndTime']))),
-            ],
-          ),
+          // 每个字段独占一行，value 允许完整换行显示
+          _pair('工序节点', mainNode),
+          const SizedBox(height: 6),
+          _pair('排程节点', schedNode),
+          const SizedBox(height: 6),
+          _pair('停留地点', stop),
+          const SizedBox(height: 6),
+          _pair('工序转入', _fmt(li?['mainNodeChangeTime'])),
+          const SizedBox(height: 6),
+          _pair('工序转出', _fmt(li?['theoreticEndTime'])),
         ],
       ),
     );
   }
 
   Widget _pair(String label, String value) {
-    return Column(
+    return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: const TextStyle(fontSize: 12, color: Colors.grey),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 14,
-            color: Colors.black87,
-            fontWeight: FontWeight.w500,
+        SizedBox(
+          width: 70,
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
           ),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(
+              fontSize: 14,
+              color: Colors.black87,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
         ),
       ],
     );
@@ -1724,6 +1825,78 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
   String get _packageCacheKey =>
       '${widget.locoInfo?['code']}_${Global.profile.permissions?.user.userId}';
 
+  /// 磁盘缓存路径：按机车+用户隔离，冷启动时先展示缓存再刷新
+  Future<String> get _packageDiskCachePath async {
+    final dir = await getApplicationDocumentsDirectory();
+    final safe = _packageCacheKey.replaceAll(RegExp(r'[^\w]'), '_');
+    return '${dir.path}/package_cache_$safe.json';
+  }
+
+  /// 冷启动：从磁盘读作业包缓存，命中则立即展示，再由 getWorkPackage 后台刷新
+  Future<void> _loadPackageDiskCache() async {
+    try {
+      final file = File(await _packageDiskCachePath);
+      if (!await file.exists()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is List) {
+        final list = decoded
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        if (list.isNotEmpty && mounted) {
+          setState(() {
+            Global.packageList = list;
+            _packageCache[_packageCacheKey] = list;
+            _isLoadingPackages = false;
+          });
+          logger.i('[检修作业-作业包] 命中磁盘缓存 ${list.length} 条，已立即展示');
+        }
+      }
+    } catch (e) {
+      logger.w('[检修作业-作业包] 读取磁盘缓存失败: $e');
+    }
+  }
+
+  /// 作业包加载成功后写入磁盘缓存，供下次冷启动秒开（后台执行，不阻塞 UI）
+  Future<void> _writePackageDiskCache(
+      List<Map<String, dynamic>> list) async {
+    try {
+      await File(await _packageDiskCachePath).writeAsString(jsonEncode(list));
+    } catch (e) {
+      logger.w('[检修作业-作业包] 写入磁盘缓存失败: $e');
+    }
+  }
+
+  /// 重试上传时的后端状态验证（_InspectionPackagePageState 版）
+  Future<bool> _verifyPendingCompletion(String taskPackageCode, String pointCode) async {
+    try {
+      final raw = await ProductApi().getTaskCertainPackageRaw(
+        queryParametrs: {'packageCode': taskPackageCode, 'pageNum': 1, 'pageSize': 200},
+      );
+      final rows = ProductApi.parseSelectAllRows(raw);
+      final rowList = rows is List ? rows : const [];
+      for (final row in rowList.whereType<Map>()) {
+        if ((row['code']?.toString() ?? '') == pointCode) {
+          final complete = row['complete'];
+          final completeTime = row['completeTime']?.toString() ?? '';
+          bool done = false;
+          final v = complete is int
+              ? complete
+              : (complete is String ? int.tryParse(complete) : null);
+          done = (v != null && (v == 3 || v == 5));
+          if (!done && completeTime.isNotEmpty) done = true;
+          logger.i('[重试验证] code=$pointCode complete=$complete 通过=$done');
+          return done;
+        }
+      }
+      logger.w('[重试验证] code=$pointCode 未找到');
+      return false;
+    } catch (e) {
+      logger.w('[重试验证] 验证异常: $e');
+      return false;
+    }
+  }
+
 // 添加方法用于加载本地待上传数据
   Future<void> _loadPendingUploadData() async {
     try {
@@ -1767,9 +1940,10 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
 
 // 添加方法用于上传所有待上传的数据
 // 修改上传方法以处理视频，并按时间戳顺序上传（保证流程顺序）
-  Future<void> _uploadAllPendingData() async {
+  // silent=true 时不弹 loading 遮罩（自动重试场景用）
+  Future<void> _uploadAllPendingData({bool silent = false}) async {
     if (pendingUploadData.isEmpty) {
-      SmartDialog.showToast('没有需要上传的数据');
+      if (!silent) SmartDialog.showToast('没有需要上传的数据');
       return;
     }
 
@@ -1792,8 +1966,10 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         var data = sortedData[i];
 
         try {
-          SmartDialog.showLoading(
-              msg: '正在上传第${i + 1}/${sortedData.length}项数据...');
+          if (!silent) {
+            SmartDialog.showLoading(
+                msg: '正在上传第${i + 1}/${sortedData.length}项数据...');
+          }
 
           // 1. 上传图片和视频
           List<File> imageFiles = [];
@@ -1865,29 +2041,34 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
           }
 
           // 3. 完成包装
+          final pointCode = data['packageCode']?.toString() ?? '';
           List<Map<String, dynamic>> completeParams = [
             {
-              'code': data['packageCode'],
+              'code': pointCode,
               'completeTime': data['completeTime'],
             }
           ];
 
           int finishResult =
               await ProductApi().finishCertainPackage(completeParams);
-          if (finishResult != 200 && finishResult != -1) {
+          if (finishResult != 200) {
             throw Exception('完成包装失败，返回码: $finishResult');
           }
-          if (finishResult == -1) {
-            throw Exception('完成包装失败');
+
+          // ★后端状态验证：selectAll 确认这条 code 真的标记完成
+          final taskPackageCode = data['taskPackageCode']?.toString() ?? '';
+          if (taskPackageCode.isNotEmpty && pointCode.isNotEmpty) {
+            bool verified = await _verifyPendingCompletion(taskPackageCode, pointCode);
+            if (!verified) {
+              throw Exception('后端验证失败 code=$pointCode 未查到完成记录');
+            }
           }
 
-          SmartDialog.dismiss();
-          SmartDialog.showToast('第${i + 1}项数据上传成功');
-          logger.i('第${i + 1}项数据上传成功: ${data['packageName']}');
+          if (!silent) SmartDialog.dismiss();
+          logger.i('第${i + 1}项数据上传成功并验证: ${data['packageName']}');
         } catch (e) {
-          SmartDialog.dismiss();
+          if (!silent) SmartDialog.dismiss();
           logger.e('上传第${i + 1}项数据失败: $e');
-          SmartDialog.showToast('第${i + 1}项数据上传失败');
           failedUploads.add(data);
         }
       }
@@ -1895,7 +2076,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
       if (failedUploads.isEmpty) {
         // 所有数据上传成功，清除本地存储
         await _clearUploadedData();
-        SmartDialog.showToast('所有数据上传完成');
+        if (!silent) SmartDialog.showToast('所有数据上传完成');
       } else {
         // 部分数据上传失败，保存失败的数据（按时间戳排序）
         failedUploads.sort((a, b) {
@@ -1912,124 +2093,17 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
           pendingUploadData = failedUploads;
         });
 
-        SmartDialog.showToast('部分数据上传失败，已保存失败项');
+        if (!silent) SmartDialog.showToast('部分数据上传失败，已保存失败项');
       }
     } catch (e) {
-      SmartDialog.dismiss();
+      if (!silent) SmartDialog.dismiss();
       logger.e('上传数据过程中发生错误: $e');
-      SmartDialog.showToast('上传失败，请重试');
+      if (!silent) SmartDialog.showToast('上传失败，请重试');
     } finally {
       setState(() {
         isUploading = false;
       });
     }
-  }
-
-// 在页面构建中添加显示待上传数据的UI组件
-  Widget _buildPendingUploadSection() {
-    return Card(
-      margin: const EdgeInsets.all(16),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '待上传数据',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (pendingUploadData.isEmpty)
-              const Center(
-                child: Text('暂无待上传数据'),
-              )
-            else ...[
-              Text('共 ${pendingUploadData.length} 项数据待上传'),
-              const SizedBox(height: 16),
-              SizedBox(
-                height: 200,
-                child: ListView.builder(
-                  itemCount: pendingUploadData.length,
-                  itemBuilder: (context, index) {
-                    var data = pendingUploadData[index];
-                    // 计算照片和视频数量
-                    int photoCount = 0;
-                    int videoCount = 0;
-
-                    if (data['allMedia'] != null && data['allMedia'] is List) {
-                      for (var media in data['allMedia']) {
-                        if (media is Map<String, dynamic>) {
-                          if (media['type'] == 'video') {
-                            videoCount++;
-                          } else {
-                            photoCount++;
-                          }
-                        }
-                      }
-                    } else {
-                      // 兼容旧数据格式
-                      if (data['photos'] != null && data['photos'] is List) {
-                        photoCount = (data['photos'] as List).length;
-                      }
-                      if (data['videos'] != null && data['videos'] is List) {
-                        videoCount = (data['videos'] as List).length;
-                      }
-                    }
-
-                    String mediaText = '';
-                    if (photoCount > 0 && videoCount > 0) {
-                      mediaText = '照片: $photoCount张, 视频: $videoCount个';
-                    } else if (photoCount > 0) {
-                      mediaText = '照片: $photoCount张';
-                    } else if (videoCount > 0) {
-                      mediaText = '视频: $videoCount个';
-                    } else {
-                      mediaText = '无媒体文件';
-                    }
-
-                    return Card(
-                      child: ListTile(
-                        title: Text(data['packageName']?.toString() ?? '未知项点'),
-                        subtitle: Text(mediaText),
-                        trailing: Text(
-                          DateFormat('MM-dd HH:mm').format(
-                              DateTime.fromMillisecondsSinceEpoch(
-                                  data['timestamp'] ??
-                                      DateTime.now().millisecondsSinceEpoch)),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: isUploading ? null : _uploadAllPendingData,
-                      child: isUploading
-                          ? const Text('上传中...')
-                          : const Text('上传所有数据'),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: isUploading ? null : _clearUploadedData,
-                      child: const Text('清除已上传数据'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
   }
 
   @override
@@ -2043,9 +2117,51 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     } else {
       // 没有本机车的缓存时先清空，避免短暂显示上一台机车的数据
       Global.packageList = [];
+      // 内存未命中，尝试磁盘缓存（冷启动秒开）：命中后立即展示，再由 getWorkPackage 后台刷新
+      _loadPackageDiskCache();
     }
     getWorkPackage();
     _loadPendingUploadData();
+    // 进入作业包页面后，如果本地有待上传的数据，后台静默自动重试上传
+    // （不阻塞首屏展示，也不弹 loading，只有 Toast 提示结果）
+    Future.microtask(() => _autoRetryPending());
+  }
+
+  // 是否正在进行项点作业（InspectionVertexPage 内）。自动重试需避让，
+  // 避免与用户正在进行的 finishCertainPackage 竞争同一作业包的 completeCount。
+  bool _userWorking = false;
+
+  /// 自动重试本地待上传的数据（静默模式，不弹 loading）
+  Future<void> _autoRetryPending() async {
+    // 如果用户正在作业（InspectionVertexPage 未返回），跳过自动重试，
+    // 等下一次进入作业包页面时再试，避免和当前作业竞争后端 completeCount 写入
+    if (_userWorking) {
+      logger.i('[作业包] 用户正在作业，跳过自动重试');
+      return;
+    }
+    await _loadPendingUploadData();
+    if (pendingUploadData.isEmpty) return;
+    logger.i('[作业包] 检测到 ${pendingUploadData.length} 条待上传数据，开始后台重试');
+    final before = pendingUploadData.length;
+    try {
+      // 复用已有的上传逻辑，但静默执行（不弹 loading）
+      await _uploadAllPendingData(silent: true);
+    } catch (e) {
+      logger.w('[作业包] 后台重试上传异常: $e');
+    }
+    if (!mounted) return;
+    final remaining = pendingUploadData.length;
+    final successCount = before - remaining;
+    if (successCount > 0) {
+      // 只在有数据真的传成功时才刷新后端进度，且要等当前帧用户不在作业
+      // （_userWorking 此时为 false，用户仍停留在列表页）
+      await getWorkPackage();
+      if (!mounted) return;
+      SmartDialog.showToast('已自动上传 $successCount 条待上传数据');
+    } else {
+      // 全部重试失败：不刷新，避免用旧的后端进度覆盖本地可能的新 completeCount
+      logger.w('[作业包] 自动重试全部失败，暂不刷新后端进度，等待用户手动刷新');
+    }
   }
 
   Future<void> getWorkPackage() async {
@@ -2090,6 +2206,8 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
       });
       if (list.isNotEmpty) {
         _packageCache[_packageCacheKey] = list;
+        // 后台写磁盘缓存，供下次冷启动秒开
+        _writePackageDiskCache(list);
       }
       logger.i('[检修作业-作业包] 作业包=${list.length} 修程=$locoProcCode');
     } catch (e) {
@@ -2205,7 +2323,6 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
       // 1. 机车基本信息
       () => _buildTrainInfo(),
       () => const SizedBox(height: 16),
-      () => _buildPendingUploadSection(),
       // 2. 作业包按工序节点分组展示（可折叠）
       ..._buildPackageContent(),
     ];
@@ -2510,6 +2627,20 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     final progress =
         total > 0 ? (completeCount / total).clamp(0.0, 1.0).toDouble() : 0.0;
 
+    // 开工判断：startTime 有值 = 已开工；没值 = 未开工
+    final startTime = task['startTime']?.toString().trim() ?? '';
+    final hasStarted = startTime.isNotEmpty;
+
+    // 只展示主修 executorName 和辅修 assistantName，加开工时间
+    final executorName = task['executorName']?.toString().trim() ?? '';
+    final assistantName = task['assistantName']?.toString().trim() ?? '';
+
+    final hasExecutor = executorName.isNotEmpty;
+    final hasAssistant = assistantName.isNotEmpty;
+    final anyWorker = hasExecutor || hasAssistant || hasStarted;
+    final ends = formatEndsSuffix(task['ends']);
+    final packageName = '${task['name'] ?? ''}$ends';
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -2536,13 +2667,41 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    "${index != null ? '${index + 1}. ' : ''}${task['name']} $completeCount/$total",
+                    "${index != null ? '${index + 1}. ' : ''}$packageName $completeCount/$total",
                     style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
                   const SizedBox(height: 4),
+
+                  // 作业者信息：分行展示，每行独立 ellipsis 防溢出
+                  if (anyWorker) ...[
+                    if (hasExecutor)
+                      Text(
+                        '主修 $executorName',
+                        style: const TextStyle(fontSize: 12, color: Colors.blueAccent),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    if (hasExecutor && hasAssistant) const SizedBox(height: 2),
+                    if (hasAssistant)
+                      Text(
+                        '辅修 $assistantName',
+                        style: const TextStyle(fontSize: 12, color: Colors.blueAccent),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    if ((hasExecutor || hasAssistant) && hasStarted) const SizedBox(height: 2),
+                    if (hasStarted)
+                      Text(
+                        '开工 $startTime',
+                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    const SizedBox(height: 4),
+                  ],
 
                   // 进度条
                   LinearProgressIndicator(
@@ -2620,8 +2779,8 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
             // 开工按钮
             const SizedBox(width: 12),
 
-            // 开工按钮 - 仅在任务未完成时显示
-            if (completeCount == 0 && task['wholePackage'] == true)
+            // 整包作业：startTime 没值 → 显示【开工】（没开过工）
+            if (completeCount == 0 && task['wholePackage'] == true && !hasStarted)
               ElevatedButton(
                 onPressed: () async {
                   task['startTime'] = DateTime.now().toString();
@@ -2629,6 +2788,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                     _buildStartWorkPayload(task)
                   ];
                   ProductApi().startWork(queryParametrs);
+                  setState(() { _userWorking = true; });
                   var result = await Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -2640,21 +2800,26 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                       ),
                     ),
                   );
+                  setState(() { _userWorking = false; });
                   if (result == true) {
+                    // InspectionVertexPage 已把完成数写入 Global.packageList[index]，
+                    // 先立即刷新本地数量，再后台静默同步后端，避免回退后数量长时间不变
+                    if (mounted) setState(() {});
+                    getWorkPackage();
                     _loadPendingUploadData();
-                    // getWorkPackage();
-                    setState(() {});
                   }
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green, // 背景色设为绿色
-                  foregroundColor: Colors.white, // 文字颜色设为白色
+                  backgroundColor: Colors.green,
+                  foregroundColor: Colors.white,
                 ),
                 child: const Text('开工'),
               )
+            // 整包作业：startTime 有值 → 显示【继续作业】（已开过工，不管 completeCount 是 0 还是做了一半）
             else if (completeCount < total && task['wholePackage'] == true)
               ElevatedButton(
                 onPressed: () async {
+                  setState(() { _userWorking = true; });
                   var result = await Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -2666,10 +2831,12 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                       ),
                     ),
                   );
+                  setState(() { _userWorking = false; });
                   if (result == true) {
-                    setState(() {});
+                    // 立即用本地已更新的 completeCount 刷新，后端同步放后台
+                    if (mounted) setState(() {});
+                    getWorkPackage();
                     _loadPendingUploadData();
-                    // getWorkPackage();
                   }
                 },
                 style: ElevatedButton.styleFrom(
@@ -2706,8 +2873,8 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                     ),
                   );
                   if (result == true) {
+                    if (mounted) setState(() {});
                     getWorkPackage();
-                    setState(() {});
                   }
                 },
                 style: ElevatedButton.styleFrom(
@@ -2722,6 +2889,14 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
       ),
     );
   }
+}
+
+/// 项点状态缓存条目：同一作业包短时间内复用，避免重复 selectAll
+class _PointStatusCacheEntry {
+  final Map<String, Map<String, dynamic>> status;
+  final DateTime cachedAt;
+  _PointStatusCacheEntry(this.status, this.cachedAt);
+  bool get isExpired => DateTime.now().difference(cachedAt).inSeconds > 30;
 }
 
 class InspectionVertexPage extends StatefulWidget {
@@ -2755,6 +2930,13 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
   final List<XFile> _files = [];
   int _currentIndex = 0;
 
+  // 后端真实状态：code → {'complete': int, 'completeTime': String, ...}
+  final Map<String, Map<String, dynamic>> _serverPointStatus = {};
+  bool _loadingServerStatus = true;
+
+  /// 全局静态缓存：同一作业包短时间内不重复拉后端状态，进项点页秒开
+  static final Map<String, _PointStatusCacheEntry> _pointStatusCache = {};
+
   Map<String, dynamic>? currentPackage;
 
   //作业项点内容
@@ -2780,17 +2962,230 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
           .toList();
     }
 
-    _currentIndex = widget.count;
+    // 先按 count 占位，后端状态拉回来后会校正
+    _currentIndex = widget.count.clamp(0, packagePoints.length - 1);
 
     if (packagePoints.isNotEmpty) {
-      if (_currentIndex < packagePoints.length) {
-        currentPackagePoint = packagePoints[_currentIndex];
-      }
+      currentPackagePoint = packagePoints[_currentIndex];
     }
 
-    // 重新构建taskContentItemList，确保它始终基于当前项点的内容
-    taskContentItemList = [];
+    _rebuildTaskContentForCurrent();
+    logger.i(packagePoints);
+    _loadPendingUploadData();
 
+    // 只读查看已完成的作业包时，从后端补全各作业项已上传的图片/视频
+    if (widget.readOnly) {
+      _loadReviewFiles();
+    }
+
+    // 【加速第一步】先用作业包列表已带的 taskCertainPackageList 数据直接填充，
+    // 页面立刻可用，不需要等后端 selectAll
+    _primeFromPackageInfo();
+
+    // 【加速第二步】查静态缓存：同一作业包 30 秒内不重复拉后端
+    final packageCode = widget.packageInfo?['code']?.toString() ?? '';
+    final cached = _pointStatusCache[packageCode];
+    if (cached != null && !cached.isExpired && cached.status.isNotEmpty) {
+      _serverPointStatus
+        ..clear()
+        ..addAll(cached.status);
+      _loadingServerStatus = false;
+      // 缓存命中也要校正起始索引（缓存里可能有漏传信息）
+      // 但 readOnly 纯查看模式不校正，保持第一个
+      if (!widget.readOnly) {
+        int correctedIndex = _findFirstIncompleteIndex(_serverPointStatus);
+        int newIndex = correctedIndex.clamp(0, packagePoints.length - 1);
+        if (newIndex != _currentIndex) {
+          _currentIndex = newIndex;
+          currentPackagePoint = packagePoints[_currentIndex];
+          _rebuildTaskContentForCurrent();
+          SmartDialog.showToast('检测到漏传项，已自动跳到第 ${_currentIndex + 1} 项');
+        }
+      }
+      if (mounted) setState(() {});
+      logger.i('[项点] 命中缓存，起始索引=$_currentIndex');
+      return;
+    }
+
+    // 缓存未命中：后台异步拉后端精确状态（不阻塞首帧渲染）
+    Future.microtask(_loadServerPointStatus);
+  }
+
+  /// 从作业包列表已带数据中预填后端状态——页面秒开的关键
+  void _primeFromPackageInfo() {
+    if (packagePoints.isEmpty) {
+      _loadingServerStatus = false;
+      return;
+    }
+    // 作业包接口返回的 taskCertainPackageList 里每个项点已带 complete 字段
+    for (final p in packagePoints) {
+      final code = p['code']?.toString() ?? '';
+      if (code.isNotEmpty) {
+        _serverPointStatus[code] = {
+          'code': code,
+          'complete': p['complete'],
+          'completeTime': p['completeTime'],
+        };
+      }
+    }
+    // 用预填数据直接校正起始索引（readOnly 查看模式不校正，保持第一个）
+    if (!widget.readOnly) {
+      int correctedIndex = _findFirstIncompleteIndex(_serverPointStatus);
+      int newIndex = correctedIndex.clamp(0, packagePoints.length - 1);
+      if (newIndex != _currentIndex) {
+        _currentIndex = newIndex;
+        currentPackagePoint = packagePoints[_currentIndex];
+        _rebuildTaskContentForCurrent();
+      }
+    }
+    _loadingServerStatus = false;
+    logger.i('[项点] 预填状态，起始索引=$_currentIndex 总数=${packagePoints.length}');
+  }
+
+  /// 后台异步拉后端精确状态，覆盖预填数据并更新静态缓存
+  Future<void> _loadServerPointStatus() async {
+    if (packagePoints.isEmpty) return;
+    final packageCode = widget.packageInfo?['code']?.toString();
+    if (packageCode == null || packageCode.isEmpty) return;
+    try {
+      // pageSize 只需要略大于作业包实际项点数量，不要 500
+      final pageSize = packagePoints.length + 20;
+      final raw = await ProductApi().getTaskCertainPackageRaw(
+        queryParametrs: {'packageCode': packageCode, 'pageNum': 1, 'pageSize': pageSize},
+      );
+      final rows = ProductApi.parseSelectAllRows(raw);
+      final rowList = rows is List ? rows : const [];
+      final Map<String, Map<String, dynamic>> status = {};
+      for (final row in rowList.whereType<Map>()) {
+        final code = row['code']?.toString() ?? '';
+        if (code.isNotEmpty) {
+          status[code] = Map<String, dynamic>.from(row);
+        }
+      }
+      logger.i('[项点] 后端精确状态: 共 ${status.length} 条');
+
+      // 写入静态缓存
+      _pointStatusCache[packageCode] = _PointStatusCacheEntry(status, DateTime.now());
+
+      // 对比预填数据和后端精确数据，只在有差异时才 setState 校正
+      // readOnly 查看模式下不校正起始索引，始终保持从第一个项点开始
+      int correctedIndex = _findFirstIncompleteIndex(status);
+      int newIndex = correctedIndex.clamp(0, packagePoints.length - 1);
+      bool changed = false;
+      for (final code in status.keys) {
+        final oldVal = _serverPointStatus[code]?['complete'];
+        final newVal = status[code]?['complete'];
+        if (oldVal != newVal) { changed = true; break; }
+      }
+      if (!widget.readOnly && newIndex != _currentIndex) changed = true;
+
+      if (!mounted) return;
+      if (changed) {
+        setState(() {
+          _serverPointStatus
+            ..clear()
+            ..addAll(status);
+          if (!widget.readOnly && newIndex != _currentIndex) {
+            _currentIndex = newIndex;
+            currentPackagePoint = packagePoints[_currentIndex];
+            _rebuildTaskContentForCurrent();
+            SmartDialog.showToast('检测到漏传项，已自动跳到第 ${_currentIndex + 1} 项');
+          }
+        });
+      } else {
+        // 数据一致，只悄悄更新一下缓存引用，不 setState（避免闪屏）
+        _serverPointStatus
+          ..clear()
+          ..addAll(status);
+      }
+    } catch (e) {
+      logger.w('[项点] 拉后端精确状态失败（离线），用预填数据即可: $e');
+    }
+  }
+
+  /// 后端 complete 状态值 → 中文文案
+  /// 后端注解：0未完成/1待互检/2待专检/3已完成/4异常/5放行/6已开工
+  String _completeLabel(dynamic complete) {
+    final v = complete is int
+        ? complete
+        : (complete is String ? int.tryParse(complete) : null);
+    switch (v) {
+      case 0: return '未完成';
+      case 1: return '待互检';
+      case 2: return '待专检';
+      case 3: return '已完成';
+      case 4: return '异常';
+      case 5: return '放行';
+      case 6: return '已开工';
+      default: return '--';
+    }
+  }
+
+  /// 用后端状态判断某 index 的项点是否已完成
+  /// 后端注解：0未完成/1待互检/2待专检/3已完成/4异常/5放行/6已开工
+  /// 完成态 = 3（已完成）或 5（放行），或有 completeTime
+  bool _isPointCompletedOnServer(int index) {
+    if (index < 0 || index >= packagePoints.length) return false;
+    final code = packagePoints[index]['code']?.toString() ?? '';
+    if (code.isEmpty) return false;
+    final row = _serverPointStatus[code];
+    if (row == null) return false;
+    final complete = row['complete'];
+    final v = complete is int
+        ? complete
+        : (complete is String ? int.tryParse(complete) : null);
+    if (v != null && (v == 3 || v == 5)) return true;
+    // 有 completeTime 兜底也算完成
+    if (row['completeTime'] != null && row['completeTime'].toString().isNotEmpty) {
+      return true;
+    }
+    return false;
+  }
+
+  /// 找第一个后端未完成的项点索引；全部完成返回最后一个索引
+  int _findFirstIncompleteIndex(Map<String, Map<String, dynamic>> status) {
+    for (int i = 0; i < packagePoints.length; i++) {
+      final code = packagePoints[i]['code']?.toString() ?? '';
+      final row = status[code];
+      if (row == null) {
+        // 后端完全没这条 → 肯定没完成
+        logger.i('[项点] 后端无记录 code=$code，视为漏传');
+        return i;
+      }
+      final complete = row['complete'];
+      final v = complete is int
+          ? complete
+          : (complete is String ? int.tryParse(complete) : null);
+      bool done = (v != null && (v == 3 || v == 5));
+      if (!done && row['completeTime'] != null && row['completeTime'].toString().isNotEmpty) {
+        done = true;
+      }
+      if (!done) {
+        logger.i('[项点] 第$i项 code=$code complete=$complete 漏传');
+        return i;
+      }
+    }
+    return packagePoints.isEmpty ? 0 : packagePoints.length - 1;
+  }
+
+  /// 真实后端完成数（用于进度条显示）
+  int get _serverCompletedCount {
+    int n = 0;
+    for (int i = 0; i < packagePoints.length; i++) {
+      if (_isPointCompletedOnServer(i)) n++;
+    }
+    return n;
+  }
+
+  /// 查看模式：整包只读查看，或当前选中项点后端已完成。
+  /// 已完成的项点切换为查看界面，不允许再拍照/提交，避免重复提交。
+  bool get _isViewMode =>
+      widget.readOnly || _isPointCompletedOnServer(_currentIndex);
+
+  /// 重新构建当前项点的 taskContentItemList / taskInstructContentList
+  void _rebuildTaskContentForCurrent() {
+    taskContentItemList = [];
+    taskInstructContentList = [];
     if (currentPackagePoint['taskInstructContentList'] != null &&
         currentPackagePoint['taskInstructContentList'] is List) {
       taskInstructContentList =
@@ -2808,12 +3203,198 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
             .toList());
       }
     }
-    logger.i(packagePoints);
-    _loadPendingUploadData();
-    // 只读查看已完成的作业包时，从后端补全各作业项已上传的图片/视频
-    if (widget.readOnly) {
-      _loadReviewFiles();
-    }
+  }
+
+  /// 项点导航网格：显示所有项点及状态色，点击跳转
+  /// onPointSelected 为 null 时直接 _selectIndex；提供回调时（弹窗模式）由调用方决定后续行为（如关闭弹窗）
+  Widget _buildPointNavGrid({void Function(int index)? onPointSelected}) {
+    if (packagePoints.isEmpty) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      margin: const EdgeInsets.only(top: 4),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade100,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.grey.shade300),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text('项点导航', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+              _statusLegend(Colors.green, '已完成'),
+              _statusLegend(Colors.orange, '未完成'),
+            ],
+          ),
+          if (!_loadingServerStatus && _serverCompletedCount < packagePoints.length)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () {
+                  // 跳到第一个未完成项
+                  int target = _findFirstIncompleteIndex(_serverPointStatus)
+                      .clamp(0, packagePoints.length - 1);
+                  if (onPointSelected != null) {
+                    onPointSelected(target);
+                  } else {
+                    _selectIndex(target);
+                  }
+                },
+                style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                child: const Text('跳到第一个未完成', style: TextStyle(fontSize: 12)),
+              ),
+            ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: List.generate(packagePoints.length, (i) {
+              final isCurrent = i == _currentIndex;
+              final done = _isPointCompletedOnServer(i);
+              // 2 态：已完成 / 未完成
+              Color bgColor;
+              Color fgColor;
+              IconData? leadingIcon;
+              if (_loadingServerStatus) {
+                bgColor = Colors.grey.shade200;
+                fgColor = Colors.grey;
+              } else if (done) {
+                bgColor = Colors.green.shade50;
+                fgColor = Colors.green.shade800;
+                leadingIcon = Icons.check_circle_outline;
+              } else {
+                bgColor = Colors.orange.shade50;
+                fgColor = Colors.orange.shade800;
+              }
+              if (isCurrent) {
+                bgColor = Colors.blue.shade100;
+                fgColor = Colors.blue.shade900;
+              }
+              return GestureDetector(
+                onTap: () {
+                  if (onPointSelected != null) {
+                    onPointSelected(i);
+                  } else {
+                    _selectIndex(i);
+                  }
+                },
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 72),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: bgColor,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: isCurrent ? Colors.blue : fgColor.withOpacity(0.4),
+                      width: isCurrent ? 1.5 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${i + 1}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: fgColor,
+                          fontSize: 12,
+                        ),
+                      ),
+                      if (leadingIcon != null) ...[
+                        const SizedBox(width: 2),
+                        Icon(leadingIcon, size: 14, color: fgColor),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 弹出项点导航对话框：选中某项点后跳转并关闭弹窗
+  Future<void> _showPointNavDialog() async {
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (ctx, _) {
+            return Dialog(
+              insetPadding:
+                  const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.75,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Text('项点导航',
+                              style: TextStyle(
+                                  fontSize: 16, fontWeight: FontWeight.bold)),
+                          const SizedBox(width: 8),
+                          Text(
+                              _loadingServerStatus
+                                  ? '--/${packagePoints.length}'
+                                  : '$_serverCompletedCount/${packagePoints.length}',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 13)),
+                          const Spacer(),
+                          IconButton(
+                            icon: const Icon(Icons.close, size: 20),
+                            onPressed: () => Navigator.pop(ctx),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 1),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: _buildPointNavGrid(
+                            onPointSelected: (idx) {
+                              _selectIndex(idx);
+                              Navigator.pop(ctx);
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _statusLegend(Color color, String label) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 3),
+        Text(label, style: const TextStyle(fontSize: 11, color: Colors.black54)),
+      ],
+    );
   }
 
   // 从本地存储加载待上传数据
@@ -3038,10 +3619,20 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
 
   /// 只读查看：展示该项点已完成时上传的图片/视频，点击可翻阅
   Widget _buildUploadedMediaArea() {
-    final raw = currentPackagePoint['taskCertainContentFileList'];
-    final media = raw is List
-        ? raw.whereType<Map<String, dynamic>>().toList()
-        : <Map<String, dynamic>>[];
+    final code = currentPackagePoint['code']?.toString() ?? '';
+    // 优先取页面项点自带的文件列表；没有则取后端 selectAll 行里的
+    // （非只读页面里查看已完成项点时，文件列表在后端行里）
+    var media = _parseFileList(currentPackagePoint['taskCertainContentFileList'])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    if (media.isEmpty && code.isNotEmpty) {
+      final row = _serverPointStatus[code];
+      if (row != null) {
+        media = _extractFileList(row)
+            .whereType<Map<String, dynamic>>()
+            .toList();
+      }
+    }
     if (media.isEmpty) {
       return const Text('暂无采集内容', style: TextStyle(color: Colors.grey));
     }
@@ -3143,6 +3734,158 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
     );
   }
 
+  /// 当前选中项点的完成状态徽章（用后端 complete 字段真实值显示文案）
+  /// 后端注解：0未完成/1待互检/2待专检/3已完成/4异常/5放行/6已开工
+  Widget _buildCurrentPointStatusBadge() {
+    final code = currentPackagePoint['code']?.toString() ?? '';
+    final row = code.isNotEmpty ? _serverPointStatus[code] : null;
+
+    Color bgColor;
+    Color fgColor;
+    IconData icon;
+    String label;
+
+    if (_loadingServerStatus) {
+      bgColor = Colors.grey.shade100;
+      fgColor = Colors.grey;
+      icon = Icons.hourglass_empty;
+      label = '加载中';
+    } else if (row == null) {
+      // 后端没记录 → 未开始
+      bgColor = Colors.grey.shade100;
+      fgColor = Colors.grey.shade700;
+      icon = Icons.help_outline;
+      label = '未开始';
+    } else {
+      final complete = row['complete'];
+      final v = complete is int
+          ? complete
+          : (complete is String ? int.tryParse(complete) : null);
+
+      // 颜色/图标按 complete 值分桶
+      switch (v) {
+        case 3: // 已完成
+          bgColor = Colors.green.shade50;
+          fgColor = Colors.green.shade800;
+          icon = Icons.check_circle;
+          break;
+        case 5: // 放行
+          bgColor = Colors.green.shade50;
+          fgColor = Colors.green.shade800;
+          icon = Icons.check_circle;
+          break;
+        case 4: // 异常
+          bgColor = Colors.red.shade50;
+          fgColor = Colors.red.shade800;
+          icon = Icons.error;
+          break;
+        case 1: // 待互检
+        case 2: // 待专检
+          bgColor = Colors.purple.shade50;
+          fgColor = Colors.purple.shade800;
+          icon = Icons.verified_user_outlined;
+          break;
+        case 6: // 已开工
+          bgColor = Colors.blue.shade50;
+          fgColor = Colors.blue.shade800;
+          icon = Icons.play_circle_outline;
+          break;
+        case 0: // 未完成
+        default:
+          bgColor = Colors.orange.shade50;
+          fgColor = Colors.orange.shade800;
+          icon = Icons.schedule;
+      }
+      label = _completeLabel(complete);
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: fgColor.withOpacity(0.5)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: fgColor),
+          const SizedBox(width: 3),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: fgColor,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 项点已完成时展示：执行人 + 完成时间
+  /// 从后端 selectAll 返回的 row 里取字段，执行人尝试多种常见字段名兜底
+  Widget _buildPointCompletionInfo() {
+    final code = currentPackagePoint['code']?.toString() ?? '';
+    final row = code.isNotEmpty ? _serverPointStatus[code] : null;
+    if (row == null) return const SizedBox.shrink();
+
+    // 完成时间：后端 selectAll 返回的 completeTime
+    final completeTime = row['completeTime']?.toString().trim() ?? '';
+
+    // 执行人：尝试多种常见字段名（后端字段不确定时做兜底）
+    String executor = '';
+    for (final key in const [
+      'executorName', 'executeUserName', 'executeUser',
+      'operatorName', 'operator', 'submitUserName', 'submitUser',
+      'repairerName', 'repairer', 'realName', 'userName', 'nickName',
+      'createByName', 'updateByName', 'chiefRepairName',
+    ]) {
+      final v = row[key]?.toString().trim() ?? '';
+      if (v.isNotEmpty) { executor = v; break; }
+    }
+    // 项点自身的 executorName 也试一下
+    if (executor.isEmpty) {
+      executor = currentPackagePoint['executorName']?.toString().trim() ?? '';
+    }
+
+    final List<Widget> parts = [];
+    if (executor.isNotEmpty) {
+      parts.add(Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.person, size: 12, color: Colors.grey),
+          const SizedBox(width: 3),
+          Text('执行人 $executor',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              maxLines: 1, overflow: TextOverflow.ellipsis),
+        ],
+      ));
+    }
+    if (completeTime.isNotEmpty) {
+      parts.add(Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.access_time, size: 12, color: Colors.grey),
+          const SizedBox(width: 3),
+          Text('完成 $completeTime',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              maxLines: 1, overflow: TextOverflow.ellipsis),
+        ],
+      ));
+    }
+
+    if (parts.isEmpty) return const SizedBox.shrink();
+
+    return Wrap(
+      spacing: 12,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: parts,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     int number = packagePoints.length;
@@ -3200,21 +3943,24 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 1. 机车基本信息
+      body: Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 1. 机车基本信息
             _buildTrainInfo(),
             const SizedBox(height: 16),
 
-            // 2. 整备进度条
+            // 2. 真实后端进度条 + 项点导航按钮
             Row(
               children: [
                 Expanded(
                   child: LinearProgressIndicator(
-                    value: (_currentIndex + 1) / number,
+                    value: number > 0 ? _serverCompletedCount / number : 0.0,
                     color: Colors.green,
                     backgroundColor: Colors.grey[300],
                     minHeight: 8,
@@ -3222,10 +3968,25 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  '${_currentIndex + 1}/$number',
+                  _loadingServerStatus
+                      ? '--/$number'
+                      : '$_serverCompletedCount/$number',
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                OutlinedButton.icon(
+                  onPressed: _showPointNavDialog,
+                  icon: const Icon(Icons.view_list, size: 16),
+                  label:
+                      const Text('项点导航', style: TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 2),
                   ),
                 ),
               ],
@@ -3244,25 +4005,32 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // 状态徽章行：右对齐，放在最上方
                   Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      Expanded(
-                        child: Text(
-                          currentPackagePoint['name']?.toString() ?? '未知项点',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
+                      _buildCurrentPointStatusBadge(),
                       if (_currentRiskLevel().isNotEmpty) ...[
                         const SizedBox(width: 8),
                         _buildRiskLevelBadge(_currentRiskLevel()),
                       ],
                     ],
                   ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${_currentIndex + 1}. ${currentPackagePoint['name']?.toString() ?? '未知项点'}',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                   const SizedBox(height: 4),
+
+                  // 已完成/放行 → 展示执行人 + 完成时间
+                  if (_isPointCompletedOnServer(_currentIndex)) ...[
+                    _buildPointCompletionInfo(),
+                    const SizedBox(height: 4),
+                  ],
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
@@ -3305,23 +4073,34 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
             // 5. 照片采集区（必须采集 + 拍照/删除功能）
             Container(
               padding: const EdgeInsets.all(12.0),
-              color: Colors.grey[300],
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border:
+                    Border.all(color: Colors.blue.shade300, width: 1.2),
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
                       Text(
-                        _needPhoto() ? '必须采集' : '按需采集',
+                        _isViewMode
+                            ? '已采集'
+                            : (_needPhoto() ? '必须采集' : '按需采集'),
                         style: TextStyle(
-                          color: _needPhoto() ? Colors.red : Colors.grey[700],
+                          color: _isViewMode
+                              ? Colors.green
+                              : (_needPhoto()
+                                  ? Colors.red
+                                  : Colors.grey[700]),
                           fontWeight: FontWeight.bold,
                           fontSize: 13,
                         ),
                       ),
                       const Spacer(),
-                      // 只读查看模式不允许再拍照/录像
-                      if (!widget.readOnly)
+                      // 查看模式（只读 或 项点已完成）不允许再拍照/录像，避免重复提交
+                      if (!_isViewMode)
                         IconButton(
                           onPressed: _pickMedia, // 拍照逻辑（可扩展）
                           icon: const Icon(
@@ -3332,9 +4111,9 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  // 只读查看：展示该项点已完成时上传的媒体，可点击翻阅
-                  if (widget.readOnly) _buildUploadedMediaArea(),
-                  if (!widget.readOnly && _files.isNotEmpty)
+                  // 查看模式：展示该项点已完成时上传的媒体，可点击翻阅
+                  if (_isViewMode) _buildUploadedMediaArea(),
+                  if (!_isViewMode && _files.isNotEmpty)
                     Wrap(
                       spacing: 8,
                       children: _files.map((media) {
@@ -3465,7 +4244,7 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                             ],
                           ),
                         ),
-                        subtitle: widget.readOnly
+                        subtitle: _isViewMode
                             ? Text(
                                 '实际值: ${taskContentItemList[index]['realValue'] ?? '—'}',
                                 style: const TextStyle(color: Colors.black87),
@@ -3484,14 +4263,31 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                               ),
                       );
                     }),
-            const SizedBox(height: 20),
-            // 6. 导航按钮区域
-            SizedBox(
+                const SizedBox(height: 20),
+                ],
+              ),
+            ),
+          ),
+          // 6. 底部固定操作栏：进入下一项/完成按钮常驻屏幕最下方，无需下拉
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: Border(top: BorderSide(color: Colors.grey.shade300)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.06),
+                  blurRadius: 4,
+                  offset: const Offset(0, -2),
+                ),
+              ],
+            ),
+            child: SizedBox(
               width: double.infinity,
               child: Column(
                 children: [
-                  // 只读查看：上一项 / 下一项 翻阅
-                  if (widget.readOnly)
+                  // 查看模式（只读 或 当前项点已完成）：仅上一项 / 下一项 翻阅，不允许重复提交
+                  if (_isViewMode)
                     Row(
                       children: [
                         Expanded(
@@ -3525,12 +4321,36 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                             onPressed: _needPhoto() && _files.isEmpty
                                 ? null
                                 : () async {
-                                    // ... existing code ...
                                     int i = widget.index ?? 0;
-                                    Global.packageList[i]['completeCount'] =
-                                        _currentIndex + 1;
-                                    // 尝试直接上传，如果网络不好则保存到本地待上传
-                                    await _tryUploadOrSaveLocally();
+                                    // 先尝试上传：只有后端真正记录成功了，才更新本地 completeCount
+                                    // 这样即使网络波动导致部分项点上传失败，
+                                    // 也不会出现"本地显示已完成但后端没记录"的回退问题
+                                    bool ok = await _tryUploadOrSaveLocally();
+                                    if (!ok) {
+                                      // 上传失败：数据已存本地 pendingUploadData
+                                      // 停留在当前项点，不进入下一项，避免漏传
+                                      logger.w('项点上传失败，停留在当前项点，code=${currentPackagePoint['code']}');
+                                      if (!mounted) return;
+                                      SmartDialog.showToast('上传失败，请检查网络后重试当前项');
+                                      return;
+                                    }
+
+                                    // 上传成功：更新本地 completeCount
+                                    if (Global.packageList.isNotEmpty &&
+                                        i < Global.packageList.length) {
+                                      Global.packageList[i]['completeCount'] =
+                                          _currentIndex + 1;
+                                    }
+
+                                    // 同步更新后端状态缓存（让导航网格即时变绿）
+                                    final uploadedCode = currentPackagePoint['code']?.toString() ?? '';
+                                    if (uploadedCode.isNotEmpty) {
+                                      _serverPointStatus[uploadedCode] = {
+                                        'code': uploadedCode,
+                                        'complete': 4,
+                                        'completeTime': DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now()),
+                                      };
+                                    }
 
                                     // 将图片清空
                                     _files.clear();
@@ -3604,8 +4424,8 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                 ],
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -3645,22 +4465,25 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
   }
 
 // 尝试上传数据，如果失败则保存到本地待上传
-  Future<void> _tryUploadOrSaveLocally() async {
+  // 返回 true 表示上传成功（后端已确认 complete 状态）；返回 false 表示上传失败
+  Future<bool> _tryUploadOrSaveLocally() async {
     String completeTime =
         DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now());
     int timestamp = DateTime.now().millisecondsSinceEpoch;
 
     // 创建待上传数据项（无论上传成功与否，都先创建数据结构）
     Map<String, dynamic> uploadItem = {
+      // ★作业包 code（selectAll 验证用）
+      'taskPackageCode': widget.packageInfo?['code'],
       'packageCode': currentPackagePoint['code'],
       'packageName': currentPackagePoint['name'],
       'completeTime': completeTime,
-      'photos': _photos, // 图片路径列表
-      'videos': _videos.map((video) => video.path).toList(), // 视频路径列表
+      'photos': _photos,
+      'videos': _videos.map((video) => video.path).toList(),
       'allMedia': _files
           .map((file) => {
                 'path': file.path,
-                'type': _videos.contains(file) ? 'video' : 'image' // 标记文件类型
+                'type': _videos.contains(file) ? 'video' : 'image'
               })
           .toList(),
       'taskContentItems': taskContentItemList,
@@ -3673,8 +4496,6 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
       // 1. 上传图片和视频
       List<File> imageFiles = [];
       List<File> videoFiles = [];
-
-      // 处理所有媒体文件
       for (var file in _files) {
         File fileObj = File(file.path);
         if (_videos.contains(file)) {
@@ -3684,7 +4505,6 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
         }
       }
 
-      // 上传图片
       if (imageFiles.isNotEmpty) {
         int uploadResult = await ProductApi().uploadCertainPackageImg(
           queryParametrs: {
@@ -3692,16 +4512,11 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
           },
           imagedatas: imageFiles,
         );
-        if (uploadResult != 200 && uploadResult != -1) {
-          // 如果返回的不是成功码，认为上传失败
+        if (uploadResult != 200) {
           throw Exception('图片上传失败，返回码: $uploadResult');
-        }
-        if (uploadResult == -1) {
-          throw Exception('图片上传失败');
         }
       }
 
-      // 上传视频
       if (videoFiles.isNotEmpty) {
         int uploadResult = await ProductApi().uploadCertainPackageImg(
           queryParametrs: {
@@ -3709,11 +4524,8 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
           },
           imagedatas: videoFiles,
         );
-        if (uploadResult != 200 && uploadResult != -1) {
+        if (uploadResult != 200) {
           throw Exception('视频上传失败，返回码: $uploadResult');
-        }
-        if (uploadResult == -1) {
-          throw Exception('视频上传失败');
         }
       }
 
@@ -3727,53 +4539,91 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
       }
 
       // 3. 完成包装
+      final pointCode = currentPackagePoint['code']?.toString() ?? '';
       List<Map<String, dynamic>> completeParams = [
         {
-          'code': currentPackagePoint['code'],
+          'code': pointCode,
           'completeTime': completeTime,
         }
       ];
 
       int finishResult =
           await ProductApi().finishCertainPackage(completeParams);
-      if (finishResult != 200 && finishResult != -1) {
+      if (finishResult != 200) {
         throw Exception('完成包装失败，返回码: $finishResult');
       }
-      if (finishResult == -1) {
-        throw Exception('完成包装失败');
+      logger.i('[项点] finishCertainPackage 返回 200，开始后端状态验证 code=$pointCode');
+
+      // ★关键：后端验证——finishCertainPackage 返回 200 不一定代表真的写入了数据库
+      // （可能是网关返回假 200、后端内部事务回滚、异步写入延迟等）
+      // 用 selectAll 立即查这条 code 的真实 complete 状态，确认后端真的标记完成
+      bool verified = await _verifyCompletionOnServer(pointCode);
+      if (!verified) {
+        throw Exception('后端状态验证失败，code=$pointCode 未查到已完成记录');
       }
 
-      // 所有步骤都成功
+      // 所有步骤都成功并验证
       SmartDialog.dismiss();
       SmartDialog.showToast('数据上传成功');
-      logger.i('数据上传成功: ${currentPackagePoint['name']}');
+      logger.i('数据上传成功并验证: ${currentPackagePoint['name']}');
+      return true;
     } catch (e) {
-      // 上传失败，保存到本地待上传
       SmartDialog.dismiss();
       logger.w('数据上传失败，保存到本地待上传: $e');
 
       try {
-        // 添加到待上传列表
         setState(() {
           pendingUploadData.add(uploadItem);
         });
-
-        // 按时间戳排序，保证流程顺序
         pendingUploadData.sort((a, b) {
           int timestampA = a['timestamp'] ?? 0;
           int timestampB = b['timestamp'] ?? 0;
           return timestampA.compareTo(timestampB);
         });
-
-        // 保存到本地存储
         await _savePendingUploadData();
-
-        SmartDialog.showToast('网络异常，数据已保存到待上传');
+        SmartDialog.showToast('网络异常，数据已保存到待上传，请稍后重试');
         logger.i('数据已保存到本地待上传列表: ${currentPackagePoint['name']}');
       } catch (saveError) {
         logger.e('保存数据到本地失败: $saveError');
         SmartDialog.showToast('上传失败且保存本地失败，请重试');
       }
+      return false;
+    }
+  }
+
+  /// finishCertainPackage 之后用 selectAll 验证后端是否真的写入了 complete 状态
+  /// 后端注解：3=已完成 / 5=放行 / 或有 completeTime 都算验证通过
+  Future<bool> _verifyCompletionOnServer(String pointCode) async {
+    if (pointCode.isEmpty) return false;
+    final packageCode = widget.packageInfo?['code']?.toString() ?? '';
+    if (packageCode.isEmpty) return false;
+    try {
+      // pageSize 比项点数略大即可，不要 500
+      final pageSize = packagePoints.length + 10;
+      final raw = await ProductApi().getTaskCertainPackageRaw(
+        queryParametrs: {'packageCode': packageCode, 'pageNum': 1, 'pageSize': pageSize},
+      );
+      final rows = ProductApi.parseSelectAllRows(raw);
+      final rowList = rows is List ? rows : const [];
+      for (final row in rowList.whereType<Map>()) {
+        if ((row['code']?.toString() ?? '') == pointCode) {
+          final complete = row['complete'];
+          final completeTime = row['completeTime']?.toString() ?? '';
+          final v = complete is int
+              ? complete
+              : (complete is String ? int.tryParse(complete) : null);
+          bool done = (v != null && (v == 3 || v == 5));
+          if (!done && completeTime.isNotEmpty) done = true;
+          logger.i('[项点验证] code=$pointCode complete=$complete completeTime=$completeTime 验证通过=$done');
+          return done;
+        }
+      }
+      logger.w('[项点验证] code=$pointCode 在后端 selectAll 中未找到，视为失败');
+      return false;
+    } catch (e) {
+      logger.w('[项点验证] 验证请求异常: $e');
+      // 验证本身失败（网络波动）→ 保守返回 false，走存本地重试流程
+      return false;
     }
   }
 
