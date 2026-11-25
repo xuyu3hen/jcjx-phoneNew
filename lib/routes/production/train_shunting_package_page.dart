@@ -577,7 +577,11 @@ class _TrainShuntingPackagePageState extends State<TrainShuntingPackagePage> {
       initialIndex: 0,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(widget.readOnly ? '调车计划查询' : '调车作业计划'),
+          title: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(widget.readOnly ? '调车计划查询' : '调车作业计划'),
+          ),
           backgroundColor: Colors.white,
           elevation: 1,
           bottom: const TabBar(
@@ -588,10 +592,6 @@ class _TrainShuntingPackagePageState extends State<TrainShuntingPackagePage> {
             ],
           ),
           actions: [
-            IconButton(
-              icon: const Icon(Icons.search),
-              onPressed: _showPackageSearchDialog,
-            ),
             IconButton(
               icon: const Icon(Icons.calendar_today_outlined),
               onPressed: _pickPlanDate,
@@ -1699,7 +1699,6 @@ class _TrainShuntingPlanListPageState extends State<TrainShuntingPlanListPage> {
                           getRemoveUploaded: () =>
                               _slipRemoveUploadedByPlanCode[primaryPlanCode] ==
                               true,
-                          revokePlans: () => _revokePlans(plansInGroup),
                         ),
                       ),
                     );
@@ -1723,7 +1722,7 @@ class _TrainShuntingPlanListPageState extends State<TrainShuntingPlanListPage> {
                                       Flexible(
                                         child: Text(
                                           headerText,
-                                          maxLines: 1,
+                                          maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
                                             fontSize: 18,
@@ -1919,7 +1918,6 @@ class _TrainShuntingPlanDetailPage extends StatefulWidget {
   final XFile? Function() getLocalSetup;
   final XFile? Function() getLocalHook;
   final bool Function() getRemoveUploaded;
-  final Future<bool> Function() revokePlans;
 
   const _TrainShuntingPlanDetailPage({
     Key? key,
@@ -1938,7 +1936,6 @@ class _TrainShuntingPlanDetailPage extends StatefulWidget {
     required this.getLocalSetup,
     required this.getLocalHook,
     required this.getRemoveUploaded,
-    required this.revokePlans,
   }) : super(key: key);
 
   @override
@@ -2196,22 +2193,13 @@ class _TrainShuntingPlanDetailPageState extends State<_TrainShuntingPlanDetailPa
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.title),
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(widget.title),
+        ),
         backgroundColor: Colors.white,
         elevation: 1,
-        actions: widget.readOnly
-            ? [
-                TextButton(
-                  onPressed: () async {
-                    final ok = await widget.revokePlans();
-                    if (ok && mounted) {
-                      Navigator.of(context).pop(true);
-                    }
-                  },
-                  child: const Text('一并撤销'),
-                ),
-              ]
-            : const [],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
