@@ -9,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:logger/logger.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 import 'package:video_thumbnail/video_thumbnail.dart' as vt;
@@ -22,11 +21,29 @@ import '../widgets/zjc_progress_hud.dart';
 final _logger = Logger();
 
 class ZjcCommonUtils {
-  /// 打开微信风格相机：短按拍照、长按录像
+  /// 相机打开互斥标记：打开相机前要做权限检查、等 App 回到前台、等当前帧绘制，
+  /// 并留出相机初始化缓冲，这段时间内重复点击会再次进入打开流程，最终叠出多个
+  /// 相机页面；逐个返回时会连带把下层页面一起退掉（表现为反复自动退出）。
+  static bool _cameraOpening = false;
+
+  /// 占用相机打开名额；已有相机正在打开时返回 false
+  static bool acquireCameraOpenSlot() {
+    if (_cameraOpening) return false;
+    _cameraOpening = true;
+    return true;
+  }
+
+  /// 释放相机打开名额
+  static void releaseCameraOpenSlot() {
+    _cameraOpening = false;
+  }
+
+  /// 打开微信风格相机：默认短按拍照、长按录像
   /// [maxRecordDuration] 最长录像时长
   /// [resolutionPreset] 拍摄分辨率预设（3.8 版本拍照与录像共用该预设）
   /// [compressImageMaxSide] 非空时把拍照结果按最长边压缩后落盘，避免上传原图
   /// [compressImageQuality] 压缩质量 1-100
+  /// [enableRecording] 是否允许录像，false 时只能拍照（不申请麦克风权限）
   /// 返回一个记录 ({file: XFile, isVideo: bool, size: int})，用户取消或失败返回 null
   static Future<Map<String, dynamic>?> openWechatCamera(
     BuildContext context, {
@@ -34,85 +51,115 @@ class ZjcCommonUtils {
     ResolutionPreset resolutionPreset = ResolutionPreset.max,
     int? compressImageMaxSide,
     int compressImageQuality = 85,
+    bool enableRecording = true,
   }) async {
     if (!ZjcDeviceUtils.isMobile) {
       ZjcProgressHUD.showText('当前平台暂不支持');
       return null;
     }
-    // 相机权限
-    final bool cameraGrantedBefore = await Permission.camera.isGranted;
-    final okCamera = await ZjcPermissionUtils.camera();
-    if (!okCamera) return null;
-    // 麦克风权限（录像用）
-    final bool micGrantedBefore = await Permission.microphone.isGranted;
-    final okMic = await ZjcPermissionUtils.microphone();
-    if (!okMic) return null;
-
-    // 首次授权时系统权限弹窗刚关闭，App 还没完全 resume 就创建相机会导致预览黑屏；
-    // 等页面恢复后再给系统相机一点启动时间（之后再打开时权限已授予，无需等待）
-    if (!cameraGrantedBefore || !micGrantedBefore) {
-      await _waitForAppResumed();
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-    }
-
-    AssetEntity? entity;
+    // 连点防护：相机打开前有较长等待，重复进入会叠出多个相机页面
+    if (!acquireCameraOpenSlot()) return null;
     try {
-      entity = await CameraPicker.pickFromCamera(
-        context,
-        pickerConfig: CameraPickerConfig(
-          enableRecording: true, // 始终开启录像能力 → 短按拍照/长按录像
-          maximumRecordingDuration: maxRecordDuration,
-          resolutionPreset: resolutionPreset,
-        ),
-      );
-    } catch (_) {
-      ZjcProgressHUD.showText('无法打开相机，请检查权限设置');
-      return null;
-    }
+      // 相机权限
+      final okCamera = await ZjcPermissionUtils.camera();
+      if (!okCamera) return null;
+      // 麦克风权限（仅录像需要）
+      if (enableRecording) {
+        final okMic = await ZjcPermissionUtils.microphone();
+        if (!okMic) return null;
+      }
 
-    if (entity == null) return null;
+      // 打开前统一防护：等 App 回到前台、当前帧绘制完成，避开黑屏首帧
+      await prepareCameraOpen();
+      if (!context.mounted) return null;
 
-    final File? file = await entity.file;
-    if (file == null) {
-      ZjcProgressHUD.showText('获取文件失败');
-      return null;
-    }
+      AssetEntity? entity;
+      try {
+        entity = await openCameraWithRetry(() => CameraPicker.pickFromCamera(
+              context,
+              pickerConfig: CameraPickerConfig(
+                enableRecording: enableRecording,
+                maximumRecordingDuration: maxRecordDuration,
+                resolutionPreset: resolutionPreset,
+              ),
+            ));
+      } catch (_) {
+        ZjcProgressHUD.showText('无法打开相机，请检查权限设置');
+        return null;
+      }
 
-    final bool exists = await file.exists();
-    final int size = exists ? await file.length() : -1;
-    _logger.i('[openWechatCamera] path=${file.path}, exists=$exists, size=$size, type=${entity.type}');
+      if (entity == null) return null;
 
-    final bool isVideo = entity.type == AssetType.video;
+      final File? file = await entity.file;
+      if (file == null) {
+        ZjcProgressHUD.showText('获取文件失败');
+        return null;
+      }
 
-    // 图片在采集端就压缩：上传体积可降到原图的 1/10 左右
-    String mediaPath = file.path;
-    int mediaSize = size;
-    if (!isVideo && compressImageMaxSide != null) {
-      final compressed = await _compressAssetImage(
-        entity,
-        maxSide: compressImageMaxSide,
-        quality: compressImageQuality,
-      );
-      if (compressed != null) {
-        final compressedSize = await File(compressed).length();
-        if (size > 0 && compressedSize >= size) {
-          // 压缩后没变小，保留原图
-          try {
-            await File(compressed).delete();
-          } catch (_) {}
-        } else {
-          mediaPath = compressed;
-          mediaSize = compressedSize;
-          _logger.i('[openWechatCamera] 图片已压缩 size=$size -> $mediaSize');
+      final bool exists = await file.exists();
+      final int size = exists ? await file.length() : -1;
+      _logger.i('[openWechatCamera] path=${file.path}, exists=$exists, size=$size, type=${entity.type}');
+
+      final bool isVideo = entity.type == AssetType.video;
+
+      // 图片在采集端就压缩：上传体积可降到原图的 1/10 左右
+      String mediaPath = file.path;
+      int mediaSize = size;
+      if (!isVideo && compressImageMaxSide != null) {
+        // 压缩需要时间，期间给出明确反馈，避免用户误以为卡死而点返回
+        ZjcProgressHUD.showLoadingText('正在处理照片...');
+        try {
+          final compressed = await _compressAssetImage(
+            entity,
+            maxSide: compressImageMaxSide,
+            quality: compressImageQuality,
+          );
+          if (compressed != null) {
+            final compressedSize = await File(compressed).length();
+            if (size > 0 && compressedSize >= size) {
+              // 压缩后没变小，保留原图
+              try {
+                await File(compressed).delete();
+              } catch (_) {}
+            } else {
+              mediaPath = compressed;
+              mediaSize = compressedSize;
+              _logger.i('[openWechatCamera] 图片已压缩 size=$size -> $mediaSize');
+            }
+          }
+        } finally {
+          ZjcProgressHUD.hide();
         }
       }
-    }
 
-    return {
-      'file': XFile(mediaPath),
-      'isVideo': isVideo,
-      'size': mediaSize,
-    };
+      return {
+        'file': XFile(mediaPath),
+        'isVideo': isVideo,
+        'size': mediaSize,
+      };
+    } finally {
+      releaseCameraOpenSlot();
+    }
+  }
+
+  /// 打开相机前的统一准备：等 App 回到前台、当前帧绘制完成，并留出相机初始化缓冲。
+  /// 权限弹窗刚关闭或页面转场动画中创建原生预览，会出现黑屏首帧。
+  static Future<void> prepareCameraOpen() async {
+    await _waitForAppResumed();
+    await WidgetsBinding.instance.endOfFrame;
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+  }
+
+  /// 打开相机并自动重试一次：首次创建预览偶发失败（相机未完全释放 / Activity 刚恢复）。
+  /// 用户主动取消返回 null；两次都失败时抛出异常，由调用方提示。
+  static Future<T?> openCameraWithRetry<T>(Future<T?> Function() open) async {
+    try {
+      return await open();
+    } catch (_) {
+      _logger.w('[相机] 首次打开失败，500ms 后重试一次');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      return await open();
+    }
   }
 
   /// 用系统缩略图能力把相册资源压成指定最长边/质量的 JPEG 并写入临时目录，
@@ -142,7 +189,7 @@ class ZjcCommonUtils {
     }
   }
 
-  /// 等待 App 回到前台（权限弹窗关闭后 Activity 需要时间恢复），最多等 3 秒
+  /// 等待 App 回到前台（权限弹窗关闭 / 页面转场后 Activity 需要时间恢复），最多等 3 秒
   static Future<void> _waitForAppResumed() async {
     final binding = WidgetsBinding.instance;
     final deadline = DateTime.now().add(const Duration(seconds: 3));
@@ -421,6 +468,29 @@ class ZjcCommonUtils {
         path: url,
         isVideo: detectedIsVideo,
         fileName: fileName,
+      ),
+    );
+  }
+
+  /// 预览多张网络图片（全屏、可左右滑动、可双指缩放）
+  /// [paths] 后端返回的相对 path 列表；[initialIndex] 起始下标
+  static Future<void> previewNetworkImages(
+    BuildContext context,
+    List<String> paths, {
+    int initialIndex = 0,
+  }) {
+    final valid = paths.where((e) => e.isNotEmpty).toList();
+    if (valid.isEmpty) {
+      ZjcProgressHUD.showText('暂无可预览的照片');
+      return Future.value();
+    }
+    final start = initialIndex.clamp(0, valid.length - 1);
+    return showDialog(
+      context: context,
+      barrierColor: Colors.black,
+      builder: (_) => _NetworkImagesGallery(
+        paths: valid,
+        initialIndex: start,
       ),
     );
   }
@@ -1054,6 +1124,115 @@ class _AllPointsCompletedTipState extends State<_AllPointsCompletedTip> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 多张网络图片全屏预览（左右滑动 + 双指缩放 + 右上角关闭）
+class _NetworkImagesGallery extends StatefulWidget {
+  final List<String> paths;
+  final int initialIndex;
+
+  const _NetworkImagesGallery({
+    required this.paths,
+    required this.initialIndex,
+  });
+
+  @override
+  State<_NetworkImagesGallery> createState() => _NetworkImagesGalleryState();
+}
+
+class _NetworkImagesGalleryState extends State<_NetworkImagesGallery> {
+  late final PageController _controller =
+      PageController(initialPage: widget.initialIndex);
+  late int _current = widget.initialIndex;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: EdgeInsets.zero,
+      child: Stack(
+        children: [
+          PageView.builder(
+            controller: _controller,
+            itemCount: widget.paths.length,
+            onPageChanged: (i) => setState(() => _current = i),
+            itemBuilder: (context, index) => InteractiveViewer(
+              minScale: 0.8,
+              maxScale: 4,
+              child: _GalleryImage(path: widget.paths[index]),
+            ),
+          ),
+          Positioned(
+            top: MediaQuery.of(context).padding.top + 8,
+            left: 12,
+            right: 4,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${_current + 1}/${widget.paths.length}',
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, color: Colors.white),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GalleryImage extends StatefulWidget {
+  final String path;
+
+  const _GalleryImage({required this.path});
+
+  @override
+  State<_GalleryImage> createState() => _GalleryImageState();
+}
+
+class _GalleryImageState extends State<_GalleryImage> {
+  late final Future<Uint8List?> _future =
+      ZjcCommonUtils.loadImageBytes(widget.path);
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List?>(
+      future: _future,
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (bytes != null) {
+          return Center(child: Image.memory(bytes, fit: BoxFit.contain));
+        }
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(color: Colors.white70),
+          );
+        }
+        return const Center(
+          child: Icon(
+            Icons.broken_image_outlined,
+            color: Colors.white38,
+            size: 40,
+          ),
+        );
+      },
     );
   }
 }

@@ -1,9 +1,10 @@
 import 'dart:typed_data';
 
+import 'package:camera/camera.dart' show ResolutionPreset;
+
 import '../../index.dart';
 
 const Color _wsPrimary = Color(0xFF2F6FED);
-const Color _wsMissing = Color(0xFFE34D59);
 
 int? _toInt(dynamic v) {
   if (v == null) return null;
@@ -15,21 +16,17 @@ int? _toInt(dynamic v) {
 String _str(dynamic v) => v == null ? '' : v.toString();
 
 String _fmtTime(dynamic v) {
-  var s = _str(v);
-  if (s.isEmpty) return '';
-  s = s.replaceFirst('T', ' ');
-  if (s.length > 19) s = s.substring(0, 19);
-  return s;
-}
-
-List<Map<String, dynamic>> _asList(dynamic v) {
-  if (v is List) {
-    return v
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
+  if (v == null) return '';
+  if (v is num) {
+    final raw = v.toInt();
+    final ms = raw > 1000000000000 ? raw : raw * 1000;
+    final dt = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${dt.year}-${two(dt.month)}-${two(dt.day)} '
+        '${two(dt.hour)}:${two(dt.minute)}';
   }
-  return const <Map<String, dynamic>>[];
+  final s = v.toString().trim();
+  return s.isEmpty ? '' : s.replaceFirst('T', ' ');
 }
 
 String _wsLocation(Map<String, dynamic> ws) {
@@ -41,7 +38,8 @@ String _wsLocation(Map<String, dynamic> ws) {
   return [house, area].where((e) => e.isNotEmpty).join(' ');
 }
 
-/// 工位提报：工位列表 → 工位台账 → 新增提报
+/// 工位提报：单页面完成
+/// 选择工位（仅展示车间/工位名称/工位地点）→ 填作业内容 → 确认 → 提报
 class StationSubmitPage extends StatefulWidget {
   const StationSubmitPage({super.key});
 
@@ -51,12 +49,34 @@ class StationSubmitPage extends StatefulWidget {
 
 class _StationSubmitPageState extends State<StationSubmitPage> {
   final ProductApi _api = ProductApi();
-  final TextEditingController _keywordController = TextEditingController();
+  final List<_MissingItemDraft> _items = [_MissingItemDraft()];
 
-  bool _onlyMissing = false;
-  bool _loading = true;
-  String? _error;
   List<Map<String, dynamic>> _workstations = const [];
+  Map<String, dynamic>? _selectedWs;
+  bool _loadingWs = true;
+  String? _wsError;
+
+  List<Map<String, dynamic>> _jcTypes = const [];
+  List<Map<String, dynamic>> _repairProcs = const [];
+  /// 作业类型字典（不传 category，返回全部启用项）
+  List<Map<String, dynamic>> _itemTypes = const [];
+  String? _typeCode;
+  String? _repairProcCode;
+  bool _submitting = false;
+
+  /// 页面滚动控制器（新增零部件后滚到底部）
+  final ScrollController _pageController = ScrollController();
+
+  /// 当前展开编辑的条目：已填完的条目默认折叠成一行，点它或新增时才展开
+  _MissingItemDraft? _editing;
+
+  /// 卡片左侧色条（按序号循环）
+  static const List<Color> _itemAccentColors = [
+    Color(0xFF2F6FED),
+    Color(0xFF14A3A3),
+    Color(0xFFF59E0B),
+    Color(0xFF8B5CF6),
+  ];
 
   int? get _deptId =>
       Global.profile.permissions?.user.deptId ??
@@ -65,649 +85,10 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _keywordController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final list = await _api.getWorkstationMissingWorkstations(
-        deptId: _deptId,
-        keyword: _keywordController.text,
-        onlyMissing: _onlyMissing,
-      );
-      if (!mounted) return;
-      setState(() {
-        _workstations = list;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = '工位加载失败，请稍后重试';
-        _loading = false;
-      });
-    }
-  }
-
-  Future<void> _openDetail(Map<String, dynamic> ws) async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => _WorkstationDetailPage(workstation: ws),
-      ),
-    );
-    if (mounted) _load();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F6F8),
-      appBar: AppBar(
-        title: const Text('工位提报'),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loading ? null : _load,
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _keywordController,
-                    textInputAction: TextInputAction.search,
-                    onSubmitted: (_) => _load(),
-                    decoration: InputDecoration(
-                      hintText: '搜索工位名称',
-                      isDense: true,
-                      filled: true,
-                      fillColor: const Color(0xFFF5F6F8),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      prefixIcon: const Icon(Icons.search, size: 20),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilterChip(
-                  label: const Text('只看有缺失', style: TextStyle(fontSize: 12)),
-                  selected: _onlyMissing,
-                  selectedColor: const Color(0xFFFFF1E6),
-                  checkmarkColor: Colors.orange,
-                  onSelected: (v) {
-                    setState(() => _onlyMissing = v);
-                    _load();
-                  },
-                ),
-              ],
-            ),
-          ),
-          Expanded(child: _buildBody()),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBody() {
-    if (_loading && _workstations.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_error != null && _workstations.isEmpty) {
-      return _wsErrorView(_error!, _load);
-    }
-    if (_workstations.isEmpty) {
-      return RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: const [
-            SizedBox(height: 140),
-            Center(child: Text('暂无工位', style: TextStyle(color: Colors.grey))),
-          ],
-        ),
-      );
-    }
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView.builder(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(12),
-        itemCount: _workstations.length,
-        itemBuilder: (context, index) => _buildWorkstationCard(
-          _workstations[index],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildWorkstationCard(Map<String, dynamic> ws) {
-    final name = _str(ws['workstationName']);
-    final dept = _str(ws['deptName']);
-    final location = _wsLocation(ws);
-    final count = _toInt(ws['itemCount']) ?? 0;
-    final lastTime = _fmtTime(ws['lastReportTime']);
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      elevation: 0,
-      color: Colors.white,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => _openDetail(ws),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEAF3FF),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(Icons.place_outlined, color: _wsPrimary),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        if (count > 0)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFECE8),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              '缺失 $count',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: _wsMissing,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    if (dept.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          dept,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.black54,
-                          ),
-                        ),
-                      ),
-                    if (location.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          location,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.black54,
-                          ),
-                        ),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        lastTime.isEmpty ? '暂无提报记录' : '最近提报 $lastTime',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Colors.black38,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const Icon(Icons.chevron_right, color: Colors.black26),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 工位详情：缺失台账列表
-class _WorkstationDetailPage extends StatefulWidget {
-  final Map<String, dynamic> workstation;
-
-  const _WorkstationDetailPage({required this.workstation});
-
-  @override
-  State<_WorkstationDetailPage> createState() => _WorkstationDetailPageState();
-}
-
-class _WorkstationDetailPageState extends State<_WorkstationDetailPage> {
-  final ProductApi _api = ProductApi();
-
-  bool _loading = true;
-  String? _error;
-  List<Map<String, dynamic>> _ledgers = const [];
-
-  String get _workstationCode => _str(widget.workstation['workstationCode']);
-  String get _workstationName => _str(widget.workstation['workstationName']);
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final list = await _api.getWorkstationMissingLedgers(
-        workstationCode: _workstationCode,
-      );
-      if (!mounted) return;
-      setState(() {
-        _ledgers = list;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = '缺失台账加载失败，请稍后重试';
-        _loading = false;
-      });
-    }
-  }
-
-  Future<void> _openReport() async {
-    final ok = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => _MissingReportPage(workstation: widget.workstation),
-      ),
-    );
-    if (ok == true) {
-      _load();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dept = _str(widget.workstation['deptName']);
-    final location = _wsLocation(widget.workstation);
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F6F8),
-      appBar: AppBar(title: Text(_workstationName), centerTitle: true),
-      body: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.precision_manufacturing_outlined,
-                      size: 18,
-                      color: _wsPrimary,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        _workstationName,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (dept.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: _infoRow('车间', dept),
-                  ),
-                if (location.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: _infoRow('地点', location),
-                  ),
-              ],
-            ),
-          ),
-          Expanded(child: _buildBody()),
-        ],
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: SizedBox(
-            height: 46,
-            child: ElevatedButton.icon(
-              onPressed: _openReport,
-              icon: const Icon(Icons.add, size: 20),
-              label: const Text('新增提报'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _wsPrimary,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _infoRow(String label, String value) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 64,
-          child: Text(
-            label,
-            style: const TextStyle(fontSize: 13, color: Colors.black45),
-          ),
-        ),
-        Expanded(
-          child: Text(value, style: const TextStyle(fontSize: 13)),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildBody() {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_error != null) {
-      return _wsErrorView(_error!, _load);
-    }
-    if (_ledgers.isEmpty) {
-      return RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: const [
-            SizedBox(height: 100),
-            Center(
-              child: Text(
-                '暂无缺失台账，点击下方按钮新增提报',
-                style: TextStyle(color: Colors.grey, fontSize: 13),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView.builder(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(12),
-        itemCount: _ledgers.length,
-        itemBuilder: (context, index) => _buildLedgerCard(_ledgers[index]),
-      ),
-    );
-  }
-
-  Widget _buildLedgerCard(Map<String, dynamic> ledger) {
-    final status = _toInt(ledger['ledgerStatus']) ?? 0;
-    final createdBy = _str(ledger['createdBy']);
-    final createdTime = _fmtTime(ledger['createdTime']);
-    final remark = _str(ledger['remark']);
-    final items = _asList(ledger['itemList'])
-      ..sort(
-        (a, b) => (_toInt(a['sort']) ?? 0).compareTo(_toInt(b['sort']) ?? 0),
-      );
-    final typeName = _str(ledger['typeName']);
-    final repairProcName = _str(ledger['repairProcName']);
-    final handleBy = _str(ledger['handleBy']);
-    final handleTime = _fmtTime(ledger['handleTime']);
-    final handleRemark = _str(ledger['handleRemark']);
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      elevation: 0,
-      color: Colors.white,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: status == 1
-                        ? const Color(0xFFE8F6ED)
-                        : const Color(0xFFFFF3E6),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    status == 1 ? '已处理' : '待处理',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: status == 1
-                          ? const Color(0xFF2BA471)
-                          : const Color(0xFFED7B2F),
-                    ),
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  [createdBy, createdTime].where((e) => e.isNotEmpty).join('  '),
-                  style: const TextStyle(fontSize: 11, color: Colors.black38),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            const Divider(height: 1),
-            if (typeName.isNotEmpty || repairProcName.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  '机型/修程：${[typeName, repairProcName].where((e) => e.isNotEmpty).join(' - ')}',
-                  style: const TextStyle(fontSize: 12, color: Colors.black54),
-                ),
-              ),
-            ...items.map(_buildItemRow),
-            if (remark.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  '备注：$remark',
-                  style: const TextStyle(fontSize: 12, color: Colors.black54),
-                ),
-              ),
-            if (status == 1)
-              Container(
-                width: double.infinity,
-                margin: const EdgeInsets.only(top: 10),
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF7F8FA),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  [
-                    '处理人：${handleBy.isEmpty ? '-' : handleBy}',
-                    if (handleTime.isNotEmpty) '处理时间：$handleTime',
-                    if (handleRemark.isNotEmpty) '处理说明：$handleRemark',
-                  ].join('\n'),
-                  style: const TextStyle(fontSize: 12, color: Colors.black54),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildItemRow(Map<String, dynamic> item) {
-    final partName = _str(item['partName']);
-    final itemTypeName = _str(item['itemTypeName']);
-    final missingType = _toInt(item['missingType']) ?? 1;
-    final configured = item['configured'];
-    final images = (item['imageUrlList'] is List)
-        ? (item['imageUrlList'] as List).map((e) => _str(e)).where((e) => e.isNotEmpty).toList()
-        : <String>[];
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            partName.isEmpty ? '（未填写零部件）' : partName,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-          ),
-          const SizedBox(height: 5),
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            children: [
-              if (itemTypeName.isNotEmpty) _tag(itemTypeName),
-              _tag(
-                missingType == 2 ? '作业类型缺失' : '零部件缺失',
-                color: _wsMissing,
-              ),
-              if (configured == false)
-                _tag('核对：缺失', color: _wsMissing)
-              else if (configured == true)
-                _tag('工位配置中已存在', color: Colors.black45)
-              else
-                _tag('核对：—', color: Colors.black38),
-            ],
-          ),
-          if (images.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: images
-                    .map(
-                      (p) => _RemoteThumb(
-                        path: p,
-                        isVideo: ZjcCommonUtils.isVideoMedia(downloadUrl: p),
-                      ),
-                    )
-                    .toList(),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _tag(String text, {Color? color}) {
-    final c = color ?? Colors.black54;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: c.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: c.withOpacity(0.25)),
-      ),
-      child: Text(text, style: TextStyle(fontSize: 11, color: c)),
-    );
-  }
-}
-
-/// 新增工位缺失提报
-class _MissingReportPage extends StatefulWidget {
-  final Map<String, dynamic> workstation;
-
-  const _MissingReportPage({required this.workstation});
-
-  @override
-  State<_MissingReportPage> createState() => _MissingReportPageState();
-}
-
-class _MissingItemDraft {
-  final TextEditingController nameController = TextEditingController();
-  int? itemType;
-  final List<String> imagePaths = [];
-  bool uploading = false;
-
-  void dispose() => nameController.dispose();
-}
-
-class _MissingReportPageState extends State<_MissingReportPage> {
-  final ProductApi _api = ProductApi();
-  final TextEditingController _remarkController = TextEditingController();
-  final List<_MissingItemDraft> _items = [_MissingItemDraft()];
-
-  List<Map<String, dynamic>> _typeProcList = const [];
-  List<Map<String, dynamic>> _itemTypes = const [];
-  String? _typeCode;
-  String? _repairProcCode;
-  String? _typeProcCode;
-  bool _submitting = false;
-
-  String get _workstationCode => _str(widget.workstation['workstationCode']);
-
-  @override
-  void initState() {
-    super.initState();
-    _typeProcList = _asList(widget.workstation['typeProcList']);
+    _editing = _items.first;
+    _loadWorkstations();
+    _loadJcTypes();
+    _loadRepairProcs();
     _loadItemTypes();
   }
 
@@ -716,12 +97,55 @@ class _MissingReportPageState extends State<_MissingReportPage> {
     for (final item in _items) {
       item.dispose();
     }
-    _remarkController.dispose();
+    _pageController.dispose();
     super.dispose();
   }
 
+  Future<void> _loadWorkstations() async {
+    setState(() {
+      _loadingWs = true;
+      _wsError = null;
+    });
+    try {
+      var list = await _api.getWorkstationMissingWorkstations(
+        deptId: _deptId,
+      );
+      // 当前车间查不到工位时回退为全部车间（接口文档：deptId 不确定可不传）
+      if (list.isEmpty && _deptId != null) {
+        final all = await _api.getWorkstationMissingWorkstations();
+        if (all.isNotEmpty) {
+          AppLogger.logger.i(
+              '[工位提报] 车间 $_deptId 无工位，已回退为全部车间，共 ${all.length} 个');
+          list = all;
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _workstations = list;
+        _loadingWs = false;
+        // 刷新后同步已选工位的最新数据
+        final code = _str(_selectedWs?['workstationCode']);
+        if (code.isNotEmpty) {
+          for (final ws in list) {
+            if (_str(ws['workstationCode']) == code) {
+              _selectedWs = ws;
+              break;
+            }
+          }
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _wsError = '工位加载失败，请重试';
+        _loadingWs = false;
+      });
+    }
+  }
+
+  /// 拉取作业类型字典（不传 category，返回全部启用项）
   Future<void> _loadItemTypes() async {
-    final list = await _api.getWorkstationMissingItemTypes(category: 0);
+    final list = await _api.getWorkstationMissingItemTypes();
     if (!mounted) return;
     final seen = <int>{};
     final result = <Map<String, dynamic>>[];
@@ -731,70 +155,142 @@ class _MissingReportPageState extends State<_MissingReportPage> {
       if (code == null || label.isEmpty || !seen.add(code)) continue;
       result.add({'dictCode': code, 'dictLabel': label});
     }
-    setState(() => _itemTypes = result);
+    setState(() {
+      _itemTypes = result;
+      // 字典就绪后附带选中第一个作业类型（用户已选的不覆盖）
+      final first = result.isEmpty ? null : result.first['dictCode'] as int;
+      if (first != null) {
+        for (final item in _items) {
+          item.itemType ??= first;
+        }
+      }
+    });
   }
 
-  List<Map<String, dynamic>> get _typeOptions {
+  /// 机型：/subparts/jcType/selectAll
+  Future<void> _loadJcTypes() async {
+    final r = await _api.getJcType(
+      queryParametrs: {'pageNum': 0, 'pageSize': 0},
+    );
+    if (!mounted) return;
     final seen = <String>{};
     final result = <Map<String, dynamic>>[];
-    for (final e in _typeProcList) {
-      final code = _str(e['typeCode']);
-      final name = _str(e['typeName']);
+    for (final e in r.toMapList()) {
+      final code = _str(e['code']);
+      final name = _str(e['name']);
       if (code.isEmpty || name.isEmpty || !seen.add(code)) continue;
       result.add({'code': code, 'name': name});
     }
-    return result;
+    setState(() => _jcTypes = result);
   }
 
-  List<Map<String, dynamic>> get _procOptions {
+  /// 修程：/subparts/repairProc/selectAll
+  Future<void> _loadRepairProcs() async {
+    final r = await _api.getRepairProc(
+      queryParametrs: {'pageNum': 0, 'pageSize': 0},
+    );
+    if (!mounted) return;
     final seen = <String>{};
     final result = <Map<String, dynamic>>[];
-    for (final e in _typeProcList) {
-      if (_str(e['typeCode']) != _typeCode) continue;
-      final code = _str(e['repairProcCode']);
-      final name = _str(e['repairProcName']);
+    for (final e in r.toMapList()) {
+      final code = _str(e['code']);
+      final name = _str(e['name']);
       if (code.isEmpty || name.isEmpty || !seen.add(code)) continue;
       result.add({'code': code, 'name': name});
     }
-    return result;
+    setState(() => _repairProcs = result);
   }
+
+  void _selectWorkstation(Map<String, dynamic> ws) {
+    setState(() => _selectedWs = ws);
+  }
+
+  Future<void> _pickWorkstation() async {
+    if (_loadingWs) {
+      showToast('工位加载中，请稍候');
+      return;
+    }
+    if (_wsError != null || _workstations.isEmpty) {
+      await _loadWorkstations();
+      if (!mounted) return;
+      if (_workstations.isEmpty) {
+        showToast('暂无可选工位');
+        return;
+      }
+    }
+    final picked = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (_) => _WorkstationPickerSheet(
+        workstations: _workstations,
+        current: _selectedWs,
+      ),
+    );
+    if (picked != null && mounted) _selectWorkstation(picked);
+  }
+
+  String _itemTypeLabel(int? code) {
+    if (code == null) return '';
+    for (final e in _itemTypes) {
+      if (e['dictCode'] == code) return e['dictLabel'] as String;
+    }
+    return '';
+  }
+
+  Map<int, String> get _itemTypeLabels => {
+        for (final e in _itemTypes) e['dictCode'] as int: e['dictLabel'] as String,
+      };
 
   void _onTypeChanged(String? code) {
     setState(() {
       _typeCode = code;
       _repairProcCode = null;
-      _typeProcCode = null;
     });
   }
 
   void _onProcChanged(String? code) {
-    var typeProcCode = '';
-    if (code != null) {
-      for (final e in _typeProcList) {
-        if (_str(e['typeCode']) == _typeCode &&
-            _str(e['repairProcCode']) == code) {
-          typeProcCode = _str(e['workstationTypeProcCode']);
-          break;
-        }
-      }
-    }
-    setState(() {
-      _repairProcCode = code;
-      _typeProcCode = typeProcCode.isEmpty ? null : typeProcCode;
-    });
+    setState(() => _repairProcCode = code);
   }
 
   void _addItem() {
-    setState(() => _items.add(_MissingItemDraft()));
+    final draft = _MissingItemDraft();
+    setState(() {
+      _items.add(draft);
+      _editing = draft;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_pageController.hasClients) {
+        _pageController.animateTo(
+          _pageController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+      draft.nameFocus.requestFocus();
+    });
   }
+
+  bool _isItemComplete(_MissingItemDraft draft) =>
+      draft.nameController.text.trim().isNotEmpty &&
+      draft.itemType != null &&
+      draft.imagePaths.isNotEmpty;
+
+  /// 已完成（名称 + 作业类型 + 现场照片）的条数
+  int get _completeCount => _items.where(_isItemComplete).length;
 
   void _removeItem(int index) {
     if (_items.length <= 1) {
-      showToast('至少保留一条作业内容');
+      showToast('至少保留一条工位作业内容');
       return;
     }
     setState(() {
-      _items.removeAt(index).dispose();
+      final removed = _items.removeAt(index);
+      if (identical(removed, _editing)) _editing = null;
+      removed.dispose();
     });
   }
 
@@ -804,41 +300,16 @@ class _MissingReportPageState extends State<_MissingReportPage> {
       showToast('照片过多，请减少照片数量');
       return;
     }
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_camera_outlined),
-              title: const Text('拍照'),
-              onTap: () => Navigator.pop(ctx, ImageSource.camera),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('从相册选择'),
-              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
-            ),
-          ],
-        ),
-      ),
+    // 与检修作业项点保持一致：只能现场拍照，不支持相册/录像；采集端压缩
+    final result = await ZjcCommonUtils.openWechatCamera(
+      context,
+      resolutionPreset: ResolutionPreset.high,
+      compressImageMaxSide: 1280,
+      compressImageQuality: 75,
+      enableRecording: false,
     );
-    if (source == null) return;
-
-    XFile? picked;
-    try {
-      picked = await ImagePicker().pickImage(
-        source: source,
-        imageQuality: 70,
-        maxWidth: 1600,
-        maxHeight: 1600,
-      );
-    } catch (e) {
-      showToast('打开相机/相册失败');
-      return;
-    }
-    if (picked == null) return;
+    if (result == null || !mounted) return;
+    final XFile picked = result['file'];
 
     setState(() => draft.uploading = true);
     final path = await _api.uploadWorkstationMissingImage(picked);
@@ -857,11 +328,14 @@ class _MissingReportPageState extends State<_MissingReportPage> {
     }
   }
 
-  Future<bool> _checkConfigured(List<Map<String, dynamic>> rows) async {
+  Future<bool> _checkConfigured(
+    Map<String, dynamic> ws,
+    List<Map<String, dynamic>> rows,
+  ) async {
     if (_typeCode == null || _repairProcCode == null) return true;
     SmartDialog.showLoading(msg: '核对工位配置...');
     final configured = await _api.getWorkstationMissingConfigured(
-      workstationCode: _workstationCode,
+      workstationCode: _str(ws['workstationCode']),
       typeCode: _typeCode,
       repairProcCode: _repairProcCode,
     );
@@ -903,30 +377,52 @@ class _MissingReportPageState extends State<_MissingReportPage> {
 
   Future<void> _submit() async {
     if (_submitting) return;
+    final ws = _selectedWs;
+    if (ws == null) {
+      showToast('请先选择工位');
+      return;
+    }
 
     final rows = <Map<String, dynamic>>[];
+    final confirmRows = <Map<String, dynamic>>[];
     for (var i = 0; i < _items.length; i++) {
       final draft = _items[i];
       final name = draft.nameController.text.trim();
       final hasOther = draft.itemType != null || draft.imagePaths.isNotEmpty;
       if (name.isEmpty && !hasOther) continue;
       if (name.isEmpty) {
-        showToast('第 ${i + 1} 条作业内容的零部件名称不能为空');
+        showToast('第 ${i + 1} 条工位作业内容的零部件名称不能为空');
+        return;
+      }
+      if (draft.itemType == null) {
+        showToast('第 ${i + 1} 条工位作业内容请选择作业类型');
+        return;
+      }
+      if (draft.imagePaths.isEmpty) {
+        showToast('第 ${i + 1} 条工位作业内容请先拍照');
         return;
       }
       rows.add({
         'partName': name,
-        if (draft.itemType != null) 'itemType': draft.itemType,
-        if (draft.imagePaths.isNotEmpty)
-          'imageUrlList': List<String>.from(draft.imagePaths),
+        'itemType': draft.itemType,
+        'imageUrlList': List<String>.from(draft.imagePaths),
+      });
+      confirmRows.add({
+        'partName': name,
+        'itemTypeName': _itemTypeLabel(draft.itemType),
+        'images': List<String>.from(draft.imagePaths),
       });
     }
     if (rows.isEmpty) {
-      showToast('请至少填写一条作业内容（零部件名称必填）');
+      showToast('请至少填写一条工位作业内容（零部件名称、作业类型必填）');
       return;
     }
-    if (_typeCode != null && _repairProcCode == null) {
-      showToast('已选择机型，请同时选择修程');
+    if (_typeCode == null) {
+      showToast('请选择机型');
+      return;
+    }
+    if (_repairProcCode == null) {
+      showToast('请选择修程');
       return;
     }
     for (final row in rows) {
@@ -937,18 +433,24 @@ class _MissingReportPageState extends State<_MissingReportPage> {
       }
     }
 
+    // 提交前确认：先汇总展示本次要提报的内容，确认后才真正提交
+    final confirmed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => _ReportConfirmPage(rows: confirmRows),
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+
     setState(() => _submitting = true);
     try {
-      final canSubmit = await _checkConfigured(rows);
+      final canSubmit = await _checkConfigured(ws, rows);
       if (!canSubmit || !mounted) return;
 
       final data = <String, dynamic>{
-        'workstationCode': _workstationCode,
-        if (_typeCode != null) 'typeCode': _typeCode,
-        if (_repairProcCode != null) 'repairProcCode': _repairProcCode,
-        if (_typeProcCode != null) 'workstationTypeProcCode': _typeProcCode,
-        if (_remarkController.text.trim().isNotEmpty)
-          'remark': _remarkController.text.trim(),
+        'workstationCode': _str(ws['workstationCode']),
+        'typeCode': _typeCode,
+        'repairProcCode': _repairProcCode,
         'itemList': rows,
       };
       SmartDialog.showLoading(msg: '提交中...');
@@ -956,7 +458,8 @@ class _MissingReportPageState extends State<_MissingReportPage> {
       SmartDialog.dismiss();
       if (!mounted) return;
       showToast('提报成功');
-      Navigator.pop(context, true);
+      // 单页流程：清空作业内容，保留已选工位，可继续提报下一条
+      _resetForm();
     } catch (e) {
       SmartDialog.dismiss();
       if (!mounted) return;
@@ -973,61 +476,79 @@ class _MissingReportPageState extends State<_MissingReportPage> {
     }
   }
 
+  void _resetForm() {
+    setState(() {
+      for (final item in _items) {
+        item.dispose();
+      }
+      _items
+        ..clear()
+        ..add(_MissingItemDraft());
+      _typeCode = null;
+      _repairProcCode = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final dept = _str(widget.workstation['deptName']);
-    final location = _wsLocation(widget.workstation);
     return Scaffold(
       backgroundColor: const Color(0xFFF5F6F8),
-      appBar: AppBar(title: const Text('新增工位缺失提报'), centerTitle: true),
+      appBar: AppBar(
+        title: const Text('工位提报'),
+        centerTitle: true,
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        elevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: _loadingWs ? null : _loadWorkstations,
+          ),
+        ],
+      ),
       body: ListView(
+        controller: _pageController,
         padding: const EdgeInsets.all(12),
         children: [
-          _sectionCard(
-            title: '工位信息',
-            children: [
-              _readonlyRow('车间', dept),
-              _readonlyRow('工位名称', _str(widget.workstation['workstationName'])),
-              if (location.isNotEmpty) _readonlyRow('工位地点', location),
-            ],
-          ),
+          _buildWorkstationCard(),
           const SizedBox(height: 10),
-          if (_typeOptions.isNotEmpty) ...[
-            _sectionCard(
-              title: '功能要素（选填）',
-              children: [
-                _typeDropdown(),
-                if (_procOptions.isNotEmpty) _procDropdown(),
-              ],
-            ),
-            const SizedBox(height: 10),
-          ],
           _sectionCard(
-            title: '作业内容',
+            title: '机型修程',
             children: [
-              ...List.generate(_items.length, _buildItemEditor),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: _addItem,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('新增一条'),
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _typeDropdown()),
+                  const SizedBox(width: 8),
+                  Expanded(child: _procDropdown()),
+                ],
               ),
             ],
           ),
           const SizedBox(height: 10),
           _sectionCard(
-            title: '备注',
+            title: '工位作业内容',
+            trailing: Text(
+              '已填 $_completeCount/${_items.length}',
+              style: const TextStyle(fontSize: 12, color: Colors.black45),
+            ),
             children: [
-              TextField(
-                controller: _remarkController,
-                maxLines: 3,
-                maxLength: 1000,
-                decoration: const InputDecoration(
-                  hintText: '补充说明（选填）',
-                  border: InputBorder.none,
-                  counterText: '',
+              ...List.generate(_items.length, _buildItemEditor),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                height: 40,
+                child: OutlinedButton.icon(
+                  onPressed: _addItem,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: Text('新增第 ${_items.length + 1} 条'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _wsPrimary,
+                    side: const BorderSide(color: Color(0xFFBBD0F5)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -1036,77 +557,218 @@ class _MissingReportPageState extends State<_MissingReportPage> {
         ],
       ),
       bottomNavigationBar: SafeArea(
-        child: Padding(
+        child: Container(
+          color: Colors.white,
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: SizedBox(
-            height: 46,
-            child: ElevatedButton(
-              onPressed: _submitting ? null : _submit,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _wsPrimary,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+          child: Row(
+            children: [
+              Text(
+                _items.length == _completeCount
+                    ? '共 ${_items.length} 项'
+                    : '共 ${_items.length} 项 · ${_items.length - _completeCount} 项待补拍',
+                style: const TextStyle(fontSize: 12, color: Colors.black45),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: ElevatedButton(
+                    onPressed: (_submitting ||
+                            _completeCount != _items.length)
+                        ? null
+                        : _submit,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _wsPrimary,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: const Color(0xFFC6D6F2),
+                      disabledForegroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                    ),
+                    child: _submitting
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Text(
+                            '提交（$_completeCount/${_items.length}）',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                  ),
                 ),
               ),
-              child: _submitting
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Text('提交'),
-            ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  Widget _sectionCard({required String title, required List<Widget> children}) {
+  /// 工位选择卡：未选时点击选择；已选时只展示车间/工位名称/工位地点
+  Widget _buildWorkstationCard() {
+    final ws = _selectedWs;
+    return _sectionCard(
+      title: '工位',
+      trailing: ws == null
+          ? null
+          : InkWell(
+              onTap: _pickWorkstation,
+              child: const Text(
+                '更换',
+                style: TextStyle(fontSize: 13, color: _wsPrimary),
+              ),
+            ),
+      children: [
+        if (ws == null)
+          InkWell(
+            onTap: _pickWorkstation,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                children: [
+                  const Icon(Icons.place_outlined, size: 18, color: _wsPrimary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _wsError ?? (_loadingWs ? '工位加载中...' : '请选择工位'),
+                      style: const TextStyle(fontSize: 14, color: Colors.black54),
+                    ),
+                  ),
+                  if (_loadingWs)
+                    const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  else
+                    const Icon(Icons.chevron_right, color: Colors.black26),
+                ],
+              ),
+            ),
+          )
+        else ...[
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              const Icon(Icons.place_outlined, size: 15, color: Colors.black45),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  [_str(ws['deptName']), _str(ws['workstationName'])]
+                      .where((e) => e.isNotEmpty)
+                      .join(' · '),
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (_wsLocation(ws).isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF2F4F7),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                // 地点完整展示，过长时换行而不是省略
+                child: Text(
+                  '地点：${_wsLocation(ws)}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Colors.black45,
+                  ),
+                ),
+              ),
+            ),
+          const SizedBox(height: 4),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: InkWell(
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => _WorkstationLedgerPage(
+                    workstation: ws,
+                    itemTypeLabels: _itemTypeLabels,
+                  ),
+                ),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '查看提报记录',
+                    style: TextStyle(fontSize: 12, color: Colors.black45),
+                  ),
+                  Icon(Icons.chevron_right, size: 15, color: Colors.black26),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _sectionCard({
+    required String title,
+    required List<Widget> children,
+    Widget? trailing,
+  }) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFEDF0F5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          Row(
+            children: [
+              Container(
+                width: 3,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: _wsPrimary,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (trailing != null) ...[
+                const Spacer(),
+                trailing,
+              ],
+            ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           ...children,
-        ],
-      ),
-    );
-  }
-
-  Widget _readonlyRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 72,
-            child: Text(
-              label,
-              style: const TextStyle(fontSize: 13, color: Colors.black45),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value.isEmpty ? '-' : value,
-              style: const TextStyle(fontSize: 13),
-            ),
-          ),
         ],
       ),
     );
@@ -1116,8 +778,8 @@ class _MissingReportPageState extends State<_MissingReportPage> {
     return DropdownButtonFormField<String>(
       value: _typeCode,
       isExpanded: true,
-      decoration: _dropdownDecoration('机型'),
-      items: _typeOptions
+      decoration: _dropdownDecoration('机型（必填）'),
+      items: _jcTypes
           .map(
             (e) => DropdownMenuItem<String>(
               value: e['code'] as String,
@@ -1130,33 +792,31 @@ class _MissingReportPageState extends State<_MissingReportPage> {
   }
 
   Widget _procDropdown() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: DropdownButtonFormField<String>(
-        value: _repairProcCode,
-        isExpanded: true,
-        decoration: _dropdownDecoration('修程'),
-        items: _procOptions
-            .map(
-              (e) => DropdownMenuItem<String>(
-                value: e['code'] as String,
-                child:
-                    Text(e['name'] as String, overflow: TextOverflow.ellipsis),
-              ),
-            )
-            .toList(),
-        onChanged: _onProcChanged,
-      ),
+    return DropdownButtonFormField<String>(
+      value: _repairProcCode,
+      isExpanded: true,
+      decoration: _dropdownDecoration('修程（必填）'),
+      items: _repairProcs
+          .map(
+            (e) => DropdownMenuItem<String>(
+              value: e['code'] as String,
+              child:
+                  Text(e['name'] as String, overflow: TextOverflow.ellipsis),
+            ),
+          )
+          .toList(),
+      onChanged: _onProcChanged,
     );
   }
 
   InputDecoration _dropdownDecoration(String label) {
     return InputDecoration(
       labelText: label,
+      labelStyle: const TextStyle(fontSize: 12, color: Colors.black45),
       isDense: true,
       filled: true,
-      fillColor: const Color(0xFFF7F8FA),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      fillColor: const Color(0xFFF4F6F9),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(8),
         borderSide: BorderSide.none,
@@ -1164,115 +824,1075 @@ class _MissingReportPageState extends State<_MissingReportPage> {
     );
   }
 
+  /// 状态标签：已完成 / 未拍照 / 待完善
+  Widget _statusChip(_MissingItemDraft draft) {
+    final complete = _isItemComplete(draft);
+    final noPhoto = draft.imagePaths.isEmpty;
+    final text = complete ? '已完成' : (noPhoto ? '未拍照' : '待完善');
+    final bg = complete ? const Color(0xFFE7F7EE) : const Color(0xFFFDECEC);
+    final fg = complete ? const Color(0xFF18A058) : const Color(0xFFE5484D);
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(text, style: TextStyle(fontSize: 11, color: fg)),
+    );
+  }
+
+  /// 作业类型：浅蓝底的小下拉
+  Widget _typePill(_MissingItemDraft draft) {
+    return Container(
+      width: 86,
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEAF1FE),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<int>(
+          value: draft.itemType,
+          isExpanded: true,
+          isDense: true,
+          icon: const Icon(
+            Icons.keyboard_arrow_down,
+            size: 16,
+            color: Colors.black45,
+          ),
+          hint: const Text(
+            '选择作业类型',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: Colors.black45),
+          ),
+          style: const TextStyle(fontSize: 11, color: Colors.black87),
+          items: _itemTypes
+              .map(
+                (e) => DropdownMenuItem<int>(
+                  value: e['dictCode'] as int,
+                  child: Text(
+                    e['dictLabel'] as String,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              )
+              .toList(),
+          onChanged: (v) => setState(() => draft.itemType = v),
+        ),
+      ),
+    );
+  }
+
+  /// 现场照片区：无照片显示“去拍照”，有照片显示缩略图 + 补拍
+  Widget _photoArea(_MissingItemDraft draft) {
+    if (draft.uploading) {
+      return Container(
+        width: 88,
+        height: 44,
+        decoration: BoxDecoration(
+          color: const Color(0xFFF2F5F9),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: const Color(0xFFCBD5E1)),
+        ),
+        child: const Center(
+          child: SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
+    if (draft.imagePaths.isEmpty) {
+      return InkWell(
+        onTap: () => _pickImage(draft),
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          width: 88,
+          height: 44,
+          decoration: BoxDecoration(
+            color: _wsPrimary,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.photo_camera_outlined,
+                size: 15,
+                color: Colors.white,
+              ),
+              SizedBox(width: 3),
+              Text(
+                '拍照',
+                style: TextStyle(fontSize: 12, color: Colors.white),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return SizedBox(
+      width: 88,
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        alignment: WrapAlignment.end,
+        children: [
+          // 多张时只展示第一张，点击进入图集左右翻看
+          _RemoteThumb(
+            path: draft.imagePaths.first,
+            size: 42,
+            isVideo: ZjcCommonUtils.isVideoMedia(
+              downloadUrl: draft.imagePaths.first,
+            ),
+            count: draft.imagePaths.length,
+            onTap: () => ZjcCommonUtils.previewNetworkImages(
+              context,
+              draft.imagePaths,
+            ),
+            onRemove: () => setState(() => draft.imagePaths.removeAt(0)),
+          ),
+          if (draft.imagePaths.length < 3)
+            InkWell(
+              onTap: () => _pickImage(draft),
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: const Color(0xFFCBD5E1)),
+                ),
+                child: const Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.photo_camera_outlined,
+                      size: 14,
+                      color: Colors.black45,
+                    ),
+                    SizedBox(height: 1),
+                    Text(
+                      '补拍',
+                      style: TextStyle(fontSize: 9, color: Colors.black45),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildItemEditor(int index) {
     final draft = _items[index];
+    // 已填完且不是当前编辑项 → 折叠成一行
+    if (_isItemComplete(draft) && !identical(draft, _editing)) {
+      return _buildCollapsedItem(index, draft);
+    }
+    return _buildEditingItem(index, draft);
+  }
+
+  /// 已填完的条目：一行展示 序号 / 名称 / 作业类型 / 照片张数 / 已填，
+  /// 点击重新展开修改
+  Widget _buildCollapsedItem(int index, _MissingItemDraft draft) {
+    final typeName = _itemTypeLabel(draft.itemType);
+    final accent = _itemAccentColors[index % _itemAccentColors.length];
     return Container(
       margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(10),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: const Color(0xFFF9FAFB),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFEDEFF2)),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE9EDF3)),
+      ),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(width: 4, color: accent),
+            Expanded(
+              child: InkWell(
+                onTap: () => setState(() => _editing = draft),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 16,
+                        child: Text(
+                          '${index + 1}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          draft.nameController.text.trim(),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      if (typeName.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          constraints: const BoxConstraints(maxWidth: 96),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF2F4F7),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            typeName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Colors.black87,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+                      Text(
+                        '${draft.imagePaths.length}张',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.black45,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE7F7EE),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          '已填 ✓',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF18A058),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 正在编辑的条目：蓝色边框，名称 / 作业类型 / 现场照片
+  Widget _buildEditingItem(int index, _MissingItemDraft draft) {
+    final complete = _isItemComplete(draft);
+    final accent = complete
+        ? _itemAccentColors[index % _itemAccentColors.length]
+        : const Color(0xFFC9D2DE);
+    return Container(
+      key: draft.key,
+      margin: const EdgeInsets.only(top: 8),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _wsPrimary, width: 1.2),
+      ),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(width: 4, color: accent),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 8, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          '${index + 1}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Text(
+                            '零部件名称（必填）',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.black45,
+                            ),
+                          ),
+                        ),
+                        const Text(
+                          '现场照片（必填）',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.black45,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        if (complete)
+                          InkWell(
+                            onTap: () => setState(() => _editing = null),
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 4),
+                              child: Icon(
+                                Icons.keyboard_arrow_up,
+                                size: 16,
+                                color: Colors.black38,
+                              ),
+                            ),
+                          ),
+                        InkWell(
+                          onTap: () => _removeItem(index),
+                          child: const Icon(
+                            Icons.close,
+                            size: 14,
+                            color: Colors.black26,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              TextField(
+                                controller: draft.nameController,
+                                focusNode: draft.nameFocus,
+                                maxLength: 255,
+                                minLines: 1,
+                                // 名称过长时按行换行展示
+                                maxLines: 3,
+                                keyboardType: TextInputType.multiline,
+                                textInputAction: TextInputAction.done,
+                                onChanged: (_) => setState(() {}),
+                                onSubmitted: (_) {
+                                  draft.nameFocus.unfocus();
+                                },
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                                decoration: const InputDecoration(
+                                  hintText: '请输入零部件名称',
+                                  hintStyle: TextStyle(
+                                    fontSize: 14,
+                                    color: Colors.black26,
+                                  ),
+                                  isDense: true,
+                                  border: InputBorder.none,
+                                  contentPadding: EdgeInsets.zero,
+                                  counterText: '',
+                                ),
+                              ),
+                              _statusChip(draft),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        _typePill(draft),
+                        const SizedBox(width: 6),
+                        _photoArea(draft),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 工位选择弹窗（支持名称/车间关键字过滤）
+class _WorkstationPickerSheet extends StatefulWidget {
+  final List<Map<String, dynamic>> workstations;
+  final Map<String, dynamic>? current;
+
+  const _WorkstationPickerSheet({
+    required this.workstations,
+    this.current,
+  });
+
+  @override
+  State<_WorkstationPickerSheet> createState() =>
+      _WorkstationPickerSheetState();
+}
+
+class _WorkstationPickerSheetState extends State<_WorkstationPickerSheet> {
+  final TextEditingController _keywordController = TextEditingController();
+  String _keyword = '';
+
+  @override
+  void dispose() {
+    _keywordController.dispose();
+    super.dispose();
+  }
+
+  String get _currentCode => _str(widget.current?['workstationCode']);
+
+  @override
+  Widget build(BuildContext context) {
+    final keyword = _keyword.trim();
+    final list = widget.workstations.where((ws) {
+      if (keyword.isEmpty) return true;
+      final name = _str(ws['workstationName']);
+      final dept = _str(ws['deptName']);
+      final location = _wsLocation(ws);
+      return name.contains(keyword) ||
+          dept.contains(keyword) ||
+          location.contains(keyword);
+    }).toList();
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.7,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      '选择工位',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: TextField(
+                controller: _keywordController,
+                autofocus: false,
+                onChanged: (v) => setState(() => _keyword = v),
+                decoration: InputDecoration(
+                  hintText: '搜索工位名称 / 车间 / 地点',
+                  isDense: true,
+                  filled: true,
+                  fillColor: const Color(0xFFF5F6F8),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: list.isEmpty
+                  ? const Center(
+                      child: Text(
+                        '暂无匹配工位',
+                        style: TextStyle(color: Colors.grey, fontSize: 13),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: list.length,
+                      separatorBuilder: (_, __) =>
+                          const Divider(height: 1, indent: 16, endIndent: 16),
+                      itemBuilder: (context, index) {
+                        final ws = list[index];
+                        final selected =
+                            _str(ws['workstationCode']) == _currentCode;
+                        final dept = _str(ws['deptName']);
+                        final location = _wsLocation(ws);
+                        return ListTile(
+                          title: Text(
+                            _str(ws['workstationName']),
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          subtitle: Text(
+                            [dept, location]
+                                .where((e) => e.isNotEmpty)
+                                .join(' · '),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          trailing: selected
+                              ? const Icon(Icons.check_circle,
+                                  size: 20, color: _wsPrimary)
+                              : null,
+                          onTap: () => Navigator.pop(context, ws),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MissingItemDraft {
+  final TextEditingController nameController = TextEditingController();
+  final FocusNode nameFocus = FocusNode();
+  final GlobalKey key = GlobalKey();
+  int? itemType;
+  final List<String> imagePaths = [];
+  bool uploading = false;
+
+  void dispose() {
+    nameController.dispose();
+    nameFocus.dispose();
+  }
+}
+
+/// 提交前确认页：汇总展示本次要提报的工位作业内容
+class _ReportConfirmPage extends StatelessWidget {
+  final List<Map<String, dynamic>> rows;
+
+  const _ReportConfirmPage({required this.rows});
+
+  static const List<Color> _accentColors = [
+    Color(0xFF2F6FED),
+    Color(0xFF14A3A3),
+    Color(0xFFF59E0B),
+    Color(0xFF8B5CF6),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF5F6F8),
+      appBar: AppBar(
+        title: const Text('确认工位作业内容'),
+        centerTitle: true,
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        elevation: 0,
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEAF1FE),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  '工位作业内容',
+                  style: TextStyle(fontSize: 13, color: _wsPrimary),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                '共 ${rows.length} 条',
+                style: const TextStyle(fontSize: 12, color: Colors.black45),
+              ),
+            ],
+          ),
+          for (var i = 0; i < rows.length; i++) _itemBlock(context, i, rows[i]),
+          const SizedBox(height: 20),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Container(
+          color: Colors.white,
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.black87,
+                      side: const BorderSide(color: Color(0xFFD5DCE5)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                    ),
+                    child: const Text('返回修改'),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: SizedBox(
+                  height: 44,
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _wsPrimary,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                    ),
+                    child: const Text(
+                      '确认填报',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _itemBlock(
+    BuildContext context,
+    int index,
+    Map<String, dynamic> row,
+  ) {
+    final partName = _str(row['partName']);
+    final itemTypeName = _str(row['itemTypeName']);
+    final images = (row['images'] is List)
+        ? (row['images'] as List)
+            .map((e) => _str(e))
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : <String>[];
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE9EDF3)),
+      ),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              width: 4,
+              color: _accentColors[index % _accentColors.length],
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 12, 10, 12),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 16,
+                      child: Text(
+                        '${index + 1}',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        partName.isEmpty ? '（未填写零部件）' : partName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      constraints: const BoxConstraints(maxWidth: 110),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF2F4F7),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        itemTypeName.isEmpty ? '未选类型' : itemTypeName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.black87,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    const Text(
+                      '照片',
+                      style: TextStyle(fontSize: 11, color: Colors.black45),
+                    ),
+                    const SizedBox(width: 6),
+                    if (images.isEmpty)
+                      Container(
+                        width: 34,
+                        height: 34,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE9EDF2),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text(
+                          '0张',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.black54,
+                          ),
+                        ),
+                      )
+                    else
+                      // 与填报页一致：只展示第一张，点击翻看全部
+                      _RemoteThumb(
+                        path: images.first,
+                        size: 34,
+                        isVideo: ZjcCommonUtils.isVideoMedia(
+                          downloadUrl: images.first,
+                        ),
+                        count: images.length,
+                        onTap: () => ZjcCommonUtils.previewNetworkImages(
+                          context,
+                          images,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 某工位的缺失台账（提报记录）
+class _WorkstationLedgerPage extends StatefulWidget {
+  final Map<String, dynamic> workstation;
+  final Map<int, String> itemTypeLabels;
+
+  const _WorkstationLedgerPage({
+    required this.workstation,
+    required this.itemTypeLabels,
+  });
+
+  @override
+  State<_WorkstationLedgerPage> createState() => _WorkstationLedgerPageState();
+}
+
+class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
+  final ProductApi _api = ProductApi();
+  List<Map<String, dynamic>> _ledgers = const [];
+  bool _loading = true;
+  String? _error;
+
+  String get _workstationCode => _str(widget.workstation['workstationCode']);
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await _api.getWorkstationMissingLedgers(
+        workstationCode: _workstationCode,
+      );
+      if (!mounted) return;
+      setState(() {
+        _ledgers = list;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '加载失败，请重试';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF5F6F8),
+      appBar: AppBar(title: const Text('提报记录'), centerTitle: true),
+      body: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            color: Colors.white,
+            child: Text(
+              _str(widget.workstation['workstationName']),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(child: _buildBody()),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_error!, style: const TextStyle(color: Colors.black45)),
+            const SizedBox(height: 10),
+            OutlinedButton(onPressed: _load, child: const Text('重试')),
+          ],
+        ),
+      );
+    }
+    if (_ledgers.isEmpty) {
+      return const Center(
+        child: Text(
+          '暂无提报记录',
+          style: TextStyle(color: Colors.grey, fontSize: 13),
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView.separated(
+        padding: const EdgeInsets.all(12),
+        itemCount: _ledgers.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        itemBuilder: (context, index) => _ledgerCard(_ledgers[index]),
+      ),
+    );
+  }
+
+  Widget _ledgerCard(Map<String, dynamic> e) {
+    final handled = _toInt(e['ledgerStatus']) == 1;
+    final items = (e['itemList'] is List)
+        ? (e['itemList'] as List)
+            .whereType<Map>()
+            .map((x) => Map<String, dynamic>.from(x))
+            .toList()
+        : <Map<String, dynamic>>[];
+    final feature = [_str(e['typeName']), _str(e['repairProcName'])]
+        .where((x) => x.isNotEmpty)
+        .join(' - ');
+    final reportUser = _str(e['reportUserName']);
+    final reportTime = _fmtTime(e['reportTime']);
+    final remark = _str(e['remark']).trim();
+    final handleTime = _fmtTime(e['handleTime']);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Text(
-                '作业内容 ${index + 1}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Colors.black54,
-                  fontWeight: FontWeight.w500,
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: handled
+                      ? const Color(0x1F18A058)
+                      : const Color(0x1FE8912D),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  handled ? '已处理' : '待处理',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: handled
+                        ? const Color(0xFF18A058)
+                        : const Color(0xFFE8912D),
+                  ),
                 ),
               ),
               const Spacer(),
-              InkWell(
-                onTap: () => _removeItem(index),
-                child: const Padding(
-                  padding: EdgeInsets.all(2),
-                  child: Icon(Icons.delete_outline, size: 18, color: Colors.black38),
+              if (reportTime.isNotEmpty)
+                Text(
+                  reportTime,
+                  style: const TextStyle(fontSize: 11, color: Colors.black38),
                 ),
-              ),
             ],
           ),
-          TextField(
-            controller: draft.nameController,
-            maxLength: 255,
-            decoration: const InputDecoration(
-              hintText: '零部件名称（必填）',
-              isDense: true,
-              counterText: '',
-              border: UnderlineInputBorder(),
+          if (reportUser.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '提报人：$reportUser',
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          DropdownButtonFormField<int>(
-            value: draft.itemType,
-            isExpanded: true,
-            decoration: _dropdownDecoration('作业类型（选填）'),
-            items: _itemTypes
-                .map(
-                  (e) => DropdownMenuItem<int>(
-                    value: e['dictCode'] as int,
-                    child: Text(
-                      e['dictLabel'] as String,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                )
-                .toList(),
-            onChanged: (v) => setState(() => draft.itemType = v),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              ...draft.imagePaths.map(
-                (p) => _RemoteThumb(
-                  path: p,
-                  isVideo: ZjcCommonUtils.isVideoMedia(downloadUrl: p),
+          if (feature.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                '机型/修程：$feature',
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+            ),
+          const Divider(height: 18),
+          ...List.generate(items.length, (i) => _ledgerItem(i, items[i])),
+          if (remark.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '备注：$remark',
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+            ),
+          if (handled) ...[
+            const Divider(height: 18),
+            Text(
+              '处理人：${_str(e['handlerName'])}'
+              '${handleTime.isEmpty ? '' : '  $handleTime'}',
+              style: const TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+            if (_str(e['handleRemark']).trim().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text(
+                  '处理说明：${_str(e['handleRemark']).trim()}',
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
                 ),
               ),
-              if (draft.uploading)
-                Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEFEFEF),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Center(
-                    child: SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                ),
-              if (!draft.uploading)
-                InkWell(
-                  onTap: () => _pickImage(draft),
-                  child: Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF2F4F7),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: const Color(0xFFE1E4E8)),
-                    ),
-                    child: const Icon(
-                      Icons.add_a_photo_outlined,
-                      size: 22,
-                      color: Colors.black38,
-                    ),
-                  ),
-                ),
-            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _ledgerItem(int index, Map<String, dynamic> item) {
+    final partName = _str(item['partName']);
+    final itemType = _toInt(item['itemType']);
+    final typeLabel =
+        itemType == null ? '' : (widget.itemTypeLabels[itemType] ?? '');
+    final configured = item['configured'];
+    final images = (item['imageUrlList'] is List)
+        ? (item['imageUrlList'] as List)
+            .map((x) => _str(x))
+            .where((x) => x.isNotEmpty)
+            .toList()
+        : <String>[];
+
+    var configText = '';
+    var configColor = Colors.black38;
+    if (configured == true) {
+      configText = '核对：工位配置中已存在';
+    } else if (configured == false) {
+      configText = '核对：缺失';
+      configColor = const Color(0xFFE34D59);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${index + 1}. ${partName.isEmpty ? '（未填写零部件）' : partName}',
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
           ),
+          if (typeLabel.isNotEmpty || configText.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  if (typeLabel.isNotEmpty)
+                    Text(
+                      '作业类型：$typeLabel',
+                      style:
+                          const TextStyle(fontSize: 12, color: Colors.black54),
+                    ),
+                  if (configText.isNotEmpty)
+                    Text(
+                      configText,
+                      style: TextStyle(fontSize: 12, color: configColor),
+                    ),
+                ],
+              ),
+            ),
+          if (images.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: images
+                    .map(
+                      (p) => _RemoteThumb(
+                        path: p,
+                        isVideo: ZjcCommonUtils.isVideoMedia(downloadUrl: p),
+                        size: 56,
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
         ],
       ),
     );
@@ -1285,10 +1905,22 @@ class _RemoteThumb extends StatefulWidget {
   final bool isVideo;
   final double size;
 
+  /// 非空时在缩略图右上角显示删除按钮
+  final VoidCallback? onRemove;
+
+  /// 点击回调；为空时按单张预览
+  final VoidCallback? onTap;
+
+  /// 大于 1 时在右下角显示数量角标
+  final int count;
+
   const _RemoteThumb({
     required this.path,
     this.isVideo = false,
     this.size = 64,
+    this.onRemove,
+    this.onTap,
+    this.count = 1,
   });
 
   @override
@@ -1301,58 +1933,104 @@ class _RemoteThumbState extends State<_RemoteThumb> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => ZjcCommonUtils.previewNetworkMedia(
-        context,
-        widget.path,
-        isVideo: widget.isVideo,
-      ),
+    final thumb = GestureDetector(
+      onTap: widget.onTap ??
+          () => ZjcCommonUtils.previewNetworkMedia(
+                context,
+                widget.path,
+                isVideo: widget.isVideo,
+              ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(6),
         child: SizedBox(
           width: widget.size,
           height: widget.size,
-          child: widget.isVideo
-              ? Container(
-                  color: Colors.black87,
-                  child: const Icon(
-                    Icons.play_circle_outline,
-                    color: Colors.white70,
-                    size: 26,
-                  ),
-                )
-              : FutureBuilder<Uint8List?>(
-                  future: _future,
-                  builder: (context, snapshot) {
-                    final bytes = snapshot.data;
-                    if (bytes != null) {
-                      return Image.memory(bytes, fit: BoxFit.cover);
-                    }
-                    return Container(
-                      color: const Color(0xFFEFEFEF),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              widget.isVideo
+                  ? Container(
+                      color: Colors.black87,
                       child: const Icon(
-                        Icons.image_outlined,
-                        size: 22,
-                        color: Colors.black26,
+                        Icons.play_circle_outline,
+                        color: Colors.white70,
+                        size: 26,
                       ),
-                    );
-                  },
+                    )
+                  : FutureBuilder<Uint8List?>(
+                      future: _future,
+                      builder: (context, snapshot) {
+                        final bytes = snapshot.data;
+                        if (bytes != null) {
+                          return Image.memory(bytes, fit: BoxFit.cover);
+                        }
+                        return Container(
+                          color: const Color(0xFFEFEFEF),
+                          child: const Icon(
+                            Icons.image_outlined,
+                            size: 22,
+                            color: Colors.black26,
+                          ),
+                        );
+                      },
+                    ),
+              if (widget.count > 1)
+                Positioned(
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 3,
+                      vertical: 1,
+                    ),
+                    decoration: const BoxDecoration(
+                      color: Color(0x99000000),
+                      borderRadius: BorderRadius.only(
+                        topLeft: Radius.circular(4),
+                        bottomRight: Radius.circular(6),
+                      ),
+                    ),
+                    child: Text(
+                      '${widget.count}',
+                      style: const TextStyle(
+                        fontSize: 9,
+                        height: 1.1,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
                 ),
+            ],
+          ),
         ),
       ),
     );
+    if (widget.onRemove == null) return thumb;
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          thumb,
+          Positioned(
+            right: -4,
+            top: -4,
+            child: GestureDetector(
+              onTap: widget.onRemove,
+              child: Container(
+                width: 18,
+                height: 18,
+                decoration: const BoxDecoration(
+                  color: Color(0xCC000000),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.close, size: 13, color: Colors.white),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
-}
-
-Widget _wsErrorView(String message, VoidCallback onRetry) {
-  return Center(
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(message, style: const TextStyle(color: Colors.black54)),
-        const SizedBox(height: 12),
-        OutlinedButton(onPressed: onRetry, child: const Text('重试')),
-      ],
-    ),
-  );
 }

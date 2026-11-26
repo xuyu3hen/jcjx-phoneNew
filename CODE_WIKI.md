@@ -242,8 +242,8 @@ class ProductApi extends AppApi {
 
 | 子目录 | 关键文件 | 说明 |
 |---|---|---|
-| `utils/` | `zjc_screen_utils.dart`, `zjc_device_utils.dart`, `zjc_status_bar_utils.dart`, `zjc_permission_utils.dart`, `zjc_image_utils.dart`, `zjc_color_utils.dart`, `zjc_common_utils.dart` | 屏幕适配 / 设备信息 / 权限 / 图片选择 |
-| `widgets/` | `zjc_cascade_tree_picker.dart`（部门/班组/人员级联选择）、`zjc_asset_picker.dart`（微信风格图片视频选择）、`zjc_bottom_sheet.dart`, `zjc_dialog.dart`, `zjc_empty_view.dart`, `zjc_badge.dart`, `zjc_progress_hud.dart`, `zjc_network_image.dart`, `zjc_top_tabbar.dart` | 通用交互组件 |
+| `utils/` | `zjc_screen_utils.dart`, `zjc_device_utils.dart`, `zjc_status_bar_utils.dart`, `zjc_permission_utils.dart`, `zjc_image_utils.dart`, `zjc_color_utils.dart`, `common_utils.dart` | 屏幕适配 / 设备信息 / 权限 / 图片选择 |
+| `widgets/` | `zjc_cascade_tree_picker.dart`（部门/班组/人员级联选择）、`asset_picker.dart`（微信风格图片视频选择）、`zjc_bottom_sheet.dart`, `zjc_dialog.dart`, `zjc_empty_view.dart`, `zjc_badge.dart`, `zjc_progress_hud.dart`, `zjc_network_image.dart`, `zjc_top_tabbar.dart` | 通用交互组件 |
 | `zjc_form/` | `zjc_form_input_cell.dart`, `zjc_form_select_cell.dart`, `zjc_searchbar.dart`, `zjc_login_text_field.dart`, `zjc_text_field.dart` | 表单专用组件 |
 | 根 | `base_appbar.dart` | 基础 AppBar |
 

@@ -4,7 +4,7 @@
 import 'package:flutter/material.dart';
 // import 'package:provider/provider.dart';
 import '../zjc_form/zjc_searchbar.dart';
-import '/zjc_common/utils/zjc_common_utils.dart';
+import '/zjc_common/utils/common_utils.dart';
 import '/config/colors.dart';
 // import '/project/provider/theme_provider.dart';
 // import '/common/routes/jh_nav_utils.dart';

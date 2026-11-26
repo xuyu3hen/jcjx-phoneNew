@@ -224,10 +224,15 @@ class _TrainDepartureConfirmPageState extends State<TrainDepartureConfirmPage> {
     final okPhotos = await ZjcPermissionUtils.photos();
     if (!okPhotos) return;
     if (!mounted) return;
+    // 打开前统一防护：等 App 回到前台、当前帧绘制完成，避开黑屏首帧
+    await ZjcCommonUtils.prepareCameraOpen();
+    if (!mounted) return;
     try {
-      final result = await CameraPicker.pickFromCamera(
-        context,
-        pickerConfig: const CameraPickerConfig(enableRecording: false),
+      final result = await ZjcCommonUtils.openCameraWithRetry(
+        () => CameraPicker.pickFromCamera(
+          context,
+          pickerConfig: const CameraPickerConfig(enableRecording: false),
+        ),
       );
       if (result == null) return;
       if (!mounted) return;

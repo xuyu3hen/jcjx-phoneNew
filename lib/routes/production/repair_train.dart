@@ -4097,16 +4097,14 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                           fontSize: 13,
                         ),
                       ),
-                      // 图片数量提示：已达上限时变红
+                      // 采集数量提示：照片+视频合计最多 5 个
                       if (!_isViewMode) ...[
                         const SizedBox(width: 6),
                         Text(
-                          '照片 $_imageCount/$_maxPointPhotos',
+                          '照片视频最多5张',
                           style: TextStyle(
                             fontSize: 12,
-                            color: _imageCount >= _maxPointPhotos
-                                ? Colors.red
-                                : Colors.grey[600],
+                            color: Colors.grey[600],
                           ),
                         ),
                       ],
@@ -4447,30 +4445,28 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
 // 添加视频相关变量
   final List<XFile> _videos = []; // 存储视频文件
 
-  /// 单个项点最多允许的图片数量，避免一次提交体积过大
-  static const int _maxPointPhotos = 9;
-
-  /// 当前项点已采集的图片数量（不含视频）
-  int get _imageCount => _files.where((f) => !_videos.contains(f)).length;
+  /// 单个项点照片+视频合计最多允许的数量，避免一次提交体积过大
+  static const int _maxPointMedia = 5;
 
 // 修改_takePhoto方法，重命名为_pickMedia以支持图片和视频选择
   void _pickMedia() async {
     // 直接打开微信风格相机：短按拍照、长按录像
-    // 采集端就压缩：720p 预设 + 15 秒录像上限 + 拍照最长边 1920/质量 85
+    // 采集端就压缩：720p 预设 + 15 秒录像上限 + 拍照最长边 1280/质量 75
     // （wechat_camera_picker 3.8 拍照与录像共用同一分辨率预设）
     final result = await ZjcCommonUtils.openWechatCamera(
       context,
       maxRecordDuration: const Duration(seconds: 15),
       resolutionPreset: ResolutionPreset.high,
-      compressImageMaxSide: 1920,
-      compressImageQuality: 85,
+      compressImageMaxSide: 1280,
+      compressImageQuality: 75,
     );
     if (result == null || !mounted) return;
     final XFile file = result['file'];
     final bool isVideo = result['isVideo'];
-    // 图片数量上限校验（视频不受此限制）
-    if (!isVideo && _imageCount >= _maxPointPhotos) {
-      SmartDialog.showToast('单个项点最多上传 $_maxPointPhotos 张照片，本次拍摄未保存，请先删除多余照片后再拍');
+    // 照片+视频合计数量上限校验
+    if (_files.length >= _maxPointMedia) {
+      SmartDialog.showToast(
+          '照片视频最多上传 $_maxPointMedia 张，本次拍摄未保存，请先删除多余文件后再拍');
       return;
     }
     setState(() {

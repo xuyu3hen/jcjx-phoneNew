@@ -317,6 +317,14 @@ class _MutualDisposalPackagePageState extends State<MutualDisposalPackagePage> {
             ),
             //故障零部件构型确认在faultPartListInfo1中进行筛选
             const SizedBox(height: 16),
+            // 采集提示：照片总数上限 5 张
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 6),
+              child: Text(
+                '照片视频最多5张',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+              ),
+            ),
              // 5. 照片采集区（必须采集 + 拍照/删除功能）
             Container(
               padding: const EdgeInsets.all(12.0),
@@ -632,13 +640,21 @@ class _MutualDisposalPackagePageState extends State<MutualDisposalPackagePage> {
 
   void _pickMedia() async {
     // 直接打开微信风格相机：短按拍照、长按录像
+    // 拍照在采集端压缩：最长边 1280、质量 75，避免上传原图
     final result = await ZjcCommonUtils.openWechatCamera(
       context,
       maxRecordDuration: const Duration(minutes: 1),
+      compressImageMaxSide: 1280,
+      compressImageQuality: 75,
     );
     if (result == null || !mounted) return;
     final XFile file = result['file'];
     final bool isVideo = result['isVideo'];
+    // 照片+视频合计最多 5 个，超出直接提示并丢弃本次拍摄
+    if (_files.length >= 5) {
+      showToast('照片视频最多上传 5 张');
+      return;
+    }
     setState(() {
       _files.add(file);
       if (isVideo) {

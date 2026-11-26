@@ -2325,9 +2325,15 @@ class ProductApi extends AppApi {
   // ===== 工位缺失台账（手持机） =====
   List<Map<String, dynamic>> _asListOfMaps(dynamic raw) {
     dynamic v = raw;
-    for (var i = 0; i < 3; i++) {
+    for (var i = 0; i < 4; i++) {
       if (v is Map) {
-        final next = v['data'] ?? v['rows'] ?? v['list'];
+        // 兼容数组直出、包装 data、以及分页结构 rows/list/records/items/content
+        final next = v['data'] ??
+            v['rows'] ??
+            v['list'] ??
+            v['records'] ??
+            v['items'] ??
+            v['content'];
         if (next == null) break;
         v = next;
       } else {
@@ -2350,16 +2356,22 @@ class ProductApi extends AppApi {
     bool onlyMissing = false,
   }) async {
     try {
+      final params = <String, dynamic>{
+        if (deptId != null) 'deptId': deptId,
+        if (keyword != null && keyword.trim().isNotEmpty)
+          'keyword': keyword.trim(),
+        if (onlyMissing) 'onlyMissing': true,
+      };
+      logger.i(
+          '[工位列表] GET /subparts/workstationMissingApp/workstation/list 参数=$params');
       final r = await AppApi.dio.get(
         '/subparts/workstationMissingApp/workstation/list',
-        queryParameters: {
-          if (deptId != null) 'deptId': deptId,
-          if (keyword != null && keyword.trim().isNotEmpty)
-            'keyword': keyword.trim(),
-          if (onlyMissing) 'onlyMissing': true,
-        },
+        queryParameters: params,
       );
-      return _asListOfMaps(r.data);
+      final list = _asListOfMaps(r.data);
+      logger.i('[工位列表] 原始响应=${r.data}');
+      logger.i('[工位列表] 解析后条数=${list.length}');
+      return list;
     } catch (e) {
       _handleException(e);
       return const <Map<String, dynamic>>[];

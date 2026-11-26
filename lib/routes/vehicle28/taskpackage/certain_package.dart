@@ -6,7 +6,7 @@ import 'package:jcjx_phone/zjc_common/zjc_form/zjc_text_field.dart';
 import 'package:wechat_assets_picker/wechat_assets_picker.dart';
 
 import '../../../zjc_common/widgets/zjc_empty_view.dart';
-import 'package:jcjx_phone/zjc_common/widgets/zjc_asset_picker.dart' as apc;
+import 'package:jcjx_phone/zjc_common/widgets/asset_picker.dart' as apc;
 
 class CertainPackage extends StatefulWidget{
   const CertainPackage({super.key});

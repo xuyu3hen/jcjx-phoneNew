@@ -24,7 +24,7 @@ import 'package:logger/logger.dart';
 import 'package:wechat_assets_picker/wechat_assets_picker.dart';
 import 'package:wechat_camera_picker/wechat_camera_picker.dart';
 
-import '../utils/zjc_common_utils.dart';
+import '../utils/common_utils.dart';
 import '../utils/zjc_device_utils.dart';
 import '../utils/zjc_permission_utils.dart';
 import 'zjc_progress_hud.dart';
@@ -116,17 +116,25 @@ class _ZjcAssetPickerState extends State<ZjcAssetPicker> {
       ZjcProgressHUD.showText('当前平台暂不支持');
       return;
     }
-    if (!await ZjcPermissionUtils.camera()) return;
-    // 视频场景才需要麦克风
-    if (widget.assetType != AssetType.image && !await ZjcPermissionUtils.microphone()) return;
-
+    // 连点防护：相机打开前有较长等待，重复进入会叠出多个相机页面
+    if (!ZjcCommonUtils.acquireCameraOpenSlot()) return;
     try {
-      final AssetEntity? result = await CameraPicker.pickFromCamera(
-        context,
-        pickerConfig: CameraPickerConfig(
-          enableRecording: widget.assetType != AssetType.image,
-          onlyEnableRecording: widget.assetType == AssetType.video,
-          maximumRecordingDuration: widget.maximumRecordingDuration,
+      if (!await ZjcPermissionUtils.camera()) return;
+      // 视频场景才需要麦克风
+      if (widget.assetType != AssetType.image && !await ZjcPermissionUtils.microphone()) return;
+
+      // 打开前统一防护：等 App 回到前台、当前帧绘制完成，避开黑屏首帧
+      await ZjcCommonUtils.prepareCameraOpen();
+      if (!mounted) return;
+
+      final AssetEntity? result = await ZjcCommonUtils.openCameraWithRetry(
+        () => CameraPicker.pickFromCamera(
+          context,
+          pickerConfig: CameraPickerConfig(
+            enableRecording: widget.assetType != AssetType.image,
+            onlyEnableRecording: widget.assetType == AssetType.video,
+            maximumRecordingDuration: widget.maximumRecordingDuration,
+          ),
         ),
       );
       if (result != null && mounted) {
@@ -137,6 +145,8 @@ class _ZjcAssetPickerState extends State<ZjcAssetPicker> {
       }
     } catch (_) {
       ZjcProgressHUD.showText('无法打开相机，请检查权限设置');
+    } finally {
+      ZjcCommonUtils.releaseCameraOpenSlot();
     }
   }
 
