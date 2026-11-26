@@ -1084,7 +1084,6 @@ class _RangeWorkProgressPageState extends State<_RangeWorkProgressPage> {
       final body = <String, dynamic>{
         'deptIdList': deptIdList,
         'repairProcCode': procCode,
-        'repairMainNodeCode': widget.repairMainNodeCode ?? '',
         'trainEntryCode': trainInfo['code']?.toString() ??
             trainInfo['trainEntryCode']?.toString() ??
             '',
@@ -1362,6 +1361,8 @@ class _RangeWorkProgressPageState extends State<_RangeWorkProgressPage> {
             repairMainNodeName: node.repairMainNodeName,
             trainInfo: widget.trainInfo,
             repairProcCode: widget.repairProcCode,
+            // 透传后端返回的节点修程 code，作为三级页查作业包的权威值
+            nodeRepairProcCode: node.repairProcCode,
             stageName: stageName,
           ),
         ),
@@ -1476,6 +1477,8 @@ class _TeamWorkProgressPage extends StatefulWidget {
   final String? repairMainNodeName;
   final Map<String, dynamic> trainInfo;
   final String? repairProcCode;
+  /// 上一级接口返回的节点修程 code（后端权威值，优先使用）
+  final String? nodeRepairProcCode;
   /// 用户点击的阶段（自检/互检/专检）
   final String stageName;
   const _TeamWorkProgressPage({
@@ -1485,6 +1488,7 @@ class _TeamWorkProgressPage extends StatefulWidget {
     this.repairMainNodeName,
     required this.trainInfo,
     this.repairProcCode,
+    this.nodeRepairProcCode,
     required this.stageName,
   });
 
@@ -1532,8 +1536,9 @@ class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
   @override
   void initState() {
     super.initState();
-    // 1) 先查缓存，命中立即显示（秒开）
-    final cacheKey = '${widget.deptId}|${widget.repairMainNodeCode ?? ''}';
+    // 1) 先查缓存，命中立即显示（秒开），key 带阶段避免各阶段互相污染
+    final cacheKey =
+        '${widget.deptId}|${widget.repairMainNodeCode ?? ''}|${widget.stageName}';
     final hit = _cache[cacheKey];
     if (hit != null && !hit.isExpired && mounted) {
       setState(() {
@@ -1553,7 +1558,9 @@ class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
     if (!silent && mounted) setState(() => _isLoading = true);
     try {
       final trainInfo = widget.trainInfo;
-      final procCode = (trainInfo['repairProcCode'] ??
+      // 修程 code 优先用上一级接口返回的节点 repairProcCode（后端权威值）
+      final procCode = (widget.nodeRepairProcCode ??
+              trainInfo['repairProcCode'] ??
               trainInfo['repair_procode'] ??
               trainInfo['procCode'] ??
               widget.repairProcCode)
@@ -1571,6 +1578,7 @@ class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
             trainInfo['trainNo']?.toString() ??
             '',
         'typeCode': trainInfo['typeCode']?.toString() ?? '',
+        // 按班组维度查询，与二级页保持一致；传 true 会被后端当车间处理导致返回空
         'workShop': false,
       };
       logger.i('======================================================');
@@ -1587,13 +1595,26 @@ class _TeamWorkProgressPageState extends State<_TeamWorkProgressPage> {
       logger.i('[班组作业进度][API][原始返回]=${jsonEncode(r)}');
       if (!mounted) return;
       if (r is List) {
-        final list = r.whereType<Map<String, dynamic>>().toList();
+        var list = r.whereType<Map<String, dynamic>>().toList();
+        // 专检阶段只统计已开工(6)/待互检(2)/待专检(3)的作业包，
+        // 未开工、已完成、已放行不计入专检作业数量
+        if (widget.stageName == '专检') {
+          final before = list.length;
+          list = list.where((p) {
+            final c = p['complete'];
+            final flag = c is bool ? (c ? '1' : '0') : c?.toString() ?? '';
+            return flag == '6' || flag == '2' || flag == '3';
+          }).toList();
+          logger.i(
+              '[班组作业进度] 专检过滤：$before → ${list.length}（仅已开工/待互检/待专检）');
+        }
         setState(() {
           _packages = list;
           _isLoading = false;
         });
-        // 写入缓存
-        final cacheKey = '${widget.deptId}|${widget.repairMainNodeCode ?? ''}';
+        // 写入缓存（key 带阶段，避免专检过滤结果污染其他阶段缓存）
+        final cacheKey =
+            '${widget.deptId}|${widget.repairMainNodeCode ?? ''}|${widget.stageName}';
         _cache[cacheKey] = _CachedPackages(list, DateTime.now());
         logger.i('[班组作业进度] 解析后作业包数=${list.length}（静默=$silent）');
       } else {
@@ -2076,6 +2097,7 @@ class _PackageDetailPageState extends State<_PackageDetailPage> {
                             debugPrint('[作业包详情][时间字段] $k = ${m0[k]}');
                           }
                         }
+                        debugPrint('[作业包详情][首条作业项完整JSON] ${jsonEncode(m0)}');
                         debugPrint('==============================================');
                       }
                       return _buildItemCard(filtered[idx], idx + 1);
@@ -2094,43 +2116,67 @@ class _PackageDetailPageState extends State<_PackageDetailPage> {
     final station = m['station']?.toString() ?? '';
     final ends = m['ends']?.toString() ?? '';
     final riskLevel = m['riskLevel']?.toString() ?? m['risk']?.toString() ?? '';
-    // 自检/互检/专检时间：多字段名兼容
-    final selfCheckTime = m['selfCheckTime']?.toString()
-        ?? m['selfInspectionTime']?.toString()
-        ?? m['selfCheckDate']?.toString()
-        ?? m['selfFinishTime']?.toString()
-        ?? m['completeSelfInspectionTime']?.toString()
-        ?? m['selfTime']?.toString()
-        ?? '';
-    final mutualCheckTime = m['mutualCheckTime']?.toString()
-        ?? m['mutualInspectionTime']?.toString()
-        ?? m['mutualCheckDate']?.toString()
-        ?? m['mutualFinishTime']?.toString()
-        ?? m['completeMutualInspectionTime']?.toString()
-        ?? m['mutualTime']?.toString()
-        ?? '';
-    final specialCheckTime = m['specialCheckTime']?.toString()
-        ?? m['specialInspectionTime']?.toString()
-        ?? m['specialCheckDate']?.toString()
-        ?? m['specialFinishTime']?.toString()
-        ?? m['completeSpecialInspectionTime']?.toString()
-        ?? m['specialTime']?.toString()
-        ?? '';
 
-    final selfT = (m['totalSelfInspectionCount'] as num?)?.toInt() ?? 0;
-    final selfD = (m['completeSelfInspectionCount'] as num?)?.toInt() ?? 0;
-    final mutualT = (m['totalMutualInspectionCount'] as num?)?.toInt() ?? 0;
-    final mutualD = (m['completeMutualInspectionCount'] as num?)?.toInt() ?? 0;
-    final specialT = (m['totalSpecialInspectionCount'] as num?)?.toInt() ?? 0;
-    final specialD = (m['completeSpecialInspectionCount'] as num?)?.toInt() ?? 0;
+    // 多字段名兼容取值：跳过 null/空串/'null'
+    String pick(List<String> keys) {
+      for (final k in keys) {
+        final v = m[k];
+        if (v == null) continue;
+        final s = v.toString().trim();
+        if (s.isNotEmpty && s != 'null') return s;
+      }
+      return '';
+    }
 
-    final allDone = (selfT > 0 && selfD >= selfT) && (mutualT > 0 && mutualD >= mutualT) && (specialT > 0 && specialD >= specialT);
-    final hasStarted = (selfD + mutualD + specialD) > 0;
+    // 自检：执行人 executorName + 完成时间 completeTime（与检修作业页字段一致）
+    final selfPerson = pick(['executorName', 'selfInspectionName', 'executeUserName', 'executeUser']);
+    final selfCheckTime = pick(['completeTime', 'selfInspectionDate', 'selfCheckTime', 'selfInspectionTime']);
+    // 互检：互检人 mutualInspectionName + 互检时间
+    final mutualPerson = pick(['mutualInspectionName', 'mutualCheckName']);
+    final mutualCheckTime = pick(['mutualInspectionDate', 'mutualInspectionTime', 'mutualCheckTime']);
+    // 专检：专检人 specialInspectionName + 专检时间
+    final specialPerson = pick(['specialInspectionName', 'specialCheckName']);
+    final specialCheckTime = pick(['specialInspectionDate', 'specialInspectionTime', 'specialCheckTime']);
+
+    // 状态以后端 complete 为准：0未开工/1旧版已完成/2待互检/3待专检/4已完成/5已放行/6已开工
+    // 有 completeTime 但状态缺失时兜底按已完成处理
+    final completeRaw = m['complete'];
+    final complete = completeRaw is bool
+        ? (completeRaw ? '1' : '0')
+        : completeRaw?.toString() ?? '';
     String statusText;
     Color statusColor;
-    if (allDone) { statusText = '已完成'; statusColor = const Color(0xFF10B981); }
-    else if (hasStarted) { statusText = '进行中'; statusColor = const Color(0xFFF59E0B); }
-    else { statusText = '未开工'; statusColor = const Color(0xFF94A3B8); }
+    switch (complete) {
+      case '1':
+      case '4':
+        statusText = '已完成';
+        statusColor = const Color(0xFF10B981);
+        break;
+      case '5':
+        statusText = '已放行';
+        statusColor = const Color(0xFF10B981);
+        break;
+      case '2':
+        statusText = '待互检';
+        statusColor = const Color(0xFFF59E0B);
+        break;
+      case '3':
+        statusText = '待专检';
+        statusColor = const Color(0xFFF59E0B);
+        break;
+      case '6':
+        statusText = '进行中';
+        statusColor = const Color(0xFFF59E0B);
+        break;
+      default:
+        if (selfCheckTime.isNotEmpty) {
+          statusText = '已完成';
+          statusColor = const Color(0xFF10B981);
+        } else {
+          statusText = '未开工';
+          statusColor = const Color(0xFF94A3B8);
+        }
+    }
 
     final riskColor = riskLevel == 'B3' ? const Color(0xFFEF4444)
         : riskLevel == 'B2' ? const Color(0xFFF59E0B)
@@ -2180,15 +2226,11 @@ class _PackageDetailPageState extends State<_PackageDetailPage> {
             ),
             if (station.isNotEmpty) _mini('作业包', station),
           ]),
-          // 第三行：自检/互检/专检时间（始终展示，空值显示 —）
+          // 自检/互检/专检：人员 + 时间（都为空显示 —）
           const SizedBox(height: 4),
-          Row(children: [
-            Expanded(child: _mini('自检时间', selfCheckTime.isEmpty ? '—' : selfCheckTime)),
-            const SizedBox(width: 6),
-            Expanded(child: _mini('互检时间', mutualCheckTime.isEmpty ? '—' : mutualCheckTime)),
-            const SizedBox(width: 6),
-            Expanded(child: _mini('专检时间', specialCheckTime.isEmpty ? '—' : specialCheckTime)),
-          ]),
+          _checkLine('自检', selfPerson, selfCheckTime),
+          _checkLine('互检', mutualPerson, mutualCheckTime),
+          _checkLine('专检', specialPerson, specialCheckTime),
         ])),
       ]),
     );
@@ -2199,6 +2241,30 @@ class _PackageDetailPageState extends State<_PackageDetailPage> {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(3)),
       child: Text('$label: $val', style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
+    );
+  }
+
+  /// 自检/互检/专检一行：人员 + 时间，都为空显示 —
+  Widget _checkLine(String label, String person, String time) {
+    final hasValue = person.isNotEmpty || time.isNotEmpty;
+    final text = hasValue
+        ? [if (person.isNotEmpty) person, if (time.isNotEmpty) time].join('  ')
+        : '—';
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Row(children: [
+        SizedBox(
+            width: 30,
+            child: Text(label,
+                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)))),
+        Expanded(
+            child: Text(text,
+                style: TextStyle(
+                    fontSize: 11,
+                    color: hasValue
+                        ? const Color(0xFF0F172A)
+                        : const Color(0xFF94A3B8)))),
+      ]),
     );
   }
 

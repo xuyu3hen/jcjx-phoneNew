@@ -494,79 +494,119 @@ class _MutualDisposalPackagePageState extends State<MutualDisposalPackagePage> {
             //           );
             //         }),
             const SizedBox(height: 20),
-            // 7. 合格按钮
-            Center(
+            // 合格按钮已移至屏幕底部固定栏，必须采集中有图片后才可点击
+          ],
+        ),
+      ),
+      bottomNavigationBar: _buildBottomBar(),
+    );
+  }
+
+  /// 底部固定合格按钮：必须采集照片区中有图片才可点击，否则置灰（与专检一致）
+  Widget _buildBottomBar() {
+    final hasImage = _files.any((f) => !_videos.contains(f));
+    return SafeArea(
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border(top: BorderSide(color: Colors.grey.shade300)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: double.infinity,
+              height: 48,
               child: ElevatedButton(
-                onPressed: () async {
-                  try {
-                    SmartDialog.showLoading();
-                    Map<String, dynamic> queryParameters = {
-                      'code': widget.code,
-                      'mutualInspectionName':
-                          Global.profile.permissions?.user.nickName,
-                      'mutualInspectionId':
-                          Global.profile.permissions?.user.userId,
-                      'mutualInspectionTime': DateTime.now().toString(),
-                    };
-                    // var result = await ProductApi()
-                    await ProductApi()
-                        .wholePackageMutualInspection(queryParameters);
-                    await upLoadFileList();
-                    SmartDialog.dismiss();
-                    SmartDialog.show(
-                        clickMaskDismiss: false,
-                        builder: (con) {
-                          return Container(
-                            height: 150,
-                            width: 200,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            alignment: Alignment.center,
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.spaceAround,
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: <Widget>[
-                                const Text(
-                                  '互检提报成功',
-                                  style: TextStyle(fontSize: 18),
-                                ),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints.expand(
-                                      height: 30, width: 160),
-                                  child: ElevatedButton.icon(
-                                    onPressed: () {
-                                      SmartDialog.dismiss().then((value) =>
-                                          Navigator.of(context).pop(true));
-                                    },
-                                    label: const Text('确定'),
-                                    icon: const Icon(Icons
-                                        .system_security_update_good_sharp),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        });
-                  } on DioException catch (e) {
-                    SmartDialog.dismiss();
-                    showToast('互检提报失败');
-                    logger.e('互检提报失败: ${e.toString()}');
-                  } catch (e) {
-                    SmartDialog.dismiss();
-                    showToast('发生未知错误');
-                    logger.e('互检提报发生未知错误: ${e.toString()}');
-                  }
-                },
-                child: const Text('合格'),
+                onPressed: hasImage ? _submitQualified : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.blue,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: Colors.grey.shade300,
+                  disabledForegroundColor: Colors.grey.shade500,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                child: const Text(
+                  '合格',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
               ),
             ),
+            if (!hasImage)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text(
+                  '必须采集：请先拍照上传图片后再点击合格',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              ),
           ],
         ),
       ),
     );
   }
+
+  /// 互检合格提报（必须采集图片校验在按钮处已拦截）
+  Future<void> _submitQualified() async {
+    try {
+      SmartDialog.showLoading();
+      Map<String, dynamic> queryParameters = {
+        'code': widget.code,
+        'mutualInspectionName': Global.profile.permissions?.user.nickName,
+        'mutualInspectionId': Global.profile.permissions?.user.userId,
+        'mutualInspectionTime': DateTime.now().toString(),
+      };
+      await ProductApi().wholePackageMutualInspection(queryParameters);
+      await upLoadFileList();
+      SmartDialog.dismiss();
+      SmartDialog.show(clickMaskDismiss: false, builder: (con) {
+        return Container(
+          height: 150,
+          width: 200,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          alignment: Alignment.center,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              const Text(
+                '互检提报成功',
+                style: TextStyle(fontSize: 18),
+              ),
+              ConstrainedBox(
+                constraints:
+                    const BoxConstraints.expand(height: 30, width: 160),
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    SmartDialog.dismiss()
+                        .then((value) => Navigator.of(context).pop(true));
+                  },
+                  label: const Text('确定'),
+                  icon: const Icon(Icons.system_security_update_good_sharp),
+                ),
+              ),
+            ],
+          ),
+        );
+      });
+    } on DioException catch (e) {
+      SmartDialog.dismiss();
+      showToast('互检提报失败');
+      logger.e('互检提报失败: ${e.toString()}');
+    } catch (e) {
+      SmartDialog.dismiss();
+      showToast('发生未知错误');
+      logger.e('互检提报发生未知错误: ${e.toString()}');
+    }
+  }
+
   Future<void> upLoadFileList() async {
     try {
       List<File> files = _files.map((xFile) => File(xFile.path)).toList();

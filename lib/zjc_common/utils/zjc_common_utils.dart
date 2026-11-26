@@ -8,6 +8,7 @@ import 'package:dio/dio.dart' show Options, ResponseType;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:logger/logger.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
@@ -22,10 +23,17 @@ final _logger = Logger();
 
 class ZjcCommonUtils {
   /// 打开微信风格相机：短按拍照、长按录像
-  /// 返回一个记录 ({file: XFile, isVideo: bool})，用户取消或失败返回 null
+  /// [maxRecordDuration] 最长录像时长
+  /// [resolutionPreset] 拍摄分辨率预设（3.8 版本拍照与录像共用该预设）
+  /// [compressImageMaxSide] 非空时把拍照结果按最长边压缩后落盘，避免上传原图
+  /// [compressImageQuality] 压缩质量 1-100
+  /// 返回一个记录 ({file: XFile, isVideo: bool, size: int})，用户取消或失败返回 null
   static Future<Map<String, dynamic>?> openWechatCamera(
     BuildContext context, {
     Duration? maxRecordDuration,
+    ResolutionPreset resolutionPreset = ResolutionPreset.max,
+    int? compressImageMaxSide,
+    int compressImageQuality = 85,
   }) async {
     if (!ZjcDeviceUtils.isMobile) {
       ZjcProgressHUD.showText('当前平台暂不支持');
@@ -54,6 +62,7 @@ class ZjcCommonUtils {
         pickerConfig: CameraPickerConfig(
           enableRecording: true, // 始终开启录像能力 → 短按拍照/长按录像
           maximumRecordingDuration: maxRecordDuration,
+          resolutionPreset: resolutionPreset,
         ),
       );
     } catch (_) {
@@ -74,10 +83,63 @@ class ZjcCommonUtils {
     _logger.i('[openWechatCamera] path=${file.path}, exists=$exists, size=$size, type=${entity.type}');
 
     final bool isVideo = entity.type == AssetType.video;
+
+    // 图片在采集端就压缩：上传体积可降到原图的 1/10 左右
+    String mediaPath = file.path;
+    int mediaSize = size;
+    if (!isVideo && compressImageMaxSide != null) {
+      final compressed = await _compressAssetImage(
+        entity,
+        maxSide: compressImageMaxSide,
+        quality: compressImageQuality,
+      );
+      if (compressed != null) {
+        final compressedSize = await File(compressed).length();
+        if (size > 0 && compressedSize >= size) {
+          // 压缩后没变小，保留原图
+          try {
+            await File(compressed).delete();
+          } catch (_) {}
+        } else {
+          mediaPath = compressed;
+          mediaSize = compressedSize;
+          _logger.i('[openWechatCamera] 图片已压缩 size=$size -> $mediaSize');
+        }
+      }
+    }
+
     return {
-      'file': XFile(file.path),
+      'file': XFile(mediaPath),
       'isVideo': isVideo,
+      'size': mediaSize,
     };
+  }
+
+  /// 用系统缩略图能力把相册资源压成指定最长边/质量的 JPEG 并写入临时目录，
+  /// 平台侧完成解码与缩放，避免在 Dart 主 isolate 里处理大图。
+  /// 失败返回 null，调用方回退原图。
+  static Future<String?> _compressAssetImage(
+    AssetEntity entity, {
+    required int maxSide,
+    int quality = 85,
+  }) async {
+    try {
+      final bytes = await entity.thumbnailDataWithSize(
+        ThumbnailSize(maxSide, maxSide),
+        quality: quality,
+      );
+      if (bytes == null || bytes.isEmpty) return null;
+      final dir = await getTemporaryDirectory();
+      final path =
+          '${dir.path}/inspection_${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(10000)}.jpg';
+      final target = File(path);
+      await target.writeAsBytes(bytes, flush: false);
+      if (await target.length() <= 0) return null;
+      return path;
+    } catch (e) {
+      _logger.w('[openWechatCamera] 图片压缩失败，回退原图: $e');
+      return null;
+    }
   }
 
   /// 等待 App 回到前台（权限弹窗关闭后 Activity 需要时间恢复），最多等 3 秒

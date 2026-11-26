@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import 'package:camera/camera.dart' show ResolutionPreset;
 import 'package:jcjx_phone/routes/production/jt_work.dart';
 import 'package:jcjx_phone/routes/production/package_complete.dart';
 import 'package:jcjx_phone/routes/production/package_mutual.dart';
@@ -156,8 +157,6 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
 
   String? _currentScheduleTag;
 
-  /// 车号搜索命中后要高亮的车号（手动切换节点时清除）
-  String? _searchHighlightNum;
 
   List<Map<String, dynamic>> _extractScheduleNodesFromProc(
       Map<String, dynamic> proc) {
@@ -525,8 +524,6 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
       _currentScheduleTag = null;
       repairTrainInfo = [];
     }
-    // 切换修程标签页时清除搜索高亮
-    _searchHighlightNum = null;
     // postframe 调用时需要主动触发一次重建，右侧机车列表才能立即显示
     if (mounted) setState(() {});
   }
@@ -718,7 +715,6 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
   void _onProcTagTap(Map<String, dynamic> proc) {
     final scheduleNodes = _extractScheduleNodesFromProc(proc);
     setState(() {
-      _searchHighlightNum = null;
       _currentProcTag = proc['repairMainNodeCode'];
       if (scheduleNodes.isNotEmpty) {
         final firstSchedule = scheduleNodes[0];
@@ -737,7 +733,6 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
   /// 排程节点标签点击事件
   void _onScheduleTagTap(Map<String, dynamic> proc, Map<String, dynamic> sched) {
     setState(() {
-      _searchHighlightNum = null;
       _currentProcTag = proc['repairMainNodeCode'];
       _currentScheduleTag = _procScheduleKey(
           _currentProcTag, sched['scheduleNodeName']);
@@ -839,7 +834,7 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
     }
   }
 
-  /// 跳转到机车所在的修程标签页与工序/排程节点，并高亮匹配车号
+  /// 跳转到机车所在的修程标签页与工序/排程节点，命中车号排在列表最前
   void _jumpToTrainLocation(Map<String, dynamic> hit) {
     final proc = hit['proc'] as Map<String, dynamic>;
     final schedName = hit['schedName'].toString();
@@ -853,17 +848,21 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
       }
     }
     if (!mounted) return;
+    final hitNum = hit['trainNum'].toString();
+    final trains = sched != null
+        ? _safeTrainEntryList(sched['trainEntryList'])
+        : _safeTrainEntryList(proc['trainEntryList']);
+    // 命中的机车排在最前：搜索后第一张卡片就是结果，无需滑动
+    bool isHit(Map<String, dynamic> t) =>
+        t['trainNum']?.toString().contains(hitNum) ?? false;
+    final matched = trains.where(isHit).toList();
+    final others = trains.where((t) => !isHit(t)).toList();
     setState(() {
       _currentTab = hit['tabIndex'] as int;
       _currentProcTag = procCode;
-      if (sched != null) {
-        _currentScheduleTag = _procScheduleKey(procCode, schedName);
-        repairTrainInfo = _safeTrainEntryList(sched['trainEntryList']);
-      } else {
-        _currentScheduleTag = null;
-        repairTrainInfo = _safeTrainEntryList(proc['trainEntryList']);
-      }
-      _searchHighlightNum = hit['trainNum'].toString();
+      _currentScheduleTag =
+          sched != null ? _procScheduleKey(procCode, schedName) : null;
+      repairTrainInfo = [...matched, ...others];
     });
     showToast('已定位到 ${hit['tabName']} · ${hit['procName']} · $schedName');
   }
@@ -926,10 +925,6 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
       itemBuilder: (context, index) {
         final loco = repairTrainInfo[index];
         final timeFormat = DateFormat('yyyy-MM-dd HH:mm:ss');
-        // 车号搜索跳转后高亮命中的机车卡片
-        final isHighlighted = _searchHighlightNum != null &&
-            (loco['trainNum']?.toString().contains(_searchHighlightNum!) ??
-                false);
         return GestureDetector(
           onTap: () {
             Navigator.push(
@@ -942,12 +937,8 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
           },
           child: Card(
             margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
-            color: isHighlighted ? Colors.blue.withOpacity(0.08) : null,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(8),
-              side: isHighlighted
-                  ? const BorderSide(color: Colors.blue, width: 1.5)
-                  : BorderSide.none,
             ),
             elevation: 1,
             child: Padding(
@@ -1989,37 +1980,45 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
             }
           }
 
-          // 上传图片
-          if (imageFiles.isNotEmpty) {
-            int uploadResult = await ProductApi().uploadCertainPackageImg(
-              queryParametrs: {
-                'certainPackageCodeList': data['packageCode'],
-              },
-              imagedatas: imageFiles,
-            );
-            if (uploadResult != 200 && uploadResult != -1) {
-              throw Exception('图片上传失败，返回码: $uploadResult');
+          // 上传图片/视频：分批并发，失败只重传单个文件
+          // 上次已经传成功的媒体（mediaUploaded=true）不重复上传
+          final pointPackageCode = data['packageCode']?.toString() ?? '';
+          if (data['mediaUploaded'] == true) {
+            logger.i('[待上传] 媒体已上传过，跳过重传 code=$pointPackageCode');
+          } else {
+            final failedMedia = <File>[];
+            if (imageFiles.isNotEmpty) {
+              failedMedia.addAll(await ProductApi().uploadCertainPackageMedia(
+                packageCode: pointPackageCode,
+                files: imageFiles,
+              ));
             }
-            if (uploadResult == -1) {
-              throw Exception('图片上传失败');
+            if (videoFiles.isNotEmpty) {
+              failedMedia.addAll(await ProductApi().uploadCertainPackageMedia(
+                packageCode: pointPackageCode,
+                files: videoFiles,
+                batchSize: 1,
+                concurrency: 2,
+              ));
             }
-          }
-
-          // 上传视频
-          if (videoFiles.isNotEmpty) {
-            int uploadResult = await ProductApi().uploadCertainPackageImg(
-              queryParametrs: {
-                'certainPackageCodeList': data['packageCode'],
-              },
-              imagedatas: videoFiles,
-            );
-            if (uploadResult != 200 && uploadResult != -1) {
-              throw Exception('视频上传失败，返回码: $uploadResult');
+            if (failedMedia.isNotEmpty) {
+              // 只保留失败文件，下次重试不再重传已成功的文件
+              final failedPaths = failedMedia.map((f) => f.path).toSet();
+              final videoPaths = videoFiles.map((f) => f.path).toSet();
+              data['allMedia'] = ((data['allMedia'] as List?) ?? const [])
+                  .where((m) => m is Map && failedPaths.contains(m['path']))
+                  .toList();
+              data['photos'] = failedMedia
+                  .where((f) => !videoPaths.contains(f.path))
+                  .map((f) => f.path)
+                  .toList();
+              data['videos'] = failedMedia
+                  .where((f) => videoPaths.contains(f.path))
+                  .map((f) => f.path)
+                  .toList();
+              throw Exception('${failedMedia.length} 个文件上传失败');
             }
-            if (uploadResult == -1) {
-              throw Exception('视频上传失败');
-            }
-            logger.i('视频文件上传成功: ${videoFiles.length}个');
+            data['mediaUploaded'] = true;
           }
 
           // 2. 保存作业项数据
@@ -4098,6 +4097,19 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
                           fontSize: 13,
                         ),
                       ),
+                      // 图片数量提示：已达上限时变红
+                      if (!_isViewMode) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          '照片 $_imageCount/$_maxPointPhotos',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: _imageCount >= _maxPointPhotos
+                                ? Colors.red
+                                : Colors.grey[600],
+                          ),
+                        ),
+                      ],
                       const Spacer(),
                       // 查看模式（只读 或 项点已完成）不允许再拍照/录像，避免重复提交
                       if (!_isViewMode)
@@ -4435,16 +4447,32 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
 // 添加视频相关变量
   final List<XFile> _videos = []; // 存储视频文件
 
+  /// 单个项点最多允许的图片数量，避免一次提交体积过大
+  static const int _maxPointPhotos = 9;
+
+  /// 当前项点已采集的图片数量（不含视频）
+  int get _imageCount => _files.where((f) => !_videos.contains(f)).length;
+
 // 修改_takePhoto方法，重命名为_pickMedia以支持图片和视频选择
   void _pickMedia() async {
     // 直接打开微信风格相机：短按拍照、长按录像
+    // 采集端就压缩：720p 预设 + 15 秒录像上限 + 拍照最长边 1920/质量 85
+    // （wechat_camera_picker 3.8 拍照与录像共用同一分辨率预设）
     final result = await ZjcCommonUtils.openWechatCamera(
       context,
-      maxRecordDuration: const Duration(minutes: 1),
+      maxRecordDuration: const Duration(seconds: 15),
+      resolutionPreset: ResolutionPreset.high,
+      compressImageMaxSide: 1920,
+      compressImageQuality: 85,
     );
     if (result == null || !mounted) return;
     final XFile file = result['file'];
     final bool isVideo = result['isVideo'];
+    // 图片数量上限校验（视频不受此限制）
+    if (!isVideo && _imageCount >= _maxPointPhotos) {
+      SmartDialog.showToast('单个项点最多上传 $_maxPointPhotos 张照片，本次拍摄未保存，请先删除多余照片后再拍');
+      return;
+    }
     setState(() {
       _files.add(file);
       if (isVideo) {
@@ -4490,10 +4518,14 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
       'timestamp': timestamp,
     };
 
+    // 上传失败的文件（只把这些放进待上传，避免整包重来）
+    final List<File> failedMedia = [];
+
     try {
       SmartDialog.showLoading(msg: '正在上传数据...');
 
-      // 1. 上传图片和视频
+      // 1. 分批并发上传图片和视频：失败只重传单个文件
+      final uploadPointCode = currentPackagePoint['code']?.toString() ?? '';
       List<File> imageFiles = [];
       List<File> videoFiles = [];
       for (var file in _files) {
@@ -4506,28 +4538,25 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
       }
 
       if (imageFiles.isNotEmpty) {
-        int uploadResult = await ProductApi().uploadCertainPackageImg(
-          queryParametrs: {
-            'certainPackageCodeList': currentPackagePoint['code'],
-          },
-          imagedatas: imageFiles,
-        );
-        if (uploadResult != 200) {
-          throw Exception('图片上传失败，返回码: $uploadResult');
-        }
+        failedMedia.addAll(await ProductApi().uploadCertainPackageMedia(
+          packageCode: uploadPointCode,
+          files: imageFiles,
+        ));
+      }
+      if (videoFiles.isNotEmpty) {
+        failedMedia.addAll(await ProductApi().uploadCertainPackageMedia(
+          packageCode: uploadPointCode,
+          files: videoFiles,
+          batchSize: 1,
+          concurrency: 2,
+        ));
+      }
+      if (failedMedia.isNotEmpty) {
+        throw Exception('${failedMedia.length} 个文件上传失败');
       }
 
-      if (videoFiles.isNotEmpty) {
-        int uploadResult = await ProductApi().uploadCertainPackageImg(
-          queryParametrs: {
-            'certainPackageCodeList': currentPackagePoint['code'],
-          },
-          imagedatas: videoFiles,
-        );
-        if (uploadResult != 200) {
-          throw Exception('视频上传失败，返回码: $uploadResult');
-        }
-      }
+      // 媒体已全部上传成功，后续步骤失败重试时无需再传
+      uploadItem['mediaUploaded'] = true;
 
       // 2. 保存作业项数据
       if (taskContentItemList.isNotEmpty) {
@@ -4570,6 +4599,20 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
     } catch (e) {
       SmartDialog.dismiss();
       logger.w('数据上传失败，保存到本地待上传: $e');
+
+      // 只有部分文件上传失败时，只保留失败文件，重试时不再重传已成功的文件
+      if (failedMedia.isNotEmpty) {
+        final failedPaths = failedMedia.map((f) => f.path).toSet();
+        uploadItem['allMedia'] = (uploadItem['allMedia'] as List)
+            .where((m) => m is Map && failedPaths.contains(m['path']))
+            .toList();
+        uploadItem['photos'] = (uploadItem['photos'] as List)
+            .where((p) => failedPaths.contains(p))
+            .toList();
+        uploadItem['videos'] = (uploadItem['videos'] as List)
+            .where((p) => failedPaths.contains(p))
+            .toList();
+      }
 
       try {
         setState(() {

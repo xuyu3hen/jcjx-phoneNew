@@ -721,15 +721,17 @@ class ProductApi extends AppApi {
     Map<String, dynamic>? queryParametrs,
   ) async {
     try {
+      _logLargeTagged('[专检合格][请求参数]', queryParametrs);
       var r = await AppApi.dio.post(
         '/tasks/taskCertainPackage/wholePackageSpecialInspection',
         data: queryParametrs,
       );
-      logger.i((r.data)['data']);
-      return (r.data)['data'];
+      _logLargeTagged('[专检合格][响应]', r.data);
+      // 返回完整响应体，供页面判断业务 code 是否成功
+      return r.data;
     } catch (e) {
       _handleException(e);
-      return [];
+      return null;
     }
   }
 
@@ -1872,16 +1874,83 @@ class ProductApi extends AppApi {
         formMap['uploadFileList'] = fileList;
       }
       FormData formData = FormData.fromMap(formMap);
+      final sw = Stopwatch()..start();
       var r = await AppApi.dio.post(
           '/fileserver/taskCertainContentFile/uploadFile',
           data: formData,
-          options: Options(contentType: 'multipart/form-data'));
-      logger.i('uploadImg${r.data}');
+          options: Options(
+            contentType: 'multipart/form-data',
+            // 文件上传单独放宽超时，避免全局 15s sendTimeout 把大文件直接判失败
+            sendTimeout: const Duration(seconds: 120),
+            receiveTimeout: const Duration(seconds: 120),
+          ));
+      sw.stop();
+      logger.i(
+          'uploadImg code=${r.data['code']} files=${imagedatas.length} cost=${sw.elapsedMilliseconds}ms');
       return (r.data['code']);
     } catch (e, stackTrace) {
       logger.e(e.toString(), e, stackTrace);
       return -1;
     }
+  }
+
+  /// 分批并发上传作业项媒体文件
+  /// 返回仍然上传失败的文件列表（只重传失败文件，不做整包重来）
+  Future<List<File>> uploadCertainPackageMedia({
+    required String packageCode,
+    required List<File> files,
+    int batchSize = 2,
+    int concurrency = 3,
+    int retryTimes = 2,
+  }) async {
+    if (files.isEmpty) return const <File>[];
+    if (packageCode.isEmpty) return List<File>.from(files);
+
+    final batches = <List<File>>[];
+    for (var i = 0; i < files.length; i += batchSize) {
+      final end = i + batchSize < files.length ? i + batchSize : files.length;
+      batches.add(files.sublist(i, end));
+    }
+
+    final failed = <File>[];
+    for (var i = 0; i < batches.length; i += concurrency) {
+      final end =
+          i + concurrency < batches.length ? i + concurrency : batches.length;
+      final group = batches.sublist(i, end);
+      // 批次内部并发，批次之间按并发数推进
+      final results = await Future.wait(group.map((batch) async {
+        final code = await uploadCertainPackageImg(
+          queryParametrs: {'certainPackageCodeList': packageCode},
+          imagedatas: batch,
+        );
+        return code == 200 ? const <File>[] : batch;
+      }));
+      for (final batchFailed in results) {
+        failed.addAll(batchFailed);
+      }
+    }
+
+    if (failed.isEmpty) return const <File>[];
+
+    // 只对失败文件逐个重传，避免把已经成功的文件再传一遍
+    final stillFailed = <File>[];
+    for (final file in failed) {
+      var ok = false;
+      for (var attempt = 0; attempt < retryTimes && !ok; attempt++) {
+        if (attempt > 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+        }
+        final code = await uploadCertainPackageImg(
+          queryParametrs: {'certainPackageCodeList': packageCode},
+          imagedatas: [file],
+        );
+        ok = code == 200;
+      }
+      if (!ok) stillFailed.add(file);
+    }
+    logger.i(
+        'uploadCertainPackageMedia total=${files.length} failed=${stillFailed.length}');
+    return stillFailed;
   }
 
   // 完成作业项

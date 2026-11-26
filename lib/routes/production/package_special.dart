@@ -274,41 +274,60 @@ class _JtShowPageState extends State<SpecialPackageList> {
       isLoading = true;
     });
 
-    Map<String, dynamic> queryParameters = {
+    // 按之前的口径：待专检(2)/待互检(1)/已开工(6) 分别查询再汇合，
+    // 一次性查全部会把已完成/已放行等状态也算进来，导致总数不对
+    final baseParams = <String, dynamic>{
       'userId': Global.profile.permissions?.user.userId,
       'trainEntryCode': widget.trainEntryCode,
-      'completeStatus': statusFilterSelected['value']
     };
 
     try {
-      var r = await ProductApi()
-          .getNeedToSpecialInspectionCertainPackageList(queryParameters);
+      final results = await Future.wait([
+        for (final status in [2, 1, 6])
+          ProductApi().getNeedToSpecialInspectionCertainPackageList({
+            ...baseParams,
+            'completeStatus': status,
+          }),
+      ]);
 
-      if (r is List) {
-        setState(() {
-          // 先保存所有数据
-          List<Map<String, dynamic>> allData = r.cast<Map<String, dynamic>>();
-
-          total = allData.length;
-
-          // 根据当前页码和页面大小截取需要显示的数据
-          int start = (pageNum - 1) * pageSize;
-          int end = start + pageSize;
-          if (end > allData.length) {
-            end = allData.length;
-          }
-
-          if (pageNum == 1) {
-            // 第一页替换数据
-            specialRepairList = allData.sublist(0, end);
-          } else {
-            // 其他页追加数据
-            specialRepairList.addAll(allData.sublist(start, end));
-          }
-
-          isLoading = false;
-        });
+      // 汇合三个状态的结果，按 code 去重
+      final allData = <Map<String, dynamic>>[];
+      final seen = <String>{};
+      for (final r in results) {
+        if (r is! List) continue;
+        for (final item in r) {
+          if (item is! Map) continue;
+          final m = Map<String, dynamic>.from(item);
+          final code = (m['code'] ?? '').toString();
+          if (code.isNotEmpty && !seen.add(code)) continue;
+          allData.add(m);
+        }
       }
+      logger.i(
+          '[范围作业专检] 待专检/待互检/已开工汇合后总数=${allData.length}');
+
+      if (!mounted) return;
+      setState(() {
+        total = allData.length;
+
+        // 根据当前页码和页面大小截取需要显示的数据
+        int start = (pageNum - 1) * pageSize;
+        if (start > allData.length) start = allData.length;
+        int end = start + pageSize;
+        if (end > allData.length) {
+          end = allData.length;
+        }
+
+        if (pageNum == 1) {
+          // 第一页替换数据
+          specialRepairList = allData.sublist(0, end);
+        } else {
+          // 其他页追加数据
+          specialRepairList.addAll(allData.sublist(start, end));
+        }
+
+        isLoading = false;
+      });
     } catch (e, s) {
       logger.e('获取互检信息失败: $e\n堆栈信息: $s');
       setState(() {
@@ -332,19 +351,136 @@ class _JtShowPageState extends State<SpecialPackageList> {
     );
   }
 
-  // 添加状态筛选相关变量
-  late List<Map<String, dynamic>> statusFilterList = [
-    {'name': '待专检', 'value': 2},
-    {'name': '待互检', 'value': 1},
-    {'name': '已开工', 'value': 6},
-  ];
-  late Map<String, dynamic> statusFilterSelected = {'name': '待专检', 'value': 2};
+  /// 项点状态标签，按作业项点口径，与查询参数 completeStatus 语义一致：
+  /// 0=未开工 1=待互检 2=待专检 3=已完成 4=异常 5=已放行 6=已开工
+  Widget _buildStatusBadge(dynamic rawComplete) {
+    final complete = rawComplete is bool
+        ? (rawComplete ? '3' : '0')
+        : rawComplete?.toString() ?? '';
+    String text;
+    Color bg;
+    Color fg;
+    switch (complete) {
+      case '1':
+        text = '待互检';
+        bg = const Color(0xFFFFF4E5);
+        fg = const Color(0xFFF59E0B);
+        break;
+      case '2':
+        text = '待专检';
+        bg = const Color(0xFFFFF4E5);
+        fg = const Color(0xFFF59E0B);
+        break;
+      case '3':
+        text = '已完成';
+        bg = const Color(0xFFE8F8F0);
+        fg = const Color(0xFF10B981);
+        break;
+      case '4':
+        text = '异常';
+        bg = const Color(0xFFFEE2E2);
+        fg = const Color(0xFFEF4444);
+        break;
+      case '5':
+        text = '已放行';
+        bg = const Color(0xFFE8F8F0);
+        fg = const Color(0xFF0EA47A);
+        break;
+      case '6':
+        text = '已开工';
+        bg = const Color(0xFFE8F1FE);
+        fg = const Color(0xFF2563EB);
+        break;
+      default:
+        text = '未开工';
+        bg = const Color(0xFFF2F4F7);
+        fg = const Color(0xFF94A3B8);
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: fg,
+        ),
+      ),
+    );
+  }
+
+  /// 项点风险等级标签（A 高风险红 / B 中风险橙 / C 一般风险蓝）
+  Widget _buildRiskLevelBadge(String riskLevel) {
+    final value = riskLevel.trim();
+    Color bg;
+    Color fg;
+    final upper = value.toUpperCase();
+    if (upper.startsWith('A') || value.contains('高')) {
+      bg = const Color(0xFFFDECEC);
+      fg = const Color(0xFFD32F2F);
+    } else if (upper.startsWith('B') || value.contains('中')) {
+      bg = const Color(0xFFFFF3E0);
+      fg = const Color(0xFFEF6C00);
+    } else if (upper.startsWith('C') || value.contains('低')) {
+      bg = const Color(0xFFE8F1FE);
+      fg = const Color(0xFF1E6FD9);
+    } else {
+      bg = const Color(0xFFF2F2F2);
+      fg = const Color(0xFF616161);
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: fg.withOpacity(0.35)),
+      ),
+      child: Text(
+        '风险等级 $value',
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: fg,
+        ),
+      ),
+    );
+  }
+
+  /// 项点人员信息行
+  Widget _buildInfoLine(String label, dynamic value) {
+    final raw = value?.toString().trim() ?? '';
+    final text = (raw.isEmpty || raw == 'null') ? '--' : raw;
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: '$label ',
+            style: const TextStyle(fontSize: 13, color: Color(0xFF8A94A6)),
+          ),
+          TextSpan(
+            text: text,
+            style: const TextStyle(
+              fontSize: 13,
+              color: Color(0xFF374151),
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
 
   Widget _buildBody() {
     return Container(
       width: MediaQuery.of(context).size.width,
       height: MediaQuery.of(context).size.height,
-      decoration: const BoxDecoration(color: Colors.white),
+      decoration: const BoxDecoration(color: Color(0xFFF5F7FB)),
       child: ListView(
         children: <Widget>[
           Column(
@@ -378,59 +514,6 @@ class _JtShowPageState extends State<SpecialPackageList> {
               //     }
               //   },
               // ),
-              Row(
-                children: [
-                  Expanded(
-                    child: ZjcFormSelectCell(
-                      title: '机型',
-                      text: widget.typeName,
-                      hintText: '请选择',
-                      showRedStar: true,
-                      clickCallBack: null,
-                    ),
-                  ),
-                  Expanded(
-                    child: ZjcFormSelectCell(
-                      title: '车号',
-                      text: widget.trainNum,
-                      hintText: '请选择',
-                      showRedStar: true,
-                      clickCallBack: null,
-                    ),
-                  ),
-                ],
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: ZjcFormSelectCell(
-                      title: '状态',
-                      text: statusFilterSelected['name'],
-                      hintText: '请选择',
-                      showRedStar: true,
-                      clickCallBack: () {
-                        ZjcCascadeTreePicker.show(
-                          context,
-                          data: statusFilterList,
-                          labelKey: 'name',
-                          valueKey: 'value',
-                          title: '选择状态',
-                          clickCallBack: (selectItem, selectArr) {
-                            setState(() {
-                              statusFilterSelected =
-                                  Map<String, dynamic>.from(selectItem as Map);
-                              // 重置分页并重新加载数据
-                              pageNum = 1;
-                              getSpecialRepairInfo();
-                            });
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              //筛选条件
               // 添加分页信息显示和控制
               if (total > 0)
                 Padding(
@@ -465,148 +548,132 @@ class _JtShowPageState extends State<SpecialPackageList> {
                         }
 
                         Map<String, dynamic> item = specialRepairList[index];
+                        final String riskLevel =
+                            (item['riskLevel'] ?? '').toString().trim();
+                        final bool hasRisk =
+                            riskLevel.isNotEmpty && riskLevel != 'null';
                         return Container(
+                          margin: const EdgeInsets.only(
+                              left: 12, right: 12, top: 4, bottom: 10),
+                          padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
-                            border: Border.all(color: Colors.blue), // 添加蓝色边框
-                            borderRadius: BorderRadius.circular(8.0), // 可选：添加圆角
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFE8EDF5)),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.04),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
                           ),
-                          margin: const EdgeInsets.all(8.0), // 可选：为每个列表项添加外边距
-                          padding: const EdgeInsets.all(8.0), // 可选：为内容添加内边距
-                          child: Row(
+                          child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Expanded(
-                                child: ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text("名称: ${item['name']}"),
-                                          ),
-                                          // Expanded(
-                                          //   child: Text(
-                                          //       "施修方案: ${item['repairScheme']}"),
-                                          // ),
-                                        ],
+                              // 项点名称 + 状态
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      item['name']?.toString() ?? '',
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF1F2937),
+                                        height: 1.4,
                                       ),
-                                      // Row(
-                                      //   children: [
-                                      //     Expanded(
-                                      //       child: ElevatedButton(
-                                      //         onPressed: () async {
-                                      //           // 使用新的可复用组件展示图片
-                                      //           PhotoPreviewDialog.show(
-                                      //               context,
-                                      //               item['repairPicture'],
-                                      //               ProductApi()
-                                      //                   .getFaultVideoAndImage);
-                                      //         },
-                                      //         style: ElevatedButton.styleFrom(
-                                      //           backgroundColor: Colors.green,
-                                      //         ),
-                                      //         child: const Text("查看故障视频及图片"),
-                                      //       ),
-                                      //     ),
-                                      //   ],
-                                      // ),
-                                      // Row(
-                                      //   children: [
-                                      //     Expanded(
-                                      //       child: Text(
-                                      //           "提报人: ${item['reporterName']}"),
-                                      //     ),
-                                      //     Expanded(
-                                      //       child: Text(
-                                      //           "提报时间: ${item['reportDate']}"),
-                                      //     ),
-                                      //     Expanded(
-                                      //       child: Text(
-                                      //           "流水号: ${item['deptName']}"),
-                                      //     ),
-                                      //   ],
-                                      // ),
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                                "主修: ${item['executorName']}"),
-                                          ),
-                                          // Expanded(
-                                          //   child: Text(
-                                          //       "辅修: ${item['assistantName']}"),
-                                          // ),
-                                        ],
-                                      ),
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                                "专检: ${item['specialInspectionPersonnelName']}"),
-                                          ),
-                                          Expanded(
-                                            child: Text(
-                                                "互检: ${item['mutualInspectionPersonnelName']}"),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              SizedBox(
-                                width: 80,
-                                height: 120,
-                                child: ElevatedButton(
-                                  onPressed: () {
-                                    // 跳转到FaultDisposalPage()
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (context) =>
-                                            SpecialDisposalPackagePage(
-                                                faultDescription:
-                                                    item['faultDescription'] ??
-                                                        '',
-                                                typeName: widget.typeName,
-                                                trainEntryCode:
-                                                    widget.trainEntryCode,
-                                                trainNum: widget.trainNum,
-                                                repairScheme:
-                                                    item['maintenanceNotice'] ??
-                                                        item['repairScheme'] ??
-                                                        '',
-                                                trainNumCode:
-                                                    widget.trainNumCode,
-                                                typeCode: widget.typeCode,
-                                                code: item['code'],
-                                                trainInfo: item,
-                                                repairPictures: item[
-                                                        'taskCertainContentFileList'] ??
-                                                    []),
-                                      ),
-                                    ).then((value) {
-                                      // 只有当返回值为true时才刷新数据
-                                      if (value == true) {
-                                        getSpecialRepairInfo();
-                                      }
-                                    });
-                                  },
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: Colors.red,
-                                    padding: const EdgeInsets.all(10),
-                                  ),
-                                  child: const Text(
-                                    '专检',
-                                    style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.bold,
                                     ),
                                   ),
-                                ),
+                                  const SizedBox(width: 8),
+                                  _buildStatusBadge(item['complete'] ??
+                                      item['completeStatus']),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              // 风险等级
+                              if (hasRisk) ...[
+                                _buildRiskLevelBadge(riskLevel),
+                                const SizedBox(height: 10),
+                              ],
+                              const Divider(
+                                  height: 1, color: Color(0xFFF1F3F7)),
+                              const SizedBox(height: 10),
+                              _buildInfoLine('主修', item['executorName']),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: _buildInfoLine('专检',
+                                        item['specialInspectionPersonnelName']),
+                                  ),
+                                  Expanded(
+                                    child: _buildInfoLine('互检',
+                                        item['mutualInspectionPersonnelName']),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  ElevatedButton(
+                                    onPressed: () {
+                                      // 跳转到FaultDisposalPage()
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (context) =>
+                                              SpecialDisposalPackagePage(
+                                                  faultDescription:
+                                                      item['faultDescription'] ??
+                                                          '',
+                                                  typeName: widget.typeName,
+                                                  trainEntryCode:
+                                                      widget.trainEntryCode,
+                                                  trainNum: widget.trainNum,
+                                                  repairScheme: item[
+                                                          'maintenanceNotice'] ??
+                                                      item['repairScheme'] ??
+                                                      '',
+                                                  trainNumCode:
+                                                      widget.trainNumCode,
+                                                  typeCode: widget.typeCode,
+                                                  code: item['code'],
+                                                  trainInfo: item,
+                                                  repairPictures: item[
+                                                          'taskCertainContentFileList'] ??
+                                                      []),
+                                        ),
+                                      ).then((value) {
+                                        // 只有当返回值为true时才刷新数据
+                                        if (value == true) {
+                                          getSpecialRepairInfo();
+                                        }
+                                      });
+                                    },
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFFE53935),
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 24, vertical: 8),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                            BorderRadius.circular(18),
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    child: const Text(
+                                      '专检',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
