@@ -494,7 +494,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
     return Scaffold(
       backgroundColor: const Color(0xFFF5F6F8),
       appBar: AppBar(
-        title: const Text('工位提报'),
+        title: const Text('工位写实'),
         centerTitle: true,
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
@@ -675,52 +675,63 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
             ],
           ),
           const SizedBox(height: 6),
-          if (_wsLocation(ws).isNotEmpty)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 2,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              if (_wsLocation(ws).isNotEmpty)
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF2F4F7),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      // 地点完整展示，过长时换行而不是省略
+                      child: Text(
+                        '地点：${_wsLocation(ws)}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.black45,
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                const Spacer(),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => _WorkstationLedgerPage(
+                      workstation: ws,
+                      itemTypeLabels: _itemTypeLabels,
+                    ),
+                  ),
                 ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF2F4F7),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                // 地点完整展示，过长时换行而不是省略
-                child: Text(
-                  '地点：${_wsLocation(ws)}',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Colors.black45,
+                icon: const Icon(Icons.receipt_long_outlined, size: 14),
+                label: const Text('提报记录'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 28),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: const Color(0xFF2F6FED),
+                  side: const BorderSide(color: Color(0x332F6FED)),
+                  textStyle: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w500),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6),
                   ),
                 ),
               ),
-            ),
-          const SizedBox(height: 4),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: InkWell(
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => _WorkstationLedgerPage(
-                    workstation: ws,
-                    itemTypeLabels: _itemTypeLabels,
-                  ),
-                ),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '查看提报记录',
-                    style: TextStyle(fontSize: 12, color: Colors.black45),
-                  ),
-                  Icon(Icons.chevron_right, size: 15, color: Colors.black26),
-                ],
-              ),
-            ),
+            ],
           ),
         ],
       ],
@@ -1719,12 +1730,23 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
         padding: const EdgeInsets.all(12),
         itemCount: _ledgers.length,
         separatorBuilder: (_, __) => const SizedBox(height: 10),
-        itemBuilder: (context, index) => _ledgerCard(_ledgers[index]),
+        itemBuilder: (context, index) =>
+            _ledgerCard(_ledgers[index], _itemOffset(index)),
       ),
     );
   }
 
-  Widget _ledgerCard(Map<String, dynamic> e) {
+  /// 当前记录之前所有记录的作业项数量，用于跨记录连续编号
+  int _itemOffset(int index) {
+    var offset = 0;
+    for (var i = 0; i < index && i < _ledgers.length; i++) {
+      final list = _ledgers[i]['itemList'];
+      if (list is List) offset += list.length;
+    }
+    return offset;
+  }
+
+  Widget _ledgerCard(Map<String, dynamic> e, int startNo) {
     final handled = _toInt(e['ledgerStatus']) == 1;
     final items = (e['itemList'] is List)
         ? (e['itemList'] as List)
@@ -1753,17 +1775,18 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
             children: [
               Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 decoration: BoxDecoration(
                   color: handled
                       ? const Color(0x1F18A058)
                       : const Color(0x1FE8912D),
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(3),
                 ),
                 child: Text(
                   handled ? '已处理' : '待处理',
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 10,
+                    height: 1.3,
                     color: handled
                         ? const Color(0xFF18A058)
                         : const Color(0xFFE8912D),
@@ -1780,7 +1803,7 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
           ),
           if (reportUser.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.only(top: 4),
               child: Text(
                 '提报人：$reportUser',
                 style: const TextStyle(fontSize: 12, color: Colors.black54),
@@ -1788,14 +1811,15 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
             ),
           if (feature.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 3),
+              padding: const EdgeInsets.only(top: 2),
               child: Text(
                 '机型/修程：$feature',
                 style: const TextStyle(fontSize: 12, color: Colors.black54),
               ),
             ),
-          const Divider(height: 18),
-          ...List.generate(items.length, (i) => _ledgerItem(i, items[i])),
+          const Divider(height: 14),
+          ...List.generate(
+              items.length, (i) => _ledgerItem(startNo + i + 1, items[i])),
           if (remark.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -1825,7 +1849,7 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
     );
   }
 
-  Widget _ledgerItem(int index, Map<String, dynamic> item) {
+  Widget _ledgerItem(int number, Map<String, dynamic> item) {
     final partName = _str(item['partName']);
     final itemType = _toInt(item['itemType']);
     final typeLabel =
@@ -1852,28 +1876,34 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '${index + 1}. ${partName.isEmpty ? '（未填写零部件）' : partName}',
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text:
+                      '$number. ${partName.isEmpty ? '（未填写零部件）' : partName}',
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w500),
+                ),
+                if (typeLabel.isNotEmpty)
+                  TextSpan(
+                    text: '  $typeLabel',
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF1F2329)),
+                  ),
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
-          if (typeLabel.isNotEmpty || configText.isNotEmpty)
+          if (configText.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 2),
-              child: Wrap(
-                spacing: 8,
-                children: [
-                  if (typeLabel.isNotEmpty)
-                    Text(
-                      '作业类型：$typeLabel',
-                      style:
-                          const TextStyle(fontSize: 12, color: Colors.black54),
-                    ),
-                  if (configText.isNotEmpty)
-                    Text(
-                      configText,
-                      style: TextStyle(fontSize: 12, color: configColor),
-                    ),
-                ],
+              child: Text(
+                configText,
+                style: TextStyle(fontSize: 12, color: configColor),
               ),
             ),
           if (images.isNotEmpty)

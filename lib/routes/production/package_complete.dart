@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 
 import '../../index.dart';
+import 'repair_train.dart';
 
 //待范围作业
 class PackagePartInfo extends StatefulWidget {
@@ -87,6 +88,9 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
   bool _isLoading = true;
   var logger = AppLogger.logger;
 
+  /// 上次已知的作业项状态，接口慢或瞬时返回 0 时沿用，避免「待互检」闪成未完成
+  final Map<String, Map<String, dynamic>> _knownRows = {};
+
   @override
   void initState() {
     super.initState();
@@ -108,7 +112,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         final rows = certainPackageList is List ? certainPackageList : const [];
         packageListUse = rows
             .whereType<Map>()
-            .map((item) => Map<String, dynamic>.from(item))
+            .map((item) => _mergeWithKnown(Map<String, dynamic>.from(item)))
             .toList();
         _isLoading = false;
         logger.i('[分包] 作业项数=${packageListUse.length} 状态='
@@ -117,7 +121,10 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         final unknown = packageListUse
             .where((e) {
               final flag = _completeFlag(e);
-              return !_isCompleted(e) && flag != '0' && flag != '6';
+              return !_isCompleted(e) &&
+                  flag != '0' &&
+                  flag != '4' &&
+                  flag != '6';
             })
             .map((e) =>
                 '${e['code']}(complete=${e['complete']}, completeTime=${e['completeTime']})')
@@ -255,6 +262,133 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     );
   }
 
+  /// 查看作业项详情：与检修作业「查看」一致，只读翻阅已做完的项点数据和图片。
+  /// 项点页需要「作业包 + taskCertainPackageList」，这里用当前作业项组包，
+  /// 并优先取作业包列表里带完整作业内容的同名项点。
+  Future<void> _viewTaskDetail(Map<String, dynamic> task) async {
+    final pkg = widget.packageList.isNotEmpty
+        ? widget.packageList.first
+        : const <String, dynamic>{};
+    final code = (task['code'] ?? '').toString();
+    var point = Map<String, dynamic>.from(task);
+    final rawPoints = pkg['taskCertainPackageList'];
+    if (rawPoints is List) {
+      for (final p in rawPoints.whereType<Map>()) {
+        if ((p['code'] ?? '').toString() == code) {
+          point = Map<String, dynamic>.from(p);
+          break;
+        }
+      }
+    }
+    final info = Map<String, dynamic>.from(pkg)
+      ..['taskCertainPackageList'] = <Map<String, dynamic>>[point];
+    logger.i('[分包] 查看作业项: code=$code name=${task['name']} '
+        '项点内容=${point['taskInstructContentList'] is List ? (point['taskInstructContentList'] as List).length : 0}');
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => InspectionVertexPage(
+          locoInfo: widget.locoInfo,
+          packageInfo: info,
+          count: 0,
+          index: 0,
+          readOnly: true,
+        ),
+      ),
+    );
+    if (mounted) await getCertainPackage();
+  }
+
+  static const List<String> _executorKeys = [
+    'executorName',
+    'executeUserName',
+    'executeUser',
+    'operatorName',
+    'operator',
+    'submitUserName',
+    'submitUser',
+    'repairerName',
+    'repairer',
+    'realName',
+    'userName',
+    'nickName',
+    'createByName',
+    'updateByName',
+    'chiefRepairName',
+  ];
+
+  /// 合并历史状态：接口慢或瞬时返回 0/空时，沿用上次已知的状态与完成信息，
+  /// 避免「待互检」在刷新时闪成未完成
+  Map<String, dynamic> _mergeWithKnown(Map<String, dynamic> row) {
+    final code = (row['code'] ?? '').toString();
+    if (code.isEmpty) return row;
+    final flag = _completeFlag(row);
+    final known = _knownRows[code];
+    final knownFlag = known == null ? '' : _completeFlag(known);
+    if (flag.isNotEmpty && flag != '0') {
+      _knownRows[code] = Map<String, dynamic>.from(row);
+      return row;
+    }
+    if (known != null && knownFlag.isNotEmpty && knownFlag != '0') {
+      final merged = Map<String, dynamic>.from(row);
+      merged['complete'] = known['complete'];
+      final time = (merged['completeTime'] ?? '').toString().trim();
+      if (time.isEmpty || time == 'null') {
+        merged['completeTime'] = known['completeTime'];
+      }
+      for (final key in _executorKeys) {
+        if ((merged[key] ?? '').toString().trim().isEmpty &&
+            known[key] != null) {
+          merged[key] = known[key];
+        }
+      }
+      return merged;
+    }
+    _knownRows[code] = Map<String, dynamic>.from(row);
+    return row;
+  }
+
+  String _executorOf(Map<String, dynamic> row) {
+    for (final key in _executorKeys) {
+      final v = (row[key] ?? '').toString().trim();
+      if (v.isNotEmpty && v != 'null') return v;
+    }
+    return '';
+  }
+
+  String _fmtCompleteTime(dynamic value) {
+    final s = (value ?? '').toString().trim();
+    if (s.isEmpty || s == 'null') return '';
+    final dt = DateTime.tryParse(s);
+    if (dt == null) return s;
+    return DateFormat('yyyy-MM-dd HH:mm').format(dt);
+  }
+
+  /// 执行人、完成时间各占一行，完整展示不省略
+  List<Widget> _completionLines(Map<String, dynamic> task) {
+    final executor = _executorOf(task);
+    final time = _fmtCompleteTime(task['completeTime']);
+    return [
+      if (executor.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(
+            '执行人：$executor',
+            style: const TextStyle(fontSize: 11, color: Colors.black45),
+          ),
+        ),
+      if (time.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(
+            '完成时间：$time',
+            style: const TextStyle(fontSize: 11, color: Colors.black45),
+          ),
+        ),
+    ];
+  }
+
   // 构建单个作业项（如车内2、车底）
   Widget _buildTaskItem(Map<String, dynamic> task) {
     final completeFlag = _completeFlag(task);
@@ -268,9 +402,12 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
       ),
       child: Padding(
         padding: const EdgeInsets.all(12.0),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
             // 文件夹图标
             Icon(
               Icons.folder,
@@ -293,6 +430,8 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                     ),
                   ),
                   const SizedBox(height: 4),
+                  if (isCompleted || completeFlag == '4')
+                    ..._completionLines(task),
 
                   // 进度条
                 ],
@@ -308,7 +447,13 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                   task['startTime'] = DateTime.now().toString();
                   Map<String, dynamic> queryParametrs =
                       _buildStartWorkPayload(task);
-                  await ProductApi().startCertainPackageWork(queryParametrs);
+                  final ok =
+                      await ProductApi().startCertainPackageWork(queryParametrs);
+                  if (!mounted) return;
+                  if (!ok) {
+                    SmartDialog.showToast('开工失败，请重试');
+                    return;
+                  }
                   var result = await Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -330,9 +475,8 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                   foregroundColor: Colors.white, // 文字颜色设为白色
                 ),
                 child: const Text('开工'),
-              ),
-
-            if (!isCompleted && completeFlag == '6')
+              )
+            else if (!isCompleted && completeFlag == '6')
               ElevatedButton(
                 onPressed: () async {
                   // task['startTime'] = DateTime.now().toString();
@@ -360,33 +504,33 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                 ),
                 child: const Text('继续作业'),
               )
-            else if (isCompleted)
-              //展示已完成
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.green.withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: Colors.green),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.check_circle, size: 14, color: Colors.green),
-                    SizedBox(width: 4),
-                    Text(
-                      '已完成',
-                      style: TextStyle(
-                        color: Colors.green,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13,
+            else
+              // 状态徽标 + 正下方的查看入口
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  _buildCompleteBadge(completeFlag),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 28,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _viewTaskDetail(task),
+                      icon: const Icon(Icons.visibility, size: 14),
+                      label:
+                          const Text('查看', style: TextStyle(fontSize: 12)),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             const SizedBox(width: 12),
+              ],
+            ),
           ],
         ),
       ),
@@ -401,20 +545,81 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     return raw.toString();
   }
 
-  /// 是否已完成：1=旧版已完成，2=待互检，3=待专检，4=已完成，5=已放行，
-  /// 只要进入这几种状态都说明现场作业已做完；
-  /// 另外有完成时间也按已完成处理，避免线上已完成却什么都不显示
+  /// 是否已完成现场作业：
+  /// 0=未开工、6=已开工 一律不算完成（即使后端回写了 completeTime）；
+  /// 1=待互检、2=待专检、3=已完成、5=已放行 说明现场作业已做完；
+  /// 4=异常 不算完成；状态缺失时才用 completeTime 兜底。
   bool _isCompleted(Map<String, dynamic> task) {
     final flag = _completeFlag(task);
-    if (flag == '1' ||
-        flag == '2' ||
-        flag == '3' ||
-        flag == '4' ||
-        flag == '5') {
-      return true;
+    switch (flag) {
+      case '1':
+      case '2':
+      case '3':
+      case '5':
+        return true;
+      case '0':
+      case '4':
+      case '6':
+        return false;
     }
     final completeTime = (task['completeTime'] ?? '').toString().trim();
     return completeTime.isNotEmpty && completeTime != 'null';
+  }
+
+  /// 已完成/待互检/待专检/异常/已放行的状态标识（按范围作业同一套口径）
+  Widget _buildCompleteBadge(String flag) {
+    String text;
+    Color color;
+    IconData icon;
+    switch (flag) {
+      case '1':
+        text = '待互检';
+        color = const Color(0xFFF59E0B);
+        icon = Icons.hourglass_top;
+        break;
+      case '2':
+        text = '待专检';
+        color = const Color(0xFFF59E0B);
+        icon = Icons.hourglass_top;
+        break;
+      case '4':
+        text = '异常';
+        color = const Color(0xFFEF4444);
+        icon = Icons.error_outline;
+        break;
+      case '5':
+        text = '已放行';
+        color = const Color(0xFF10B981);
+        icon = Icons.check_circle;
+        break;
+      default:
+        text = '已完成';
+        color = Colors.green;
+        icon = Icons.check_circle;
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: color),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 4),
+          Text(
+            text,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.bold,
+              fontSize: 13,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// 开工接口只传必要字段：剔除作业项/作业内容/数据项等大集合

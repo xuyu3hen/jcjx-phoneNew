@@ -1913,10 +1913,196 @@ class _PackageDetailPageState extends State<_PackageDetailPage> {
   String _searchKey = '';
   final TextEditingController _searchCtrl = TextEditingController();
 
+  /// 后端 selectAll 返回的作业项（用于补全三检图片）
+  List<Map<String, dynamic>> _serverRows = const [];
+  bool _loadingFiles = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadItemFiles();
+  }
+
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  /// 作业包编码：优先 packageCode，兼容 code
+  String get _packageCode {
+    final p = widget.pkg;
+    return (p['packageCode'] ?? p['code'] ?? '').toString();
+  }
+
+  /// 拉取作业项明细，补全已上传的三检图片（进度接口本身不带图片）
+  Future<void> _loadItemFiles() async {
+    final code = _packageCode;
+    if (code.isEmpty) {
+      AppLogger.logger.w('[作业包详情][三检图片] 缺少 packageCode，跳过图片加载');
+      return;
+    }
+    setState(() => _loadingFiles = true);
+    try {
+      final raw = await ProductApi().getTaskCertainPackageRaw(
+        queryParametrs: {'packageCode': code, 'pageNum': 0, 'pageSize': 0},
+      );
+      final rows = ProductApi.parseSelectAllRows(raw);
+      if (!mounted) return;
+      setState(() {
+        _serverRows = rows is List
+            ? rows
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
+            : const [];
+        _loadingFiles = false;
+      });
+      AppLogger.logger.i(
+          '[作业包详情][三检图片] packageCode=$code 作业项=${_serverRows.length}');
+    } catch (e) {
+      AppLogger.logger.e('[作业包详情][三检图片] 加载失败: $e');
+      if (mounted) setState(() => _loadingFiles = false);
+    }
+  }
+
+  List<Map<String, dynamic>> _parseFiles(dynamic value) {
+    dynamic list = value;
+    if (value is String && value.trim().startsWith('[')) {
+      try {
+        list = jsonDecode(value);
+      } catch (_) {
+        return const [];
+      }
+    }
+    if (list is! List) return const [];
+    return list
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  Map<String, dynamic>? _serverRowFor(Map<String, dynamic> item) {
+    final code = (item['code'] ?? item['certainPackageCode'] ?? '').toString();
+    if (code.isEmpty) return null;
+    for (final row in _serverRows) {
+      if ((row['code'] ?? '').toString() == code) return row;
+    }
+    return null;
+  }
+
+  /// 按自检/互检/专检分组取图片；后端没有分阶段字段时统一归入「三检」
+  Map<String, List<Map<String, dynamic>>> _stageFiles(
+    Map<String, dynamic> item,
+    Map<String, dynamic>? serverRow,
+  ) {
+    List<Map<String, dynamic>> pick(List<String> keys) {
+      for (final key in keys) {
+        final files = _parseFiles(item[key]);
+        if (files.isNotEmpty) return files;
+        if (serverRow != null) {
+          final serverFiles = _parseFiles(serverRow[key]);
+          if (serverFiles.isNotEmpty) return serverFiles;
+        }
+      }
+      return const [];
+    }
+
+    final self = pick(
+        ['selfInspectionFileList', 'selfFileList', 'selfInspectionFiles']);
+    final mutual = pick([
+      'mutualInspectionFileList',
+      'mutualFileList',
+      'mutualInspectionFiles'
+    ]);
+    final special = pick([
+      'specialInspectionFileList',
+      'specialFileList',
+      'specialInspectionFiles'
+    ]);
+    if (self.isNotEmpty || mutual.isNotEmpty || special.isNotEmpty) {
+      return {
+        if (self.isNotEmpty) '自检': self,
+        if (mutual.isNotEmpty) '互检': mutual,
+        if (special.isNotEmpty) '专检': special,
+      };
+    }
+    // 未区分阶段：取通用附件字段
+    var all = pick([
+      'taskCertainContentFileList',
+      'taskCertainFileList',
+      'fileList',
+      'files'
+    ]);
+    if (all.isEmpty) {
+      // 兜底扫描所有 file 字段
+      for (final entry in item.entries) {
+        if (!entry.key.toString().toLowerCase().contains('file')) continue;
+        all = _parseFiles(entry.value);
+        if (all.isNotEmpty) break;
+      }
+    }
+    return all.isEmpty ? const {} : {'三检': all};
+  }
+
+  List<Widget> _buildStageMediaRows(Map<String, dynamic> item) {
+    final stageFiles = _stageFiles(item, _serverRowFor(item));
+    if (stageFiles.isEmpty) {
+      return [
+        const SizedBox(height: 4),
+        Text(
+          _loadingFiles ? '三检图片加载中...' : '暂无三检图片',
+          style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+        ),
+      ];
+    }
+    Color colorOf(String stage) {
+      switch (stage) {
+        case '自检':
+          return const Color(0xFF2563EB);
+        case '互检':
+          return const Color(0xFFF59E0B);
+        case '专检':
+          return const Color(0xFF0EA5E9);
+        default:
+          return const Color(0xFF2563EB);
+      }
+    }
+
+    return [
+      const SizedBox(height: 4),
+      ...stageFiles.entries.map((entry) {
+        final color = colorOf(entry.key);
+        final title = '${entry.key}图片';
+        return Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => PhotoPreviewDialog.show2(
+              context,
+              entry.value,
+              title: '$title（${entry.value.length}）',
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.photo_library_outlined, size: 14, color: color),
+                const SizedBox(width: 4),
+                Text(
+                  '$title（${entry.value.length}）',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(Icons.chevron_right, size: 14, color: color),
+              ],
+            ),
+          ),
+        );
+      }),
+    ];
   }
 
   String _stripPathPrefix(String full) {
@@ -2110,7 +2296,7 @@ class _PackageDetailPageState extends State<_PackageDetailPage> {
   }
 
   Widget _buildItemCard(dynamic item, int sort) {
-    final m = item is Map<String, dynamic> ? item : {};
+    final m = item is Map<String, dynamic> ? item : <String, dynamic>{};
     // 作业项展示完整 name，允许换行（用户明确要求）
     final name = m['name']?.toString() ?? '作业项';
     final station = m['station']?.toString() ?? '';
@@ -2231,6 +2417,7 @@ class _PackageDetailPageState extends State<_PackageDetailPage> {
           _checkLine('自检', selfPerson, selfCheckTime),
           _checkLine('互检', mutualPerson, mutualCheckTime),
           _checkLine('专检', specialPerson, specialCheckTime),
+          ..._buildStageMediaRows(m),
         ])),
       ]),
     );

@@ -2507,6 +2507,169 @@ class ProductApi extends AppApi {
     }
   }
 
+  // ===== 试用反馈（T_TRIAL_OPINION，Web 与手持机共用同一套接口） =====
+
+  /// 解析试用反馈接口响应：业务码在 data.code，提示在 data.message，实体在 data.data
+  Map<String, dynamic> _trialOpinionResult(dynamic body) {
+    dynamic inner = body;
+    if (body is Map && body['data'] is Map) inner = body['data'];
+    final code = inner is Map ? (inner['code']?.toString() ?? '') : '';
+    final message = inner is Map ? (inner['message']?.toString() ?? '') : '';
+    return {
+      'ok': code.isEmpty || !code.startsWith('E_'),
+      'code': code,
+      'message': message,
+      'data': inner is Map ? inner['data'] : null,
+    };
+  }
+
+  /// 试用反馈分页查询，返回 {total, rows}
+  Future<Map<String, dynamic>?> getTrialOpinionList({
+    int pageNum = 1,
+    int pageSize = 50,
+    int? status,
+    bool mine = false,
+    String? keyword,
+  }) async {
+    try {
+      final r = await AppApi.dio.get(
+        '/jcjxsystem/trialOpinion/selectAll',
+        queryParameters: {
+          'pageNum': pageNum,
+          'pageSize': pageSize,
+          if (status != null) 'status': status,
+          if (mine) 'mine': true,
+          if (keyword != null && keyword.trim().isNotEmpty)
+            'keyword': keyword.trim(),
+        },
+      );
+      final data = _trialOpinionResult(r.data)['data'];
+      if (data is Map) {
+        return {
+          'total': (data['total'] as num?)?.toInt() ?? 0,
+          'rows': data['rows'] is List ? data['rows'] : const [],
+        };
+      }
+      logger.w('[试用反馈] 列表未解析到数据: ${jsonEncode(r.data)}');
+      return null;
+    } catch (e) {
+      _handleException(e, silent: true);
+      return null;
+    }
+  }
+
+  /// 试用反馈详情（含附件 trialOpinionFileList、canCompleteReview）
+  Future<Map<String, dynamic>?> getTrialOpinionDetail(String id) async {
+    try {
+      final r = await AppApi.dio.get(
+        '/jcjxsystem/trialOpinion/selectOne',
+        queryParameters: {'id': id},
+      );
+      final data = _trialOpinionResult(r.data)['data'];
+      return data is Map ? Map<String, dynamic>.from(data) : null;
+    } catch (e) {
+      _handleException(e, silent: true);
+      return null;
+    }
+  }
+
+  /// 试用反馈提报（服务端强制 status=0，返回体含新主键 code）
+  Future<Map<String, dynamic>> saveTrialOpinion(
+      Map<String, dynamic> data) async {
+    try {
+      final r = await AppApi.dio.post(
+        '/jcjxsystem/trialOpinion/save',
+        data: data,
+      );
+      logger.i('[试用反馈] 提报结果=${jsonEncode(r.data)}');
+      return _trialOpinionResult(r.data);
+    } catch (e) {
+      _handleException(e);
+      return {'ok': false, 'message': '提报失败，请检查网络后重试', 'data': null};
+    }
+  }
+
+  /// 完成评审（仅提出人可操作，前端以 canCompleteReview 控制按钮）
+  Future<Map<String, dynamic>> completeTrialOpinionReview({
+    required String code,
+    String? reviewComments,
+  }) async {
+    try {
+      final r = await AppApi.dio.post(
+        '/jcjxsystem/trialOpinion/completeReview',
+        data: {
+          'code': code,
+          if (reviewComments != null && reviewComments.trim().isNotEmpty)
+            'reviewComments': reviewComments.trim(),
+        },
+      );
+      logger.i('[试用反馈] 完成评审结果=${jsonEncode(r.data)}');
+      return _trialOpinionResult(r.data);
+    } catch (e) {
+      _handleException(e);
+      return {'ok': false, 'message': '完成评审失败，请检查网络后重试', 'data': null};
+    }
+  }
+
+  /// 试用反馈附件上传（先 save 拿到主键 fileCode，再上传图片）
+  Future<bool> uploadTrialOpinionFiles({
+    required String fileCode,
+    required List<File> files,
+  }) async {
+    if (files.isEmpty) return true;
+    try {
+      final multipartFiles = await Future.wait(files.map((f) async =>
+          MultipartFile.fromBytes(await f.readAsBytes(),
+              filename: f.uri.pathSegments.last)));
+      final r = await AppApi.dio.post(
+        '/fileserver/trialOpinionFile/uploadFile',
+        data: FormData.fromMap({
+          'fileCode': fileCode,
+          'multipartFileList': multipartFiles,
+        }),
+      );
+      final body = r.data;
+      logger.i('[试用反馈] 附件上传结果=${jsonEncode(body)}');
+      return _uploadResultOk(body);
+    } catch (e) {
+      _handleException(e);
+      return false;
+    }
+  }
+
+  /// 兼容附件上传的各种返回结构：
+  /// true / 1 / "true" / {code:200,data:true} / {data:{code:"S_xx",data:true}} 都算成功，
+  /// 只有业务码以 E_ 开头或明确 false 才失败
+  bool _uploadResultOk(dynamic body) {
+    dynamic payload = body;
+    if (body is Map && body.containsKey('data')) payload = body['data'];
+
+    if (payload is Map) {
+      final code = (payload['code'] ?? '').toString();
+      if (code.startsWith('E_')) return false;
+      final inner = payload['data'];
+      if (inner is bool) return inner;
+      if (inner is num) return inner != 0;
+      if (inner is String) {
+        final s = inner.trim().toLowerCase();
+        if (s == 'false' || s == '0') return false;
+        return s.isNotEmpty && s != 'null';
+      }
+      if (inner is Map || inner is List) return true;
+      // 只有业务码且不是错误码：视为成功
+      return code.isNotEmpty;
+    }
+    if (payload is bool) return payload;
+    if (payload is num) return payload != 0;
+    if (payload is List) return payload.isNotEmpty;
+    if (payload is String) {
+      final s = payload.trim().toLowerCase();
+      if (s == 'false' || s == '0' || s == 'null' || s.isEmpty) return false;
+      return true;
+    }
+    return false;
+  }
+
   // 获取作业项 /tasks/taskCertainPackage/selectAll
   Future<dynamic> getTaskCertainPackage(
       {Map<String, dynamic>? queryParametrs}) async {
@@ -2616,7 +2779,7 @@ class ProductApi extends AppApi {
     }
   }
 
-  Future<void> startCertainPackageWork(
+  Future<bool> startCertainPackageWork(
     Map<String, dynamic>? queryParametrs,
   ) async {
     try {
@@ -2624,9 +2787,14 @@ class ProductApi extends AppApi {
         '/tasks/taskCertainPackage/certainPackageStartWork',
         data: queryParametrs,
       );
-      logger.i(r.data['data']);
+      logger.i('[开工] 返回=${jsonEncode(r.data)}');
+      final body = r.data;
+      final inner = body is Map && body['data'] is Map ? body['data'] : body;
+      final code = inner is Map ? (inner['code']?.toString() ?? '') : '';
+      return code.isEmpty || !code.startsWith('E_');
     } catch (e) {
       _handleException(e);
+      return false;
     }
   }
 

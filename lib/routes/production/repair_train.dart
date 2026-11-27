@@ -2961,8 +2961,10 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
           .toList();
     }
 
-    // 先按 count 占位，后端状态拉回来后会校正
-    _currentIndex = widget.count.clamp(0, packagePoints.length - 1);
+    // 先按 count 占位，后端状态拉回来后会校正；空列表时 clamp 会抛 ArgumentError
+    _currentIndex = packagePoints.isEmpty
+        ? 0
+        : widget.count.clamp(0, packagePoints.length - 1);
 
     if (packagePoints.isNotEmpty) {
       currentPackagePoint = packagePoints[_currentIndex];
@@ -3059,6 +3061,28 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
         final code = row['code']?.toString() ?? '';
         if (code.isNotEmpty) {
           status[code] = Map<String, dynamic>.from(row);
+        }
+      }
+      // 接口慢或分页返回不全时，不要用缺失/瞬时 0 覆盖已预填的状态，
+      // 否则「待互检」会闪成未完成
+      for (final entry in _serverPointStatus.entries) {
+        final newRow = status[entry.key];
+        final oldFlag = entry.value['complete']?.toString() ?? '';
+        if (newRow == null) {
+          status[entry.key] = entry.value;
+          continue;
+        }
+        final newFlag = newRow['complete']?.toString() ?? '';
+        if ((newFlag.isEmpty || newFlag == '0') &&
+            oldFlag.isNotEmpty &&
+            oldFlag != '0') {
+          final merged = Map<String, dynamic>.from(newRow);
+          merged['complete'] = entry.value['complete'];
+          final t = (merged['completeTime'] ?? '').toString().trim();
+          if (t.isEmpty || t == 'null') {
+            merged['completeTime'] = entry.value['completeTime'];
+          }
+          status[entry.key] = merged;
         }
       }
       logger.i('[项点] 后端精确状态: 共 ${status.length} 条');

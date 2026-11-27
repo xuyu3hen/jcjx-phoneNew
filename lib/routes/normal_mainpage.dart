@@ -340,10 +340,18 @@ class _NormalMainPageState extends State<NormalMainPage> {
         route: 'afterSaleTempRepairRegister',
       ),
       _FeatureEntry(
+        // 权限标识沿用后端菜单标题，界面展示名改为「工位写实」
         permTitle: '工位提报',
-        title: '工位提报',
+        title: '工位写实',
         icon: Icon(Icons.place_outlined, color: Colors.blue[200]),
         route: 'stationSubmit',
+      ),
+      _FeatureEntry(
+        // 与其他入口一致：后台菜单（/system/menu/getRouters）返回「试用反馈」才展示
+        permTitle: '试用反馈',
+        title: '试用反馈',
+        icon: Icon(Icons.feedback_outlined, color: Colors.blue[200]),
+        route: 'shiyongfankui',
       ),
     ];
 
@@ -355,7 +363,8 @@ class _NormalMainPageState extends State<NormalMainPage> {
               f.alwaysShow ||
               _canShowByRouterTitle(f.permTitle) ||
               (f.route == 'stationSubmit' &&
-                  _canShowByRouterTitle('工位缺失登记')),
+                  (_canShowByRouterTitle('工位缺失登记') ||
+                      _canShowByRouterTitle('工位写实'))),
         )
         .map((f) => _buildFeatureItem(
               f.icon,
