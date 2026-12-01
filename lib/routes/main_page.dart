@@ -529,6 +529,10 @@ class _MainPage extends State<MainPage> with SingleTickerProviderStateMixin {
         'trainDepartureConfirm': (context) => const TrainDepartureConfirmPage(),
         'stationSubmit': (context) => const StationSubmitPage(),
         'shiyongfankui': (context) => const TrialFeedbackPage(),
+        // 对规检查 / 对规管理（后台 Phone 菜单路由名为 duiguijiancha / duiguiguanli）
+        'duiguijiancha': (context) => const DuiguiTaskListPage(),
+        'duiguiguanli': (context) => const DuiguiTaskListPage(),
+        'duiguiProblem': (context) => const DuiguiProblemPage(),
       },
     );
   }

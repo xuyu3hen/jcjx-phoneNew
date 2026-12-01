@@ -50,6 +50,8 @@ class Global {
 
   static String? parentDeptName;
   static Set<String> phoneChildrenMetaTitles = <String>{};
+  // 后台 Phone 子菜单的路由名（path/component），如 duiguijiancha、duiguiguanli
+  static Set<String> phoneChildrenRouteNames = <String>{};
 
   //修程信息
   static List<Map<String, dynamic>> repairProcInfo = [];
@@ -162,6 +164,7 @@ class Global {
     cachedUserRepairMainNodeInfoC5.clear();
     cachedUserRepairMainNodeInfoLinXiu.clear();
     phoneChildrenMetaTitles.clear();
+    phoneChildrenRouteNames.clear();
 
     isRepairTrainDataLoaded = false;
     isRepairProgressDataLoaded = false;

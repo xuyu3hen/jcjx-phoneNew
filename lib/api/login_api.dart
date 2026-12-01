@@ -38,6 +38,7 @@ class LoginApi extends AppApi{
       dynamic phoneChildren;
       final List<dynamic> phoneChildrenMetaList = [];
       final Set<String> phoneChildrenMetaTitles = <String>{};
+      final Set<String> phoneChildrenRouteNames = <String>{};
       if (body is List) {
         for (final item in body) {
           if (item is Map && item['name'] == 'Phone') {
@@ -48,7 +49,18 @@ class LoginApi extends AppApi{
       }
       if (phoneChildren is List) {
         for (final child in phoneChildren) {
-          if (child is Map && child['meta'] != null) {
+          if (child is! Map) continue;
+          // 收集路由名：path / component / name，如 duiguijiancha、duiguiguanli
+          for (final key in const ['path', 'component', 'name']) {
+            final raw = child[key]?.toString().trim() ?? '';
+            if (raw.isEmpty) continue;
+            phoneChildrenRouteNames.add(raw);
+            final segs = raw.split('/').where((e) => e.isNotEmpty).toList();
+            if (segs.isNotEmpty) {
+              phoneChildrenRouteNames.add(segs.last);
+            }
+          }
+          if (child['meta'] != null) {
             phoneChildrenMetaList.add(child['meta']);
             final title = (child['meta'] is Map
                     ? child['meta']['title']
@@ -62,14 +74,16 @@ class LoginApi extends AppApi{
         }
       }
       Global.phoneChildrenMetaTitles = phoneChildrenMetaTitles;
+      Global.phoneChildrenRouteNames = phoneChildrenRouteNames;
       logger.i({
         'api': '/system/menu/getRouters',
         'phoneChildrenMetaList': phoneChildrenMetaList,
         'phoneChildrenMetaTitles': phoneChildrenMetaTitles.toList(),
+        'phoneChildrenRouteNames': phoneChildrenRouteNames.toList(),
       });
       try {
         print(
-          'ROUTERS /system/menu/getRouters Phone.children.metaTitles=${jsonEncode(phoneChildrenMetaTitles.toList())}',
+          'ROUTERS /system/menu/getRouters Phone.children.metaTitles=${jsonEncode(phoneChildrenMetaTitles.toList())} routeNames=${jsonEncode(phoneChildrenRouteNames.toList())}',
         );
       } catch (e) {
         print(

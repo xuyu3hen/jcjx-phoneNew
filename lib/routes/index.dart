@@ -43,6 +43,11 @@ export 'production/repair_train_temp.dart';
 export 'production/work_progress.dart';
 export 'production/investigateInfo.dart';
 export 'production/station_submit.dart';
+export 'duigui/duigui_task_list_page.dart';
+export 'duigui/duigui_plan_detail_page.dart';
+export 'duigui/duigui_item_detail_page.dart';
+export 'duigui/duigui_assign_page.dart';
+export 'duigui/duigui_problem_page.dart';
 
 
 

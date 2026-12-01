@@ -269,6 +269,19 @@ class _NormalMainPageState extends State<NormalMainPage> {
     return false;
   }
 
+  /// 对规：后台标题（对规检查/对规管理）或路由名（duiguijiancha/duiguiguanli 等）任一存在即可见。
+  /// 多个对规菜单统一收敛为一个「对规检查」入口，派工/整改在页面内部进入。
+  bool _canShowDuigui() {
+    if (_canShowByRouterTitle('对规检查') ||
+        _canShowByRouterTitle('对规管理') ||
+        _canShowByRouterTitle('duiguijiancha')) {
+      return true;
+    }
+    return Global.phoneChildrenRouteNames.any(
+      (r) => _normalizeRouterTitle(r).toLowerCase().contains('duigui'),
+    );
+  }
+
   Widget _buildSectionNew() {
     // 所有功能项统一声明，顺序即展示顺序
     final allFeatures = <_FeatureEntry>[
@@ -295,6 +308,13 @@ class _NormalMainPageState extends State<NormalMainPage> {
         title: '报机统28（管理）',
         icon: Icon(Icons.post_add, color: Colors.blue[200]),
         route: 'jt28submitManage',
+      ),
+      _FeatureEntry(
+        // 后台路由名 duiguijiancha/duiguiguanli 或标题「对规检查/对规管理」均显示此入口
+        permTitle: '对规检查',
+        title: '对规检查',
+        icon: Icon(Icons.fact_check_outlined, color: Colors.blue[200]),
+        route: 'duiguijiancha',
       ),
       _FeatureEntry(
         permTitle: '检修调令',
@@ -362,6 +382,7 @@ class _NormalMainPageState extends State<NormalMainPage> {
           (f) =>
               f.alwaysShow ||
               _canShowByRouterTitle(f.permTitle) ||
+              (f.route == 'duiguijiancha' && _canShowDuigui()) ||
               (f.route == 'stationSubmit' &&
                   (_canShowByRouterTitle('工位缺失登记') ||
                       _canShowByRouterTitle('工位写实'))),
