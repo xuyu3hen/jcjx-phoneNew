@@ -155,16 +155,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
       if (code == null || label.isEmpty || !seen.add(code)) continue;
       result.add({'dictCode': code, 'dictLabel': label});
     }
-    setState(() {
-      _itemTypes = result;
-      // 字典就绪后附带选中第一个作业类型（用户已选的不覆盖）
-      final first = result.isEmpty ? null : result.first['dictCode'] as int;
-      if (first != null) {
-        for (final item in _items) {
-          item.itemType ??= first;
-        }
-      }
-    });
+    setState(() => _itemTypes = result);
   }
 
   /// 机型：/subparts/jcType/selectAll
@@ -279,7 +270,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
       draft.itemType != null &&
       draft.imagePaths.isNotEmpty;
 
-  /// 已完成（名称 + 作业类型 + 现场照片）的条数
+  /// 已完成（零部件名称 + 检修作业项 + 现场照片）的条数
   int get _completeCount => _items.where(_isItemComplete).length;
 
   void _removeItem(int index) {
@@ -391,15 +382,15 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
       final hasOther = draft.itemType != null || draft.imagePaths.isNotEmpty;
       if (name.isEmpty && !hasOther) continue;
       if (name.isEmpty) {
-        showToast('第 ${i + 1} 条工位作业内容的零部件名称不能为空');
+        showToast('第 ${i + 1} 条：请填写零部件名称');
         return;
       }
       if (draft.itemType == null) {
-        showToast('第 ${i + 1} 条工位作业内容请选择作业类型');
+        showToast('第 ${i + 1} 条：请选择检修作业项');
         return;
       }
       if (draft.imagePaths.isEmpty) {
-        showToast('第 ${i + 1} 条工位作业内容请先拍照');
+        showToast('第 ${i + 1} 条：请上传现场照片');
         return;
       }
       rows.add({
@@ -414,7 +405,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
       });
     }
     if (rows.isEmpty) {
-      showToast('请至少填写一条工位作业内容（零部件名称、作业类型必填）');
+      showToast('请至少填写一条工位作业内容（零部件名称、检修作业项、现场照片均为必填）');
       return;
     }
     if (_typeCode == null) {
@@ -533,6 +524,13 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
               style: const TextStyle(fontSize: 12, color: Colors.black45),
             ),
             children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 2),
+                child: Text(
+                  '零部件名称、检修作业项、现场照片均为必填',
+                  style: TextStyle(fontSize: 11, color: Colors.black45),
+                ),
+              ),
               ...List.generate(_items.length, _buildItemEditor),
               const SizedBox(height: 10),
               SizedBox(
@@ -565,7 +563,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
               Text(
                 _items.length == _completeCount
                     ? '共 ${_items.length} 项'
-                    : '共 ${_items.length} 项 · ${_items.length - _completeCount} 项待补拍',
+                    : '共 ${_items.length} 项 · ${_items.length - _completeCount} 项未填完整',
                 style: const TextStyle(fontSize: 12, color: Colors.black45),
               ),
               const SizedBox(width: 12),
@@ -573,10 +571,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                 child: SizedBox(
                   height: 44,
                   child: ElevatedButton(
-                    onPressed: (_submitting ||
-                            _completeCount != _items.length)
-                        ? null
-                        : _submit,
+                    onPressed: _submitting ? null : _submit,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: _wsPrimary,
                       foregroundColor: Colors.white,
@@ -835,11 +830,20 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
     );
   }
 
-  /// 状态标签：已完成 / 未拍照 / 待完善
+  /// 状态标签：已完成 / 未填名称 / 未选作业项 / 未拍照
   Widget _statusChip(_MissingItemDraft draft) {
+    final name = draft.nameController.text.trim();
     final complete = _isItemComplete(draft);
-    final noPhoto = draft.imagePaths.isEmpty;
-    final text = complete ? '已完成' : (noPhoto ? '未拍照' : '待完善');
+    final String text;
+    if (complete) {
+      text = '已完成';
+    } else if (name.isEmpty) {
+      text = '未填名称';
+    } else if (draft.itemType == null) {
+      text = '未选检修作业项';
+    } else {
+      text = '未拍照';
+    }
     final bg = complete ? const Color(0xFFE7F7EE) : const Color(0xFFFDECEC);
     final fg = complete ? const Color(0xFF18A058) : const Color(0xFFE5484D);
     return Container(
@@ -853,7 +857,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
     );
   }
 
-  /// 作业类型：浅蓝底的小下拉
+  /// 作业项下拉：浅蓝底的小下拉
   Widget _typePill(_MissingItemDraft draft) {
     return Container(
       width: 86,
@@ -874,7 +878,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
             color: Colors.black45,
           ),
           hint: const Text(
-            '选择作业类型',
+            '选择检修作业项',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11, color: Colors.black45),
@@ -1010,7 +1014,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
     return _buildEditingItem(index, draft);
   }
 
-  /// 已填完的条目：一行展示 序号 / 名称 / 作业类型 / 照片张数 / 已填，
+  /// 已填完的条目：一行展示 序号 / 名称 / 检修作业项 / 照片张数 / 已填，
   /// 点击重新展开修改
   Widget _buildCollapsedItem(int index, _MissingItemDraft draft) {
     final typeName = _itemTypeLabel(draft.itemType);
@@ -1117,7 +1121,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
     );
   }
 
-  /// 正在编辑的条目：蓝色边框，名称 / 作业类型 / 现场照片
+  /// 正在编辑的条目：蓝色边框，名称 / 检修作业项 / 现场照片
   Widget _buildEditingItem(int index, _MissingItemDraft draft) {
     final complete = _isItemComplete(draft);
     final accent = complete
