@@ -384,13 +384,13 @@ class _TrainDepartureConfirmPageState extends State<TrainDepartureConfirmPage> {
     if (resp == null) return false;
     dynamic code = resp['code'] ?? resp['status'] ?? resp['statusCode'];
     if (code is Map) code = code['code'];
-    if (code == 'S_F_S000') return true;
+    if (code is String && code.startsWith('S_')) return true;
     if (code == 200 || code == '200') return true;
     if (resp['success'] == true) return true;
     final data = resp['data'];
     if (data is Map) {
       final c = data['code'] ?? data['status'];
-      if (c == 'S_F_S000') return true;
+      if (c is String && c.startsWith('S_')) return true;
       if (c == 200 || c == '200') return true;
       if (data['success'] == true) return true;
     }

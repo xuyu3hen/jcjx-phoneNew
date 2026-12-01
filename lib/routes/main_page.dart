@@ -2,6 +2,7 @@
 
 
 import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:jcjx_phone/routes/production/jt_repair.dart';
 import 'package:jcjx_phone/routes/production/repair_train.dart';
 
@@ -460,6 +461,17 @@ class _MainPage extends State<MainPage> with SingleTickerProviderStateMixin {
       debugShowCheckedModeBanner: false,
       navigatorKey: MainPage.navigatorKey,
       home: _buildBody(),
+      // 内层 MaterialApp 也要提供中文本地化，否则 showDatePicker(locale: zh_CN)
+      // 等组件会找不到 MaterialLocalizations 而报错
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [
+        Locale('zh', 'CN'),
+        Locale('en', 'US'),
+      ],
       theme: ThemeData(
           primarySwatch: Colors.lightBlue,
           focusColor: Colors.lightBlue,

@@ -383,7 +383,7 @@ class _NormalMainPageState extends State<NormalMainPage> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                '检修进度',
+                '检修生产',
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,

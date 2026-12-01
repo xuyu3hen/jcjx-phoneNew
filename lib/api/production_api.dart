@@ -480,6 +480,96 @@ class ProductApi extends AppApi {
     }
   }
 
+  // /dispatch/changeMainNodeShunting/save 新增下发转序通知单
+  Future<dynamic> saveChangeMainNodeShunting({
+    Map<String, dynamic>? queryParametrs,
+  }) async {
+    try {
+      final r = await AppApi.dio.post(
+        '/dispatch/changeMainNodeShunting/save',
+        data: queryParametrs,
+      );
+      logger.i(r.data);
+      return r.data;
+    } catch (e) {
+      _handleException(e);
+      return null;
+    }
+  }
+
+  // /dispatch/changeMainNodeShunting/enableAutomaticShunting 编辑下发/批量人工确认
+  Future<dynamic> enableChangeMainNodeShunting(
+    List<Map<String, dynamic>> queryParametrs,
+  ) async {
+    try {
+      final r = await AppApi.dio.post(
+        '/dispatch/changeMainNodeShunting/enableAutomaticShunting',
+        data: queryParametrs,
+      );
+      logger.i(r.data);
+      return r.data;
+    } catch (e) {
+      _handleException(e);
+      return null;
+    }
+  }
+
+  // /dispatch/changeMainNodeShunting/disableAutomaticShunting 废弃转序通知单
+  Future<dynamic> disableChangeMainNodeShunting(
+    List<String> codes,
+  ) async {
+    try {
+      final r = await AppApi.dio.post(
+        '/dispatch/changeMainNodeShunting/disableAutomaticShunting',
+        data: codes,
+      );
+      logger.i(r.data);
+      return r.data;
+    } catch (e) {
+      _handleException(e);
+      return null;
+    }
+  }
+
+  // /dispatch/trainRepairScheduleEdit/getScheduleEditAndCompleteStatusByRepairMainNodeCode
+  // 根据工序节点查该机车可转入的排程节点
+  Future<List<Map<String, dynamic>>>
+      getScheduleEditAndCompleteStatusByRepairMainNodeCode({
+    Map<String, dynamic>? queryParametrs,
+  }) async {
+    try {
+      final r = await AppApi.dio.get(
+        '/dispatch/trainRepairScheduleEdit/'
+        'getScheduleEditAndCompleteStatusByRepairMainNodeCode',
+        queryParameters: queryParametrs,
+      );
+      dynamic raw = r.data;
+      if (raw is Map) {
+        raw = raw['data'] ?? raw;
+      }
+      if (raw is Map) {
+        raw = raw['data'] ?? raw['rows'] ?? raw['list'] ?? raw;
+      }
+      if (raw is Map) {
+        raw =
+            raw['rows'] ?? raw['records'] ?? raw['list'] ?? raw['data'] ?? raw;
+      }
+      if (raw is List) {
+        return raw
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+      if (raw is Map) {
+        return [Map<String, dynamic>.from(raw)];
+      }
+      return <Map<String, dynamic>>[];
+    } catch (e) {
+      _handleException(e);
+      return <Map<String, dynamic>>[];
+    }
+  }
+
   // /dispatch/masSaleInformation/getMasInformationByJt28Code
   Future<dynamic> getMasSaleInformation(
     Map<String, dynamic> queryParametrs,
@@ -1986,11 +2076,15 @@ class ProductApi extends AppApi {
   // 查询检修调令
   Future<List<RepairGroup>> getTrainEntryAndDynamics(
       Map<String, dynamic>? queryParametrs,
-      {bool silentError = false}) async {
+      {bool silentError = false, Duration? receiveTimeout}) async {
     try {
       var r = await AppApi.dio.get(
         '/dispatch/trainEntry/getTrainEntryAndDynamics',
         queryParameters: queryParametrs,
+        options: Options(
+          receiveTimeout: receiveTimeout ?? const Duration(seconds: 120),
+          sendTimeout: const Duration(seconds: 30),
+        ),
       );
       final rawData = (r.data['data'])['data'];
       if (rawData is! List) {

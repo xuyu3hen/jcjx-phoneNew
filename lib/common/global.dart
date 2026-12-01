@@ -328,8 +328,13 @@ class Global {
     try {
       logger.i('开始预加载检修进度数据...');
       final queryParametrs = <String, dynamic>{};
-      final repairGroups =
-          await ProductApi().getTrainEntryAndDynamics(queryParametrs, silentError: true);
+      // 预加载走长超时（180s），后端慢时给足时间，登录后在后台等不阻塞用户操作；
+      // 进入页面时如果预加载仍失败还有主动重试兜底
+      final repairGroups = await ProductApi().getTrainEntryAndDynamics(
+        queryParametrs,
+        silentError: true,
+        receiveTimeout: const Duration(seconds: 180),
+      );
 
       if (repairGroups.isNotEmpty) {
         cachedRepairProgressData = repairGroups;
@@ -337,9 +342,11 @@ class Global {
         repairProgressDataLoadTime = DateTime.now();
         logger.i('检修进度数据预加载完成，共 ${repairGroups.length} 条数据');
       } else {
-        logger.w('检修进度数据预加载完成，但数据为空');
+        // 空结果可能是后端正常返回空，也可能是超时被 API 层静默后返回的空。
+        // 两种情况都不标记 loaded，让页面进入时能主动重试，避免空白页。
+        logger.w('检修进度数据预加载完成，但数据为空，交由页面进入时重试');
         cachedRepairProgressData = [];
-        isRepairProgressDataLoaded = true;
+        isRepairProgressDataLoaded = false;
         repairProgressDataLoadTime = DateTime.now();
       }
       return repairGroups;

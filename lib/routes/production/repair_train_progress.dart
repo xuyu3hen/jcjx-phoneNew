@@ -5,6 +5,7 @@ import 'package:jcjx_phone/models/progress.dart';
 import '../../index.dart' hide PreparationDetailPage;
 import 'package:jcjx_phone/routes/production/repair_train_manage.dart';
 import 'package:jcjx_phone/routes/production/quality_register_page.dart';
+import 'package:jcjx_phone/routes/production/change_node_shunting_page.dart';
 import 'package:intl/intl.dart';
 
 class TrainRepairProgressPage extends StatefulWidget {
@@ -359,10 +360,14 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
 
   // 首次数据加载后是否需要按 initialSearchText 逐级展开
   bool _initialExpandDone = false;
+  // 进入页面耗时统计
+  DateTime? _tracePageInit;
 
   @override
   void initState() {
     super.initState();
+    _tracePageInit = DateTime.now();
+    logger.i('[检修调令] 🚀 页面 initState 进入');
     if (widget.initialSearchText != null) {
       _searchText = widget.initialSearchText!;
     }
@@ -383,15 +388,16 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
 
   // 加载检修进度数据
   Future<void> _loadRepairProgressData({bool forceRefresh = false}) async {
+    final traceStart = DateTime.now();
+    int msFromStart() => traceStart.difference(_tracePageInit!).inMilliseconds;
     try {
-      // 只要缓存里有数据就直接用，退出再进入不重新查询；
-      // 需要最新数据时由用户下拉刷新（forceRefresh=true）主动触发
       final cacheValid = !forceRefresh &&
           Global.isRepairProgressDataLoaded &&
           Global.cachedRepairProgressData.isNotEmpty;
 
       if (!mounted) return;
       if (cacheValid) {
+        logger.i('[检修调令] 📦 命中缓存  +${msFromStart()}ms（init→此处）');
         setState(() {
           repairGroups = Global.cachedRepairProgressData;
           _procGroupsCache.clear();
@@ -399,7 +405,7 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
           _schedExpansionStates.clear();
           _isLoading = false;
         });
-        // 从机车详情"检修调令"跳入：数据就绪后逐级展开到对应车号
+        logger.i('[检修调令] ✅ 页面就绪（缓存）  总耗时 ${msFromStart()}ms');
         _applyInitialExpandIfNeeded();
         return;
       }
@@ -414,17 +420,44 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
       final preloadFuture =
           forceRefresh ? null : Global.awaitRepairProgressPreload();
       if (preloadFuture != null) {
-        // 预加载正在进行中，await 同一个 Future，登录时已发的请求结果直接复用
-        r = await preloadFuture;
+        logger.i('[检修调令] ⏳ 复用预加载 Future 等待中 +${msFromStart()}ms');
+        final t0 = DateTime.now();
+        r = await preloadFuture.timeout(const Duration(seconds: 60),
+            onTimeout: () => const []);
+        final preloadCost = DateTime.now().difference(t0).inMilliseconds;
+        logger.i('[检修调令] 📥 预加载返回  cost=${preloadCost}ms  count=${r.length}  +${msFromStart()}ms（init→此处）');
         // 预加载失败（isRepairProgressDataLoaded 仍为 false）时回退到主动请求
         if (!Global.isRepairProgressDataLoaded) {
+          logger.i('[检修调令] ⚠️ 预加载未成功，页面主动重试');
+          if (!mounted) return;
           Map<String, dynamic> queryParametrs = {};
-          r = await ProductApi().getTrainEntryAndDynamics(queryParametrs);
+          final t1 = DateTime.now();
+          r = await ProductApi()
+              .getTrainEntryAndDynamics(queryParametrs)
+              .timeout(const Duration(seconds: 60), onTimeout: () => const []);
+          final retryCost = DateTime.now().difference(t1).inMilliseconds;
+          logger.i('[检修调令] 🔁 主动重试返回  cost=${retryCost}ms  count=${r.length}');
         }
       } else {
-        // 没有正在进行的预加载，主动请求
+        logger.i('[检修调令] 🌐 主动发起 API 请求 +${msFromStart()}ms');
+        if (!mounted) return;
         Map<String, dynamic> queryParametrs = {};
-        r = await ProductApi().getTrainEntryAndDynamics(queryParametrs);
+        final t1 = DateTime.now();
+        r = await ProductApi()
+            .getTrainEntryAndDynamics(queryParametrs)
+            .timeout(const Duration(seconds: 60), onTimeout: () => const []);
+        final reqCost = DateTime.now().difference(t1).inMilliseconds;
+        logger.i('[检修调令] 📡 API 返回  cost=${reqCost}ms  count=${r.length}  +${msFromStart()}ms（init→此处）');
+      }
+
+      if (!mounted) return;
+
+      if (r.isEmpty) {
+        setState(() {
+          _isLoading = false;
+        });
+        logger.i('[检修调令] ❌ 最终数据为空  总耗时 ${msFromStart()}ms');
+        return;
       }
 
       // 更新缓存
@@ -443,16 +476,15 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
         }
         _isLoading = false;
       });
+      logger.i('[检修调令] ✅ 页面就绪（网络）  总耗时 ${msFromStart()}ms  数据=${r.length}条');
       // 数据就绪后逐级展开到对应车号
       _applyInitialExpandIfNeeded();
     } catch (e) {
-      logger.e('加载检修进度数据失败: $e');
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-        SmartDialog.showToast('数据加载失败');
-      }
+      logger.e('[检修调令] 💥 加载异常: $e  +${msFromStart()}ms');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+      });
     }
   }
 
@@ -793,7 +825,9 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
                               // 机车卡片列表（只在排程节点展开时渲染）
                               if (schedExpanded)
                                 ...sItems
-                                    .map((item) => _buildRepairItem(item))
+                                    .map((item) => _buildRepairItem(item,
+                                        repairProcCode:
+                                            group.repairProcCode ?? ''))
                                     .toList(),
                             ],
                           ),
@@ -809,7 +843,7 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
   }
 
   // 构建维修项
-  Widget _buildRepairItem(RepairItem item) {
+  Widget _buildRepairItem(RepairItem item, {String repairProcCode = ''}) {
     // 计算完成进度
     int progress = 0;
     int completeCount = item.completePackageCount ?? 0;
@@ -1074,7 +1108,8 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
               Expanded(
                 child: ElevatedButton(
                   onPressed: () {
-                    _showMaintenanceOrderDialog(context, item);
+                    _showMaintenanceOrderDialog(context, item,
+                        repairProcCode: repairProcCode);
                   },
                   style: ElevatedButton.styleFrom(
                     minimumSize: const Size(double.infinity, 36),
@@ -1281,7 +1316,8 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
 
   // ... existing code ...
   // 显示检修调令对话框
-  void _showMaintenanceOrderDialog(BuildContext rootContext, RepairItem item) {
+  void _showMaintenanceOrderDialog(BuildContext rootContext, RepairItem item,
+      {String repairProcCode = ''}) {
     int selectedOption = -1; // -1表示未选择，0表示调车作业申请单，1表示调车作业通知单，2表示调查清单
 
     showDialog(
@@ -1488,6 +1524,15 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
                               _showServiceAnswerDialog(rootContext, item);
                               break;
                             case 4: // 转序通知单
+                              await Navigator.push(
+                                rootContext,
+                                MaterialPageRoute(
+                                  builder: (context) => ChangeNodeShuntingPage(
+                                    item: item,
+                                    repairProcCode: repairProcCode,
+                                  ),
+                                ),
+                              );
                               break;
                             case 5: // 修程通知单
                               await getMasSale(item);
@@ -1860,92 +1905,107 @@ class _TrainRepairProgressPageState extends State<TrainRepairProgressPage> {
     showDialog(
       context: context,
       builder: (BuildContext context) {
+        final h = MediaQuery.of(context).size.height;
         return AlertDialog(
           title: const Text('填写调查内容与签收情况'),
           content: SizedBox(
             width: double.maxFinite,
+            height: h * 0.72,
             child: Column(
-              mainAxisSize: MainAxisSize.min,
               children: [
-                //展示mappedList内容
-                //标题是调查内容
                 const Text(
                   '调查内容',
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
-
+                const SizedBox(height: 4),
                 Expanded(
-                  child: ListView.builder(
-                    itemCount: mappedList.length,
-                    itemBuilder: (context, index) {
-                      final masItem = mappedList[index];
-                      return Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(8.0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('调查内容发布人: ${masItem['createdBy'] ?? ''}'),
-                              Text('发布时间: ${masItem['createdTime'] ?? ''}'),
-                              Text(
-                                  '调查内容: ${masItem['investigateContent'] ?? ''}'),
-                              Text(
-                                  '调查结果: ${masItem['investigateResult'] ?? ''}'),
-                              Text('调查部门: ${masItem['deptName'] ?? ''}'),
-                              Text('调查班组: ${masItem['teamName'] ?? ''}'),
-                              Text('调查人: ${masItem['reportUserName'] ?? ''}'),
-                              // 自己的部门或者父部门
-                              if (Global.profile.permissions?.user.deptId ==
-                                      masItem['deptId'] ||
-                                  Global.profile.permissions?.user.dept
-                                          ?.parentId ==
-                                      masItem['deptId'])
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: ElevatedButton(
-                                    onPressed: () {
-                                      _showEditInvestigateDialog(
-                                          context, item, masItem);
-                                    },
-                                    child: const Text('编辑'),
-                                  ),
+                  child: mappedList.isEmpty
+                      ? const Center(
+                          child: Text('暂无调查内容',
+                              style: TextStyle(color: Colors.grey)))
+                      : ListView.builder(
+                          itemCount: mappedList.length,
+                          itemBuilder: (context, index) {
+                            final masItem = mappedList[index];
+                            return Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(8.0),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                        '调查内容发布人: ${masItem['createdBy'] ?? ''}'),
+                                    Text(
+                                        '发布时间: ${masItem['createdTime'] ?? ''}'),
+                                    Text(
+                                        '调查内容: ${masItem['investigateContent'] ?? ''}'),
+                                    Text(
+                                        '调查结果: ${masItem['investigateResult'] ?? ''}'),
+                                    Text(
+                                        '调查部门: ${masItem['deptName'] ?? ''}'),
+                                    Text(
+                                        '调查班组: ${masItem['teamName'] ?? ''}'),
+                                    Text(
+                                        '调查人: ${masItem['reportUserName'] ?? ''}'),
+                                    if (Global.profile.permissions?.user
+                                                .deptId ==
+                                            masItem['deptId'] ||
+                                        Global.profile.permissions?.user.dept
+                                                ?.parentId ==
+                                            masItem['deptId'])
+                                      Align(
+                                        alignment: Alignment.centerRight,
+                                        child: ElevatedButton(
+                                          onPressed: () {
+                                            _showEditInvestigateDialog(
+                                                context, item, masItem);
+                                          },
+                                          child: const Text('编辑'),
+                                        ),
+                                      ),
+                                  ],
                                 ),
-                            ],
-                          ),
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
                 ),
                 const SizedBox(height: 10),
                 const Text(
                   '调令内容',
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
+                const SizedBox(height: 4),
                 Expanded(
-                  child: ListView.builder(
-                    itemCount: shuntingMappedList.length,
-                    itemBuilder: (context, index) {
-                      final shuntingItem = shuntingMappedList[index];
-                      return Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(8.0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                  '调令发布人: ${shuntingItem['applyUserName'] ?? ''}'),
-                              Text('发布时间: ${shuntingItem['applyTime'] ?? ''}'),
-                              Text(
-                                  '签收部门: ${shuntingItem['auditDeptName'] ?? ''}'),
-                              Text(
-                                  '签收人: ${shuntingItem['auditUserName'] ?? ''}'),
-                            ],
-                          ),
+                  child: shuntingMappedList.isEmpty
+                      ? const Center(
+                          child: Text('暂无调令内容',
+                              style: TextStyle(color: Colors.grey)))
+                      : ListView.builder(
+                          itemCount: shuntingMappedList.length,
+                          itemBuilder: (context, index) {
+                            final shuntingItem = shuntingMappedList[index];
+                            return Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(8.0),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                        '调令发布人: ${shuntingItem['applyUserName'] ?? ''}'),
+                                    Text(
+                                        '发布时间: ${shuntingItem['applyTime'] ?? ''}'),
+                                    Text(
+                                        '签收部门: ${shuntingItem['auditDeptName'] ?? ''}'),
+                                    Text(
+                                        '签收人: ${shuntingItem['auditUserName'] ?? ''}'),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
                 ),
               ],
             ),
@@ -11849,8 +11909,11 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                                       : <Map<String, dynamic>>[];
                                   return Padding(
                                     padding: const EdgeInsets.only(bottom: 8),
-                                    child: Row(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
+                                        Row(
+                                          children: [
                                         Expanded(
                                           child: _selectField(
                                             label: '部门',
@@ -11948,10 +12011,14 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                                             },
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: _selectField(
-                                            label: '签收人',
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: _selectField(
+                                                label: '签收人',
                                             value: _signeeUserText(users),
                                             hintText: '请选择',
                                             maxLines: 6,
@@ -12055,6 +12122,8 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                                             ),
                                           ),
                                         ],
+                                          ],
+                                        ),
                                       ],
                                     ),
                                   );
@@ -12639,8 +12708,11 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                       : <Map<String, dynamic>>[];
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        Row(
+                          children: [
                         Expanded(
                           child: _selectField(
                             label: '部门',
@@ -12703,10 +12775,14 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                             },
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _selectField(
-                            label: '签收人',
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _selectField(
+                                label: '签收人',
                             value: _signeeUserText(users),
                             hintText: '请选择',
                             maxLines: 6,
@@ -12787,6 +12863,8 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
                             ),
                           ),
                         ],
+                          ],
+                        ),
                       ],
                     ),
                   );

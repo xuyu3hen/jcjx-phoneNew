@@ -750,14 +750,15 @@ class _QualityRegisterPageState extends State<QualityRegisterPage> {
         final inner = result['data'];
         if (inner is Map) {
           final c = inner['code']?.toString() ?? '';
-          success = c.isEmpty || c == 'S_F_S000';
+          // 后端编码规则：S_ 前缀=成功，E_ 前缀=失败
+          success = c.isEmpty || c == '200' || c.startsWith('S_');
           msg = inner['message']?.toString();
           // inner.data 也可能直接是 true
           if (!success && inner['data'] == true) success = true;
         } else {
           // 兼容直接返回 bool 或 code 的情况
           final c = result['code']?.toString() ?? '';
-          success = c.isEmpty || c == 'S_F_S000' || result['data'] == true;
+          success = c.isEmpty || c == '200' || c.startsWith('S_') || result['data'] == true;
           msg = result['message']?.toString();
         }
       }
@@ -923,7 +924,10 @@ class _QualityRegisterPageState extends State<QualityRegisterPage> {
 
             return Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Row(children: [
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
                 Expanded(child: _selectField(
                   label: '部门',
                   value: dept is Map ? (dept['deptName']?.toString() ?? '') : '',
@@ -950,9 +954,11 @@ class _QualityRegisterPageState extends State<QualityRegisterPage> {
                     setState(() { signee['signTeam'] = selected; signee['signUsers'] = <Map<String, dynamic>>[]; });
                   },
                 )),
-                const SizedBox(width: 8),
-                Expanded(child: _selectField(
-                  label: '签收人',
+                  ]),
+                  const SizedBox(height: 6),
+                  Row(children: [
+                    Expanded(child: _selectField(
+                      label: '签收人',
                   value: userText,
                   maxLines: 6,
                   onTap: () async {
@@ -990,7 +996,9 @@ class _QualityRegisterPageState extends State<QualityRegisterPage> {
                     },
                     icon: const Icon(Icons.add_circle_outline, color: Colors.blue),
                   ),
-              ]),
+                  ]),
+                ],
+              ),
             );
           }),
         ],
