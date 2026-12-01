@@ -52,3 +52,12 @@ diff.txt
 diff2.txt
 fulldiff.txt
 old_page.dart
+
+# 本地工具生成/临时文件，不提交
+.trae-html-share-packages/
+analyze_out.txt
+
+# docs 下的题库参考资料（本地用，不纳入版本库）
+docs/机车检修管理系统手持机端题库.txt
+docs/机车检修管理系统手持机端题库（60题·单选）.pdf
+docs/机车检修管理系统手持机端题库（60题·单选）.txt
