@@ -8,6 +8,15 @@ import '../index.dart';
 import '../models/prework/package_user.dart';
 import '../models/progress.dart';
 
+/// 安全序列化响应用于日志输出，避免不可序列化对象导致日志打印异常
+String _jsonText(dynamic value) {
+  try {
+    return jsonEncode(value);
+  } catch (_) {
+    return '$value';
+  }
+}
+
 /// 兼容不同环境的响应结构，提取列表数据。
 /// 支持：直接返回 List、{data: List}、{data: {data|records|list|rows: List}}、
 /// {records|list|rows: List}。线上网关与线下后端结构不一致时避免解析成 null。
@@ -2417,30 +2426,91 @@ class ProductApi extends AppApi {
   }
 
   // ===== 工位缺失台账（手持机） =====
+
+  /// 列表数据可能存在的包装字段（按优先级）
+  static const List<String> _listWrapperKeys = [
+    'data',
+    'rows',
+    'list',
+    'records',
+    'items',
+    'content',
+    'page',
+    'result',
+  ];
+
+  /// 兼容不同环境的响应结构，提取列表数据。
+  /// 线上网关存在把 data/itemList 二次序列化为字符串、或额外包一层的情况，
+  /// 这里统一解码并逐层兜底，避免线上解析成空列表。
   List<Map<String, dynamic>> _asListOfMaps(dynamic raw) {
     dynamic v = raw;
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < 6; i++) {
+      if (v is String) {
+        final text = v.trim();
+        if (!text.startsWith('{') && !text.startsWith('[')) break;
+        try {
+          v = jsonDecode(text);
+        } catch (_) {
+          break;
+        }
+        continue;
+      }
       if (v is Map) {
-        // 兼容数组直出、包装 data、以及分页结构 rows/list/records/items/content
-        final next = v['data'] ??
-            v['rows'] ??
-            v['list'] ??
-            v['records'] ??
-            v['items'] ??
-            v['content'];
+        dynamic next;
+        for (final key in _listWrapperKeys) {
+          final value = v[key];
+          if (value == null) continue;
+          if (value is Map && value.isEmpty) continue;
+          if (value is String && value.trim().isEmpty) continue;
+          next = value;
+          break;
+        }
         if (next == null) break;
         v = next;
-      } else {
-        break;
+        continue;
+      }
+      break;
+    }
+    final found = _findListOfMaps(v, 0);
+    if (found == null) return const <Map<String, dynamic>>[];
+    return found
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  /// 深度查找响应中第一个对象数组，兜底未知的包装层
+  List? _findListOfMaps(dynamic value, int depth) {
+    if (depth > 5 || value == null) return null;
+    if (value is String) {
+      final text = value.trim();
+      if (!text.startsWith('[') && !text.startsWith('{')) return null;
+      try {
+        return _findListOfMaps(jsonDecode(text), depth + 1);
+      } catch (_) {
+        return null;
       }
     }
-    if (v is List) {
-      return v
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
+    if (value is List) {
+      if (value.isEmpty) return value;
+      if (value.every((e) => e is Map)) return value;
+      for (final child in value) {
+        final found = _findListOfMaps(child, depth + 1);
+        if (found != null) return found;
+      }
+      return null;
     }
-    return const <Map<String, dynamic>>[];
+    if (value is Map) {
+      for (final key in _listWrapperKeys) {
+        final found = _findListOfMaps(value[key], depth + 1);
+        if (found != null) return found;
+      }
+      for (final child in value.values) {
+        final found = _findListOfMaps(child, depth + 1);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   /// 工位卡片列表
@@ -2479,21 +2549,46 @@ class ProductApi extends AppApi {
     String? typeCode,
     String? repairProcCode,
   }) async {
+    const path = '/subparts/workstationMissingApp/ledger/list';
+    final params = <String, dynamic>{
+      'workstationCode': workstationCode,
+      if (ledgerStatus != null) 'ledgerStatus': ledgerStatus,
+      if (typeCode != null && typeCode.isNotEmpty) 'typeCode': typeCode,
+      if (repairProcCode != null && repairProcCode.isNotEmpty)
+        'repairProcCode': repairProcCode,
+    };
+    final sw = Stopwatch()..start();
+    logger.i('[工位提报记录] GET ${F.appBaseURL}${F.apiPrefix}$path 参数=$params');
     try {
-      final r = await AppApi.dio.get(
-        '/subparts/workstationMissingApp/ledger/list',
-        queryParameters: {
-          'workstationCode': workstationCode,
-          if (ledgerStatus != null) 'ledgerStatus': ledgerStatus,
-          if (typeCode != null && typeCode.isNotEmpty) 'typeCode': typeCode,
-          if (repairProcCode != null && repairProcCode.isNotEmpty)
-            'repairProcCode': repairProcCode,
-        },
-      );
-      return _asListOfMaps(r.data);
-    } catch (e) {
-      _handleException(e);
-      return const <Map<String, dynamic>>[];
+      final r = await AppApi.dio.get(path, queryParameters: params);
+      logger.i('[工位提报记录] 耗时=${sw.elapsedMilliseconds}ms '
+          'statusCode=${r.statusCode} 实际URL=${r.requestOptions.uri}');
+      logger.i('[工位提报记录] 原始响应=${_jsonText(r.data)}');
+      final list = _asListOfMaps(r.data);
+      logger.i('[工位提报记录] 解析后条数=${list.length}');
+      if (list.isNotEmpty) {
+        logger.i('[工位提报记录] 首条字段=${list.first.keys.toList()}');
+      } else if (r.data is Map) {
+        final body = r.data as Map;
+        final code = body['code'] ?? body['status'];
+        if (code != null &&
+            code.toString() != '200' &&
+            code.toString() != '0' &&
+            !code.toString().startsWith('S_')) {
+          logger.w('[工位提报记录] 业务码非成功 code=$code '
+              'msg=${body['msg'] ?? body['message']}');
+        }
+        logger.w('[工位提报记录] 未解析到记录，顶层键=${body.keys.toList()}');
+      }
+      return list;
+    } catch (e, st) {
+      logger.e(
+          '[工位提报记录] 请求失败 path=$path 参数=$params '
+          'baseURL=${F.appBaseURL}${F.apiPrefix} 错误=$e',
+          e,
+          st);
+      _handleException(e, stackTrace: st);
+      rethrow;
     }
   }
 

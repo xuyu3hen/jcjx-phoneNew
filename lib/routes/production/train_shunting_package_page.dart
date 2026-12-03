@@ -132,73 +132,22 @@ class _TrainShuntingPackagePageState extends State<TrainShuntingPackagePage> {
   }
 
   Widget _buildPackageList(List<Map<String, dynamic>> list) {
-    Widget buildHeader() {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: Colors.grey.shade100,
-          border: Border(
-            bottom: BorderSide(color: Colors.grey.shade300, width: 0.5),
-          ),
-        ),
-        child: const Row(
-          children: [
-            Expanded(
-              flex: 2,
-              child: Text(
-                '发布时间',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
-              ),
-            ),
-            Expanded(
-              flex: 3,
-              child: Text(
-                '名称',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
-              ),
-            ),
-            Expanded(
-              flex: 4,
-              child: Text(
-                '位置',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
-              ),
-            ),
-            Expanded(
-              flex: 2,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  '完成情况',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
     if (list.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16.0),
-        children: [
-          buildHeader(),
-          const SizedBox(height: 140),
-          const Center(child: Text('暂无数据')),
+        children: const [
+          SizedBox(height: 140),
+          Center(child: Text('暂无数据')),
         ],
       );
     }
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16.0),
-      itemCount: list.length + 1,
+      itemCount: list.length,
       itemBuilder: (context, index) {
-        if (index == 0) {
-          return buildHeader();
-        }
-        final pkg = list[index - 1];
+        final pkg = list[index];
         final name = (pkg['packageName'] ?? pkg['name'] ?? '').toString();
         final code = (pkg['code'] ?? '').toString();
         final publishTime = _fmtDate(
@@ -244,6 +193,52 @@ class _TrainShuntingPackagePageState extends State<TrainShuntingPackagePage> {
             ? '已完成'
             : (isReceived ? '作业中' : (stInt == 0 ? '未完成' : '未完成'));
 
+        final Widget statusWidget = widget.readOnly
+            ? Text(
+                statusText,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isCompleted
+                      ? Colors.green
+                      : (isReceived ? Colors.blue : Colors.black54),
+                  fontWeight: isCompleted || isReceived
+                      ? FontWeight.w600
+                      : FontWeight.normal,
+                ),
+              )
+            : (canEnable
+                ? TextButton(
+                    onPressed: () async {
+                      if (isReceiving) return;
+                      _receive(code);
+                      final res = await Navigator.of(context).push(
+                        MaterialPageRoute<bool>(
+                          builder: (context) => TrainShuntingPlanListPage(
+                            title: name,
+                            packageCode: code,
+                            planList: plans,
+                          ),
+                        ),
+                      );
+                      if (res == true || res == null) {
+                        await _loadData();
+                      }
+                    },
+                    child: const Text('启用'),
+                  )
+                : Text(
+                    isReceiving ? '启用中' : statusText,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isCompleted
+                          ? Colors.green
+                          : (isReceived ? Colors.blue : Colors.black54),
+                      fontWeight: isCompleted || isReceived
+                          ? FontWeight.w600
+                          : FontWeight.normal,
+                    ),
+                  ));
+
         return Card(
           margin: const EdgeInsets.only(bottom: 8),
           child: InkWell(
@@ -267,87 +262,38 @@ class _TrainShuntingPackagePageState extends State<TrainShuntingPackagePage> {
             },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    flex: 2,
-                    child: Text(
-                      publishTime.isEmpty ? '-' : publishTime,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          const TextStyle(fontSize: 12, color: Colors.black54),
-                    ),
-                  ),
-                  Expanded(
-                    flex: 3,
-                    child: Text(
-                      name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  Expanded(
-                    flex: 4,
-                    child: Text(
-                      locationText.isEmpty ? '-' : locationText,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          const TextStyle(fontSize: 12, color: Colors.black54),
-                    ),
-                  ),
-                  Expanded(
-                    flex: 2,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-          child: widget.readOnly
-              ? Text(
-                  statusText,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: isCompleted
-                        ? Colors.green
-                        : (isReceived ? Colors.blue : Colors.black54),
-                    fontWeight:
-                        isCompleted || isReceived ? FontWeight.w600 : FontWeight.normal,
-                  ),
-                )
-              : (canEnable
-                  ? TextButton(
-                      onPressed: () async {
-                        if (isReceiving) return;
-                        _receive(code);
-                        final res = await Navigator.of(context).push(
-                          MaterialPageRoute<bool>(
-                            builder: (context) => TrainShuntingPlanListPage(
-                              title: name,
-                              packageCode: code,
-                              planList: plans,
-                            ),
-                          ),
-                        );
-                        if (res == true || res == null) {
-                          await _loadData();
-                        }
-                      },
-                      child: const Text('启用'),
-                    )
-                  : Text(
-                      isReceiving ? '启用中' : statusText,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isCompleted
-                            ? Colors.green
-                            : (isReceived
-                                ? Colors.blue
-                                : Colors.black54),
-                        fontWeight: isCompleted || isReceived
-                            ? FontWeight.w600
-                            : FontWeight.normal,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          publishTime.isEmpty ? '-' : publishTime,
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.black54),
+                        ),
                       ),
-                    )),
+                      const SizedBox(width: 8),
+                      statusWidget,
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    name.isEmpty ? '-' : name,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF303133),
+                      height: 1.35,
                     ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '位置：${locationText.isEmpty ? "-" : locationText}',
+                    style: const TextStyle(
+                        fontSize: 12, color: Colors.black54, height: 1.4),
                   ),
                 ],
               ),

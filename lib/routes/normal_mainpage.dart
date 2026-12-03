@@ -310,13 +310,6 @@ class _NormalMainPageState extends State<NormalMainPage> {
         route: 'jt28submitManage',
       ),
       _FeatureEntry(
-        // 后台路由名 duiguijiancha/duiguiguanli 或标题「对规检查/对规管理」均显示此入口
-        permTitle: '对规检查',
-        title: '对规检查',
-        icon: Icon(Icons.fact_check_outlined, color: Colors.blue[200]),
-        route: 'duiguijiancha',
-      ),
-      _FeatureEntry(
         permTitle: '检修调令',
         title: '检修调令',
         icon: Icon(Icons.next_plan, color: Colors.blue[200]),
@@ -366,13 +359,6 @@ class _NormalMainPageState extends State<NormalMainPage> {
         icon: Icon(Icons.place_outlined, color: Colors.blue[200]),
         route: 'stationSubmit',
       ),
-      _FeatureEntry(
-        // 与其他入口一致：后台菜单（/system/menu/getRouters）返回「试用反馈」才展示
-        permTitle: '试用反馈',
-        title: '试用反馈',
-        icon: Icon(Icons.feedback_outlined, color: Colors.blue[200]),
-        route: 'shiyongfankui',
-      ),
     ];
 
     // 先按权限过滤掉无权限项，剩下的是连续的；
@@ -382,7 +368,6 @@ class _NormalMainPageState extends State<NormalMainPage> {
           (f) =>
               f.alwaysShow ||
               _canShowByRouterTitle(f.permTitle) ||
-              (f.route == 'duiguijiancha' && _canShowDuigui()) ||
               (f.route == 'stationSubmit' &&
                   (_canShowByRouterTitle('工位缺失登记') ||
                       _canShowByRouterTitle('工位写实'))),
@@ -395,10 +380,35 @@ class _NormalMainPageState extends State<NormalMainPage> {
             ))
         .toList();
 
+    // 试用反馈固定置顶，对规检查固定置底，其余入口在中间宫格内按 3 列排列
+    final showTrialFeedback = _canShowByRouterTitle('试用反馈');
+    final showDuigui = _canShowDuigui();
+
     return SingleChildScrollView(
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const SizedBox(height: 30),
+          if (showTrialFeedback)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                '试用反馈',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+            ),
+          if (showTrialFeedback) const SizedBox(height: 8),
+          if (showTrialFeedback)
+            _buildHeadlineFeature(
+              Icon(Icons.feedback_outlined, color: Colors.blue[200]),
+              '试用反馈',
+              () => Navigator.pushNamed(context, 'shiyongfankui'),
+            ),
+          if (showTrialFeedback) const SizedBox(height: 12),
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
             child: Align(
@@ -415,8 +425,75 @@ class _NormalMainPageState extends State<NormalMainPage> {
           ),
           const SizedBox(height: 8),
           _buildFeatureRows(visibleWidgets),
+          if (showDuigui) ...[
+            const SizedBox(height: 15),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                '对规管理',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            _buildHeadlineFeature(
+              Icon(Icons.fact_check_outlined, color: Colors.blue[200]),
+              '对规检查',
+              () => Navigator.pushNamed(context, 'duiguijiancha'),
+            ),
+          ],
           const Divider(height: 10, indent: 10, endIndent: 10),
         ],
+      ),
+    );
+  }
+
+  // 置顶入口（文字 → 图标 → 图标下方文字，整组连体渲染）
+  // 图标左边缘与宫格首列图标对齐：宫格单元格宽 screenWidth/3，图标宽 screenWidth/6，居中后左侧留白 screenWidth/12
+  Widget _buildHeadlineFeature(
+      Icon icon, String label, VoidCallback onTap) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final boxSize = screenWidth / 6;
+    return Padding(
+      padding: EdgeInsets.only(left: screenWidth / 12),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                width: boxSize,
+                height: boxSize,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black54,
+                      offset: Offset(2.0, 2.0),
+                      blurRadius: 4.0,
+                    )
+                  ],
+                  borderRadius: BorderRadius.circular(12.0),
+                ),
+                child: IconButton(
+                  icon: icon,
+                  iconSize: MediaQuery.of(context).size.height / 14.6,
+                  color: Colors.black45,
+                  onPressed: onTap,
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(label),
+          ],
+        ),
       ),
     );
   }

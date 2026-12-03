@@ -710,6 +710,85 @@ class _ChangeNodeShuntingPageState extends State<ChangeNodeShuntingPage> {
     }
   }
 
+  int? _toId(dynamic v) => int.tryParse(v?.toString().trim() ?? '');
+
+  String _toText(dynamic v) => v == null ? '' : v.toString().trim();
+
+  /// 角色用户的 deptId 可能挂在「班组」节点上，而页面把签收信息拆成
+  /// 车间（部门）+ 班组两个下拉框。这里按部门树把用户所属节点还原成
+  /// 对应的车间和班组，避免班组名称显示在车间框里、班组框为空。
+  Future<Map<String, dynamic>?> _resolveSigneeDeptTeam(
+    Map<String, dynamic> user,
+  ) async {
+    if (_deptList.isEmpty) await _loadDepts();
+    final userDeptId = _toId(user['deptId']);
+
+    // 1. 直接命中车间节点
+    if (userDeptId != null) {
+      for (final dept in _deptList) {
+        if (_toId(dept['deptId']) == userDeptId) {
+          return {
+            'signDept': Map<String, dynamic>.from(dept),
+            'signTeam': null,
+          };
+        }
+      }
+      // 2. 命中某个车间下的班组节点 → 车间取父级，班组取该节点
+      for (final dept in _deptList) {
+        final deptId = _toId(dept['deptId']);
+        if (deptId == null) continue;
+        await _loadTeamsForDept(deptId);
+        final teams = _teamsByDeptId[deptId] ?? const <Map<String, dynamic>>[];
+        for (final team in teams) {
+          if (_toId(team['deptId']) == userDeptId) {
+            return {
+              'signDept': Map<String, dynamic>.from(dept),
+              'signTeam': Map<String, dynamic>.from(team),
+            };
+          }
+        }
+      }
+    }
+
+    // 3. 兜底：部门树未匹配到 deptId 时，用部门全名的层级做名称匹配
+    final fullName = _toText(user['deptFullName']).isNotEmpty
+        ? _toText(user['deptFullName'])
+        : _toText(user['deptName']);
+    final parts = fullName
+        .split('/')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return null;
+
+    final teamName = parts.last;
+    final deptName = parts.length >= 2 ? parts[parts.length - 2] : '';
+    Map<String, dynamic>? dept;
+    for (final d in _deptList) {
+      if ((deptName.isNotEmpty && _toText(d['deptName']) == deptName) ||
+          _toId(d['deptId']) == userDeptId) {
+        dept = Map<String, dynamic>.from(d);
+        break;
+      }
+    }
+    if (dept == null) return null;
+
+    Map<String, dynamic>? team;
+    final deptId = _toId(dept['deptId']);
+    if (deptId != null && teamName != _toText(dept['deptName'])) {
+      await _loadTeamsForDept(deptId);
+      final teams = _teamsByDeptId[deptId] ?? const <Map<String, dynamic>>[];
+      for (final t in teams) {
+        if (_toText(t['deptName']) == teamName ||
+            _toId(t['deptId']) == userDeptId) {
+          team = Map<String, dynamic>.from(t);
+          break;
+        }
+      }
+    }
+    return {'signDept': dept, 'signTeam': team};
+  }
+
   Future<void> _applyGroupsToSignees(List<Map<String, dynamic>> groups) async {
     // 合并所有选中签收组的明细，再统一查询人员并按用户去重回填
     final allItems = <dynamic>[];
@@ -751,6 +830,7 @@ class _ChangeNodeShuntingPageState extends State<ChangeNodeShuntingPage> {
           .getVUserRolePostDetailListByRoleIdList(roleIdSet.toList());
       _logger.i('[转序通知单][RES] 签收角色用户 keys='
           '${res is Map ? res.keys.toList() : res.runtimeType}');
+      if (_deptList.isEmpty) await _loadDepts();
 
       final nextRows = <Map<String, dynamic>>[];
       final seenUserIds = <String>{};
@@ -781,15 +861,29 @@ class _ChangeNodeShuntingPageState extends State<ChangeNodeShuntingPage> {
           final uid = (user['userId'] ?? user['id'] ?? '').toString();
           if (uid.isNotEmpty && seenUserIds.contains(uid)) continue;
           if (uid.isNotEmpty) seenUserIds.add(uid);
-          final deptId = user['deptId'];
-          final deptName = (user['deptName'] ?? user['deptFullName'] ?? '')
-              .toString()
-              .trim();
-          nextRows.add({
-            'signDept': deptId == null
+          final relation = await _resolveSigneeDeptTeam(user);
+          Map<String, dynamic>? signDept;
+          Map<String, dynamic>? signTeam;
+          if (relation != null) {
+            signDept = relation['signDept'] as Map<String, dynamic>?;
+            signTeam = relation['signTeam'] as Map<String, dynamic>?;
+          } else {
+            // 部门树匹配不到时退回用户自带部门信息，保证签收人仍可提交
+            final deptId = user['deptId'];
+            final deptName =
+                (user['deptName'] ?? user['deptFullName'] ?? '').toString();
+            signDept = deptId == null
                 ? null
-                : {'deptId': deptId, 'deptName': deptName},
-            'signTeam': null,
+                : {'deptId': deptId, 'deptName': deptName};
+          }
+          _logger.i('[转序通知单] 签收回填 userId=$uid deptId=${user['deptId']} '
+              'deptName=${_toText(user['deptName'])} '
+              'deptFullName=${_toText(user['deptFullName'])} => '
+              '车间=${_toText(signDept?['deptName'])}(id=${_toId(signDept?['deptId'])}) '
+              '班组=${_toText(signTeam?['deptName'])}(id=${_toId(signTeam?['deptId'])})');
+          nextRows.add({
+            'signDept': signDept,
+            'signTeam': signTeam,
             'signUsers': <Map<String, dynamic>>[user],
           });
         }

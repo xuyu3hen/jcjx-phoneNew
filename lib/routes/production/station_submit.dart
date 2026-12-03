@@ -15,6 +15,117 @@ int? _toInt(dynamic v) {
 
 String _str(dynamic v) => v == null ? '' : v.toString();
 
+/// 取第一个非空字段值，兼容线上线下字段名差异
+dynamic _pickValue(Map<String, dynamic> map, List<String> keys) {
+  for (final key in keys) {
+    final v = map[key];
+    if (v == null) continue;
+    if (v is String && v.trim().isEmpty) continue;
+    return v;
+  }
+  return null;
+}
+
+/// 工位编码：兼容线上线下不同的编码字段名
+String _wsCode(Map<String, dynamic> ws) {
+  final v = _pickValue(ws, const [
+    'workstationCode',
+    'stationCode',
+    'workstationNo',
+    'code',
+    'workstationId',
+    'id',
+  ]);
+  return _str(v).trim();
+}
+
+/// 与主编码不同的备用编码（线上编码字段不一致时重查用）
+String _altWsCode(Map<String, dynamic> ws) {
+  final primary = _wsCode(ws);
+  for (final key in const [
+    'workstationCode',
+    'code',
+    'stationCode',
+    'workstationNo',
+    'workstationId',
+    'id',
+  ]) {
+    final v = _str(ws[key]).trim();
+    if (v.isNotEmpty && v != primary) return v;
+  }
+  return '';
+}
+
+/// 解析台账记录里的作业项集合。
+/// 线上网关可能把 itemList 二次序列化为字符串，字段名也可能不同，统一兜底。
+List<Map<String, dynamic>> _ledgerItems(Map<String, dynamic> ledger) {
+  dynamic raw = _pickValue(ledger, const [
+    'itemList',
+    'itemInfoList',
+    'itemDtoList',
+    'ledgerItemList',
+    'detailList',
+    'contentList',
+    'items',
+    'content',
+  ]);
+  if (raw is String) {
+    final text = raw.trim();
+    if (text.startsWith('[') || text.startsWith('{')) {
+      try {
+        raw = jsonDecode(text);
+      } catch (_) {}
+    }
+  }
+  if (raw is Map) {
+    for (final key in const ['data', 'rows', 'list', 'records', 'items']) {
+      if (raw[key] is List) {
+        raw = raw[key];
+        break;
+      }
+    }
+  }
+  if (raw is List) {
+    return raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+  return const <Map<String, dynamic>>[];
+}
+
+/// 解析图片/视频地址集合，兼容数组、JSON 字符串、逗号分隔字符串
+List<String> _mediaList(dynamic raw) {
+  if (raw is String) {
+    final text = raw.trim();
+    if (text.isEmpty) return const <String>[];
+    if (text.startsWith('[') || text.startsWith('{')) {
+      try {
+        raw = jsonDecode(text);
+      } catch (_) {
+        raw = text.split(',');
+      }
+    } else {
+      raw = text.split(',');
+    }
+  }
+  if (raw is Map) raw = <dynamic>[raw];
+  if (raw is List) {
+    return raw
+        .map((e) {
+          if (e is Map) {
+            final v = _pickValue(Map<String, dynamic>.from(e),
+                const ['url', 'path', 'fileName', 'fileUrl']);
+            return _str(v).trim();
+          }
+          return _str(e).trim();
+        })
+        .where((e) => e.isNotEmpty)
+        .toList();
+  }
+  return const <String>[];
+}
+
 String _fmtTime(dynamic v) {
   if (v == null) return '';
   if (v is num) {
@@ -49,6 +160,8 @@ class StationSubmitPage extends StatefulWidget {
 
 class _StationSubmitPageState extends State<StationSubmitPage> {
   final ProductApi _api = ProductApi();
+  /// 单条工位作业的现场照片数量上限
+  static const int _maxPhotos = 10;
   final List<_MissingItemDraft> _items = [_MissingItemDraft()];
 
   List<Map<String, dynamic>> _workstations = const [];
@@ -124,10 +237,10 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
         _workstations = list;
         _loadingWs = false;
         // 刷新后同步已选工位的最新数据
-        final code = _str(_selectedWs?['workstationCode']);
+        final code = _wsCode(_selectedWs ?? const {});
         if (code.isNotEmpty) {
           for (final ws in list) {
-            if (_str(ws['workstationCode']) == code) {
+            if (_wsCode(ws) == code) {
               _selectedWs = ws;
               break;
             }
@@ -287,6 +400,10 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
 
   Future<void> _pickImage(_MissingItemDraft draft) async {
     if (draft.uploading) return;
+    if (draft.imagePaths.length >= _maxPhotos) {
+      showToast('最多只能拍摄 $_maxPhotos 张照片');
+      return;
+    }
     if (draft.imagePaths.join().length >= 2000) {
       showToast('照片过多，请减少照片数量');
       return;
@@ -326,7 +443,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
     if (_typeCode == null || _repairProcCode == null) return true;
     SmartDialog.showLoading(msg: '核对工位配置...');
     final configured = await _api.getWorkstationMissingConfigured(
-      workstationCode: _str(ws['workstationCode']),
+      workstationCode: _wsCode(ws),
       typeCode: _typeCode,
       repairProcCode: _repairProcCode,
     );
@@ -439,7 +556,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
       if (!canSubmit || !mounted) return;
 
       final data = <String, dynamic>{
-        'workstationCode': _str(ws['workstationCode']),
+        'workstationCode': _wsCode(ws),
         'typeCode': _typeCode,
         'repairProcCode': _repairProcCode,
         'itemList': rows,
@@ -971,7 +1088,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
             ),
             onRemove: () => setState(() => draft.imagePaths.removeAt(0)),
           ),
-          if (draft.imagePaths.length < 3)
+          if (draft.imagePaths.length < _maxPhotos)
             InkWell(
               onTap: () => _pickImage(draft),
               borderRadius: BorderRadius.circular(6),
@@ -1279,7 +1396,7 @@ class _WorkstationPickerSheetState extends State<_WorkstationPickerSheet> {
     super.dispose();
   }
 
-  String get _currentCode => _str(widget.current?['workstationCode']);
+  String get _currentCode => _wsCode(widget.current ?? const {});
 
   @override
   Widget build(BuildContext context) {
@@ -1353,8 +1470,7 @@ class _WorkstationPickerSheetState extends State<_WorkstationPickerSheet> {
                           const Divider(height: 1, indent: 16, endIndent: 16),
                       itemBuilder: (context, index) {
                         final ws = list[index];
-                        final selected =
-                            _str(ws['workstationCode']) == _currentCode;
+                        final selected = _wsCode(ws) == _currentCode;
                         final dept = _str(ws['deptName']);
                         final location = _wsLocation(ws);
                         return ListTile(
@@ -1651,7 +1767,7 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
   bool _loading = true;
   String? _error;
 
-  String get _workstationCode => _str(widget.workstation['workstationCode']);
+  String get _workstationCode => _wsCode(widget.workstation);
 
   @override
   void initState() {
@@ -1665,15 +1781,28 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
       _error = null;
     });
     try {
-      final list = await _api.getWorkstationMissingLedgers(
+      var list = await _api.getWorkstationMissingLedgers(
         workstationCode: _workstationCode,
       );
+      // 线上工位编码字段与本地不一致时，主编码会查不到记录，用备用编码再查一次
+      if (list.isEmpty) {
+        final alt = _altWsCode(widget.workstation);
+        if (alt.isNotEmpty) {
+          AppLogger.logger.w(
+              '[工位提报记录] 主编码 "$_workstationCode" 无记录，改用备用编码 "$alt" 重查');
+          list = await _api.getWorkstationMissingLedgers(
+            workstationCode: alt,
+          );
+        }
+      }
       if (!mounted) return;
+      AppLogger.logger.i('[工位提报记录] 工位=$_workstationCode 返回记录数=${list.length}');
       setState(() {
         _ledgers = list;
         _loading = false;
       });
     } catch (e) {
+      AppLogger.logger.e('[工位提报记录] 加载失败 工位=$_workstationCode 错误=$e');
       if (!mounted) return;
       setState(() {
         _error = '加载失败，请重试';
@@ -1744,27 +1873,29 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
   int _itemOffset(int index) {
     var offset = 0;
     for (var i = 0; i < index && i < _ledgers.length; i++) {
-      final list = _ledgers[i]['itemList'];
-      if (list is List) offset += list.length;
+      offset += _ledgerItems(_ledgers[i]).length;
     }
     return offset;
   }
 
   Widget _ledgerCard(Map<String, dynamic> e, int startNo) {
-    final handled = _toInt(e['ledgerStatus']) == 1;
-    final items = (e['itemList'] is List)
-        ? (e['itemList'] as List)
-            .whereType<Map>()
-            .map((x) => Map<String, dynamic>.from(x))
-            .toList()
-        : <Map<String, dynamic>>[];
-    final feature = [_str(e['typeName']), _str(e['repairProcName'])]
-        .where((x) => x.isNotEmpty)
-        .join(' - ');
-    final reportUser = _str(e['reportUserName']);
-    final reportTime = _fmtTime(e['reportTime']);
-    final remark = _str(e['remark']).trim();
-    final handleTime = _fmtTime(e['handleTime']);
+    final statusValue =
+        _pickValue(e, const ['ledgerStatus', 'handleStatus', 'status']);
+    final handled = _toInt(statusValue) == 1 ||
+        _str(_pickValue(e, const ['statusName', 'ledgerStatusName'])) == '已处理';
+    final items = _ledgerItems(e);
+    final feature = [
+      _str(_pickValue(e, const ['typeName', 'trainTypeName', 'typeCode'])),
+      _str(_pickValue(e, const ['repairProcName', 'repairProcCode'])),
+    ].where((x) => x.isNotEmpty).join(' - ');
+    final reportUser = _str(_pickValue(
+        e, const ['reportUserName', 'reportUser', 'reportByName', 'createByName']));
+    final reportTime =
+        _fmtTime(_pickValue(e, const ['reportTime', 'createTime', 'reportDate']));
+    final remark =
+        _str(_pickValue(e, const ['remark', 'remarks', 'reportRemark'])).trim();
+    final handleTime =
+        _fmtTime(_pickValue(e, const ['handleTime', 'processTime', 'handleDate']));
 
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -1835,15 +1966,17 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
           if (handled) ...[
             const Divider(height: 18),
             Text(
-              '处理人：${_str(e['handlerName'])}'
+              '处理人：${_str(_pickValue(e, const ['handlerName', 'handleUserName', 'processorName']))}'
               '${handleTime.isEmpty ? '' : '  $handleTime'}',
               style: const TextStyle(fontSize: 12, color: Colors.black54),
             ),
-            if (_str(e['handleRemark']).trim().isNotEmpty)
+            if (_str(_pickValue(e, const ['handleRemark', 'processRemark']))
+                .trim()
+                .isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 3),
                 child: Text(
-                  '处理说明：${_str(e['handleRemark']).trim()}',
+                  '处理说明：${_str(_pickValue(e, const ['handleRemark', 'processRemark'])).trim()}',
                   style: const TextStyle(fontSize: 12, color: Colors.black54),
                 ),
               ),
@@ -1854,23 +1987,35 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
   }
 
   Widget _ledgerItem(int number, Map<String, dynamic> item) {
-    final partName = _str(item['partName']);
-    final itemType = _toInt(item['itemType']);
+    final partName = _str(_pickValue(item, const ['partName', 'name', 'partContent'])).trim();
+    final itemType = _toInt(_pickValue(item, const ['itemType', 'itemTypeCode', 'type']));
     final typeLabel =
         itemType == null ? '' : (widget.itemTypeLabels[itemType] ?? '');
-    final configured = item['configured'];
-    final images = (item['imageUrlList'] is List)
-        ? (item['imageUrlList'] as List)
-            .map((x) => _str(x))
-            .where((x) => x.isNotEmpty)
-            .toList()
-        : <String>[];
+    final configured = _pickValue(
+        item, const ['configured', 'isConfigured', 'configExist']);
+    final images = _mediaList(_pickValue(item, const [
+      'imageUrlList',
+      'imageList',
+      'images',
+      'fileList',
+      'urlList',
+      'mediaList',
+    ]));
 
     var configText = '';
     var configColor = Colors.black38;
-    if (configured == true) {
+    final configuredText = _str(configured).trim().toLowerCase();
+    final isConfigured = configured == true ||
+        configured == 1 ||
+        configuredText == 'true' ||
+        configuredText == '1';
+    final isMissing = configured == false ||
+        configured == 0 ||
+        configuredText == 'false' ||
+        configuredText == '0';
+    if (isConfigured) {
       configText = '核对：工位配置中已存在';
-    } else if (configured == false) {
+    } else if (isMissing) {
       configText = '核对：缺失';
       configColor = const Color(0xFFE34D59);
     }
