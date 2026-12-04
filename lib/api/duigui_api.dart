@@ -119,6 +119,8 @@ class DuiguiApi extends AppApi {
         '$_prefix$path',
         data: data,
         queryParameters: query,
+        // List<String> 无法被 Dio 推断 content-type，显式按 JSON 发送
+        options: Options(contentType: Headers.jsonContentType),
       );
       _logLargeTagged('[对规][$path][resp]', r.data);
       return _deepData(r.data);
