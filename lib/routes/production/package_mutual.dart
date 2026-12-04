@@ -268,61 +268,229 @@ class _JtShowPageState extends State<MutualPackageList> {
   }
 
   List<Map<String, dynamic>> mutualRepairList = [];
+  bool _busy = false;
+
+  String _currentUserId() =>
+      (Global.profile.permissions?.user.userId ?? '').toString();
+
+  bool _isMeId(dynamic id) {
+    final uid = _currentUserId();
+    return uid.isNotEmpty && id != null && id.toString() == uid;
+  }
+
+  /// 逗号/全角逗号/顿号/空格分隔的候选人串是否包含当前人
+  bool _containsUser(dynamic raw) {
+    final text = (raw ?? '').toString();
+    final uid = _currentUserId();
+    if (text.trim().isEmpty || uid.isEmpty) return false;
+    return text
+        .split(RegExp(r'[,，、;；\s]+'))
+        .where((e) => e.trim().isNotEmpty)
+        .any((e) => e.trim() == uid);
+  }
+
+  /// need 为空/null 字符串按“需要”处理
+  bool _needFlag(dynamic value) {
+    if (value == null) return true;
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    final s = value.toString().trim().toLowerCase();
+    if (s.isEmpty || s == 'null') return true;
+    if (s == 'false' || s == '0' || s == '否' || s == '免检') return false;
+    return true;
+  }
+
+  Future<void> _reload() async {
+    pageNum = 1;
+    await getMutualRepairInfo();
+  }
+
+  bool _hasTime(dynamic value) {
+    final text = (value ?? '').toString().trim();
+    return text.isNotEmpty && text != 'null';
+  }
+
+  /// 领取失败用弹窗展示，避免 toast 一闪而过导致现场看不到原因
+  Future<void> _showClaimError(String message) async {
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('领取失败'),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            message.isEmpty ? '未获取到失败原因，请查看日志后重试' : message,
+            style: const TextStyle(fontSize: 14, height: 1.4),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _claim(Map<String, dynamic> item) async {
+    final code = (item['code'] ?? '').toString();
+    if (code.isEmpty) {
+      SmartDialog.showToast('未获取到互检任务编码，请刷新列表后重试');
+      return;
+    }
+    if (_busy) {
+      SmartDialog.showToast('正在处理，请稍候');
+      return;
+    }
+    _busy = true;
+    try {
+      logger.i('[互检领取][REQ] code=$code');
+      final result = await ProductApi().claimMutualInspection([code]);
+      logger.i('[互检领取][RESP] ok=${result.ok} code=${result.code} '
+          'message=${result.message}');
+      if (!mounted) return;
+      if (result.ok) {
+        SmartDialog.showToast(result.toastText);
+      } else {
+        await _showClaimError(result.toastText);
+      }
+      if (!mounted) return;
+      await _reload();
+    } catch (e, stackTrace) {
+      logger.e('[互检领取] 异常: $e\n$stackTrace');
+      if (mounted) await _showClaimError('领取失败：$e');
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _start(Map<String, dynamic> item) async {
+    final code = (item['code'] ?? '').toString();
+    if (code.isEmpty) {
+      SmartDialog.showToast('未获取到互检任务编码，请刷新列表后重试');
+      return;
+    }
+    if (_busy) {
+      SmartDialog.showToast('正在处理，请稍候');
+      return;
+    }
+    _busy = true;
+    try {
+      final result = await ProductApi().mutualInspectionStartWork([code]);
+      if (!mounted) return;
+      SmartDialog.showToast(result.toastText);
+      await _reload();
+    } catch (e, stackTrace) {
+      logger.e('[互检开工] 异常: $e\n$stackTrace');
+      if (mounted) SmartDialog.showToast('开工失败：$e');
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _cancelClaim(Map<String, dynamic> item) async {
+    if (_hasTime(item['mutualInspectionStartTime'])) {
+      SmartDialog.showToast('已开工，不能取消领取');
+      return;
+    }
+    final code = (item['code'] ?? '').toString();
+    if (code.isEmpty) {
+      SmartDialog.showToast('未获取到互检任务编码，请刷新列表后重试');
+      return;
+    }
+    if (_busy) {
+      SmartDialog.showToast('正在处理，请稍候');
+      return;
+    }
+    _busy = true;
+    try {
+      final result = await ProductApi().cancelMutualInspectionClaim([code]);
+      if (!mounted) return;
+      SmartDialog.showToast(result.toastText);
+      await _reload();
+    } catch (e, stackTrace) {
+      logger.e('[互检取消领取] 异常: $e\n$stackTrace');
+      if (mounted) SmartDialog.showToast('取消领取失败：$e');
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _openDeal(Map<String, dynamic> item) async {
+    final value = await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => MutualDisposalPackagePage(
+          faultDescription: item['faultDescription'] ?? '',
+          typeName: widget.typeName,
+          trainEntryCode: widget.trainEntryCode,
+          trainNum: widget.trainNum,
+          repairScheme:
+              item['maintenanceNotice'] ?? item['repairScheme'] ?? '',
+          trainNumCode: widget.trainNumCode,
+          typeCode: widget.typeCode,
+          code: item['code'],
+          trainInfo: item,
+          repairPictures: item['taskCertainContentFileList'] ?? [],
+        ),
+      ),
+    );
+    if (value == true) {
+      await _reload();
+    }
+  }
 
   Future<void> getMutualRepairInfo() async {
     setState(() {
       isLoading = true;
     });
 
-    // 与专检同口径：按之前的状态参数 待互检(1)/已开工(6) 分别查询再汇合，
-    // 一次性查全部会把已完成/已放行等状态也算进来，导致总数不对
+    // 只查询待互检：已完成历史行、已开工未提交自检项不进入列表
     final baseParams = <String, dynamic>{
       'userId': Global.profile.permissions?.user.userId,
       'trainEntryCode': widget.trainEntryCode,
+      'completeStatus': 1,
     };
 
     try {
-      final results = await Future.wait([
-        for (final status in [1, 6])
-          ProductApi().getNeedToMutualInspectionCertainPackageList({
-            ...baseParams,
-            'completeStatus': status,
-          }),
-      ]);
+      final r = await ProductApi()
+          .getNeedToMutualInspectionCertainPackageList(baseParams);
 
-      // 汇合两个状态的结果，按 code 去重
       final allData = <Map<String, dynamic>>[];
-      final seen = <String>{};
-      for (final r in results) {
-        if (r is! List) continue;
-        for (final item in r) {
-          if (item is! Map) continue;
-          final m = Map<String, dynamic>.from(item);
-          final code = (m['code'] ?? '').toString();
-          if (code.isNotEmpty && !seen.add(code)) continue;
-          allData.add(m);
-        }
+      for (final item in (r is List ? r : const [])) {
+        if (item is! Map) continue;
+        final m = Map<String, dynamic>.from(item);
+        final complete =
+            (m['complete'] ?? m['completeStatus'] ?? '').toString();
+        if (complete != '1') continue;
+        if (_hasTime(m['mutualInspectionTime'])) continue;
+        if (!_needFlag(m['needMutualInspection'])) continue;
+        allData.add(m);
       }
-      logger.i('[范围作业互检] 待互检/已开工汇合后总数=${allData.length}');
+      logger.i('[范围作业互检] 过滤后可操作项总数=${allData.length}');
 
       if (!mounted) return;
       setState(() {
         total = allData.length;
 
-        // 根据当前页码和页面大小截取需要显示的数据
         int start = (pageNum - 1) * pageSize;
         if (start > allData.length) start = allData.length;
         int end = start + pageSize;
-        if (end > allData.length) {
-          end = allData.length;
-        }
+        if (end > allData.length) end = allData.length;
 
         if (pageNum == 1) {
-          // 第一页替换数据
           mutualRepairList = allData.sublist(0, end);
         } else {
-          // 其他页追加数据
-          mutualRepairList.addAll(allData.sublist(start, end));
+          // 追加下一页时按 code 去重，避免刷新后重复行
+          final existing =
+              mutualRepairList.map((e) => (e['code'] ?? '').toString()).toSet();
+          for (final row in allData.sublist(start, end)) {
+            final code = (row['code'] ?? '').toString();
+            if (code.isEmpty || existing.add(code)) {
+              mutualRepairList.add(row);
+            }
+          }
         }
 
         isLoading = false;
@@ -481,6 +649,85 @@ class _JtShowPageState extends State<MutualPackageList> {
     );
   }
 
+  /// 互检卡片操作区：领取 / 开工 + 取消领取 / 去检查 / 已被他人领取
+  Widget _buildMutualActions(Map<String, dynamic> item) {
+    final claimedId = item['mutualInspectionId'];
+    final hasClaim = claimedId != null &&
+        claimedId.toString().trim().isNotEmpty &&
+        claimedId.toString().trim() != 'null';
+    final mine = _isMeId(claimedId);
+    final started = _hasTime(item['mutualInspectionStartTime']);
+
+    if (hasClaim && !mine) {
+      final rawName = (item['mutualInspectionName'] ?? '').toString().trim();
+      final name =
+          (rawName.isEmpty || rawName == 'null') ? '他人' : rawName;
+      return SizedBox(
+        width: 110,
+        child: Text(
+          '已被$name领取',
+          textAlign: TextAlign.right,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13, color: Colors.grey),
+        ),
+      );
+    }
+    if (!hasClaim) {
+      if (!_containsUser(item['mutualInspectionPersonnel'])) {
+        return const Text(
+          '非互检候选人',
+          style: TextStyle(fontSize: 13, color: Colors.grey),
+        );
+      }
+      return ElevatedButton(
+        onPressed: _busy ? null : () => _claim(item),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFFE53935),
+          foregroundColor: Colors.white,
+          elevation: 0,
+          visualDensity: VisualDensity.compact,
+        ),
+        child: const Text('领取'),
+      );
+    }
+    if (!started) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          OutlinedButton(
+            onPressed: _busy ? null : () => _cancelClaim(item),
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+            ),
+            child: const Text('取消领取'),
+          ),
+          const SizedBox(width: 8),
+          ElevatedButton(
+            onPressed: _busy ? null : () => _start(item),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.green,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              visualDensity: VisualDensity.compact,
+            ),
+            child: const Text('开工'),
+          ),
+        ],
+      );
+    }
+    return ElevatedButton(
+      onPressed: () => _openDeal(item),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: const Color(0xFFE53935),
+        foregroundColor: Colors.white,
+        elevation: 0,
+        visualDensity: VisualDensity.compact,
+      ),
+      child: const Text('去检查'),
+    );
+  }
+
   Widget _buildBody() {
     return Container(
       width: MediaQuery.of(context).size.width,
@@ -622,63 +869,7 @@ class _JtShowPageState extends State<MutualPackageList> {
                               const SizedBox(height: 12),
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
-                                  ElevatedButton(
-                                    onPressed: () {
-                                      // 跳转到FaultDisposalPage()
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (context) =>
-                                              MutualDisposalPackagePage(
-                                                  faultDescription:
-                                                      item['faultDescription'] ??
-                                                          '',
-                                                  typeName: widget.typeName,
-                                                  trainEntryCode:
-                                                      widget.trainEntryCode,
-                                                  trainNum: widget.trainNum,
-                                                  repairScheme: item[
-                                                          'maintenanceNotice'] ??
-                                                      item['repairScheme'] ??
-                                                      '',
-                                                  trainNumCode:
-                                                      widget.trainNumCode,
-                                                  typeCode: widget.typeCode,
-                                                  code: item['code'],
-                                                  trainInfo: item,
-                                                  repairPictures: item[
-                                                          'taskCertainContentFileList'] ??
-                                                      []),
-                                        ),
-                                      ).then((value) {
-                                        // 只有当返回值为true时才刷新数据
-                                        if (value == true) {
-                                          getMutualRepairInfo();
-                                        }
-                                      });
-                                    },
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFFE53935),
-                                      foregroundColor: Colors.white,
-                                      elevation: 0,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 24, vertical: 8),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius:
-                                            BorderRadius.circular(18),
-                                      ),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                    child: const Text(
-                                      '互检',
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                                children: [_buildMutualActions(item)],
                               ),
                             ],
                           ),

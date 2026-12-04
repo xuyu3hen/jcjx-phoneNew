@@ -52,6 +52,9 @@ class _MutualDisposalPackagePageState extends State<MutualDisposalPackagePage> {
 
   bool _isLoading = true;
 
+  /// 处置页开工闸门：未领取/非本人领取/未开工时禁止提交
+  String _gateMessage = '';
+
   // final bool _isChecked = false;
 
   // 加工方法列表
@@ -119,6 +122,13 @@ class _MutualDisposalPackagePageState extends State<MutualDisposalPackagePage> {
   @override
   void initState() {
     super.initState();
+    _gateMessage = _buildGateMessage();
+    if (_gateMessage.isNotEmpty) {
+      logger.i('[互检处置] 开工闸门拦截：$_gateMessage');
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) SmartDialog.showToast(_gateMessage);
+      });
+    }
     _loadJt28Data();
     // 初始化筛选列表为空
     _filteredFaultPartList = [];
@@ -127,6 +137,23 @@ class _MutualDisposalPackagePageState extends State<MutualDisposalPackagePage> {
       _filterParts(_searchController.text);
     });
     logger.i(Global.faultPartList.length);
+  }
+
+  /// 开工闸门：必须由本人领取且已开工
+  String _buildGateMessage() {
+    final info = widget.trainInfo;
+    final uid = (Global.profile.permissions?.user.userId ?? '').toString();
+    final claimedId = (info['mutualInspectionId'] ?? '').toString().trim();
+    final startTime =
+        (info['mutualInspectionStartTime'] ?? '').toString().trim();
+    final hasStart = startTime.isNotEmpty && startTime != 'null';
+    if (uid.isEmpty) return '未获取到当前登录人，无法提交互检';
+    if (claimedId.isEmpty || claimedId == 'null') {
+      return '请先在互检列表领取任务后再检查';
+    }
+    if (claimedId != uid) return '该互检任务已被他人领取，无法提交';
+    if (!hasStart) return '请先在互检列表开工后再检查';
+    return '';
   }
 
   void _loadJt28Data() async {
@@ -510,6 +537,33 @@ class _MutualDisposalPackagePageState extends State<MutualDisposalPackagePage> {
     );
   }
 
+  /// 当前人是否同时是专检候选人：互检完成后后端会自动完成专检
+  bool get _autoCompleteSpecial {
+    final info = widget.trainInfo;
+    final rawNeed = info['needSpecialInspection'];
+    bool needSpecial;
+    if (rawNeed == null) {
+      needSpecial = true;
+    } else if (rawNeed is bool) {
+      needSpecial = rawNeed;
+    } else {
+      final s = rawNeed.toString().trim().toLowerCase();
+      needSpecial = !(s == 'false' || s == '0' || s == '否' || s == '免检');
+    }
+    if (!needSpecial) return false;
+    // 专检已完成时不再提示自动完成
+    final done = (info['specialInspectionTime'] ?? '').toString().trim();
+    if (done.isNotEmpty && done != 'null') return false;
+
+    final uid = (Global.profile.permissions?.user.userId ?? '').toString();
+    final raw = (info['specialInspectionPersonnel'] ?? '').toString();
+    if (uid.isEmpty || raw.trim().isEmpty) return false;
+    return raw
+        .split(RegExp(r'[,，、;；\s]+'))
+        .where((e) => e.trim().isNotEmpty)
+        .any((e) => e.trim() == uid);
+  }
+
   /// 底部固定合格按钮：必须采集照片区中有图片才可点击，否则置灰（与专检一致）
   Widget _buildBottomBar() {
     final hasImage = _files.any((f) => !_videos.contains(f));
@@ -524,11 +578,29 @@ class _MutualDisposalPackagePageState extends State<MutualDisposalPackagePage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (_gateMessage.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                  _gateMessage,
+                  style:
+                      const TextStyle(fontSize: 12, color: Color(0xFFEF4444)),
+                ),
+              ),
+            if (_autoCompleteSpecial)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 6),
+                child: Text(
+                  '您同时是专检候选人，完成后将自动完成专检',
+                  style: TextStyle(fontSize: 12, color: Color(0xFFF59E0B)),
+                ),
+              ),
             SizedBox(
               width: double.infinity,
               height: 48,
               child: ElevatedButton(
-                onPressed: hasImage ? _submitQualified : null,
+                onPressed:
+                    hasImage && _gateMessage.isEmpty ? _submitQualified : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.blue,
                   foregroundColor: Colors.white,
@@ -560,20 +632,27 @@ class _MutualDisposalPackagePageState extends State<MutualDisposalPackagePage> {
 
   /// 互检合格提报（必须采集图片校验在按钮处已拦截）
   Future<void> _submitQualified() async {
+    if (_gateMessage.isNotEmpty) {
+      SmartDialog.showToast(_gateMessage);
+      return;
+    }
     try {
       SmartDialog.showLoading();
-      Map<String, dynamic> queryParameters = {
+      // 人员与时间均由服务端取当前登录人/服务端时间，客户端不再上送
+      final result = await ProductApi().wholePackageMutualInspection({
         'code': widget.code,
-        'mutualInspectionName': Global.profile.permissions?.user.nickName,
-        'mutualInspectionId': Global.profile.permissions?.user.userId,
-        'mutualInspectionTime': DateTime.now().toString(),
-      };
-      await ProductApi().wholePackageMutualInspection(queryParameters);
+      });
+      if (!mounted) return;
+      if (!result.ok) {
+        SmartDialog.dismiss();
+        SmartDialog.showToast(result.toastText);
+        return;
+      }
       await upLoadFileList();
       SmartDialog.dismiss();
       SmartDialog.show(clickMaskDismiss: false, builder: (con) {
         return Container(
-          height: 150,
+          height: 170,
           width: 200,
           decoration: BoxDecoration(
             color: Colors.white,
@@ -588,6 +667,11 @@ class _MutualDisposalPackagePageState extends State<MutualDisposalPackagePage> {
                 '互检提报成功',
                 style: TextStyle(fontSize: 18),
               ),
+              if (_autoCompleteSpecial)
+                const Text(
+                  '专检已自动完成',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
               ConstrainedBox(
                 constraints:
                     const BoxConstraints.expand(height: 30, width: 160),

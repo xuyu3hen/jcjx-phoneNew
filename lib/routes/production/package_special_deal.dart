@@ -1,5 +1,4 @@
 
-import 'package:intl/intl.dart';
 import 'package:wechat_assets_picker/wechat_assets_picker.dart';
 
 import '../../index.dart';
@@ -50,6 +49,9 @@ class _SpecialDisposalPackagePageState extends State<SpecialDisposalPackagePage>
       TextEditingController();
 
   bool _isLoading = true;
+
+  /// 处置页开工闸门：未领取/非本人领取/未开工时禁止提交
+  String _gateMessage = '';
 
   // final bool _isChecked = false;
 
@@ -118,6 +120,13 @@ class _SpecialDisposalPackagePageState extends State<SpecialDisposalPackagePage>
   @override
   void initState() {
     super.initState();
+    _gateMessage = _buildGateMessage();
+    if (_gateMessage.isNotEmpty) {
+      logger.i('[专检处置] 开工闸门拦截：$_gateMessage');
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) SmartDialog.showToast(_gateMessage);
+      });
+    }
     _loadJt28Data();
     // 初始化筛选列表为空
     _filteredFaultPartList = [];
@@ -126,6 +135,23 @@ class _SpecialDisposalPackagePageState extends State<SpecialDisposalPackagePage>
       _filterParts(_searchController.text);
     });
     logger.i(Global.faultPartList.length);
+  }
+
+  /// 开工闸门：必须由本人领取且已开工
+  String _buildGateMessage() {
+    final info = widget.trainInfo;
+    final uid = (Global.profile.permissions?.user.userId ?? '').toString();
+    final claimedId = (info['specialInspectionId'] ?? '').toString().trim();
+    final startTime =
+        (info['specialInspectionStartTime'] ?? '').toString().trim();
+    final hasStart = startTime.isNotEmpty && startTime != 'null';
+    if (uid.isEmpty) return '未获取到当前登录人，无法提交专检';
+    if (claimedId.isEmpty || claimedId == 'null') {
+      return '请先在专检列表领取任务后再检查';
+    }
+    if (claimedId != uid) return '该专检任务已被他人领取，无法提交';
+    if (!hasStart) return '请先在专检列表开工后再检查';
+    return '';
   }
 
   void _loadJt28Data() async {
@@ -480,11 +506,21 @@ class _SpecialDisposalPackagePageState extends State<SpecialDisposalPackagePage>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (_gateMessage.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                  _gateMessage,
+                  style:
+                      const TextStyle(fontSize: 12, color: Color(0xFFEF4444)),
+                ),
+              ),
             SizedBox(
               width: double.infinity,
               height: 48,
               child: ElevatedButton(
-                onPressed: hasImage ? _submitQualified : null,
+                onPressed:
+                    hasImage && _gateMessage.isEmpty ? _submitQualified : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.blue,
                   foregroundColor: Colors.white,
@@ -516,33 +552,19 @@ class _SpecialDisposalPackagePageState extends State<SpecialDisposalPackagePage>
 
   /// 专检合格提报（必须采集图片校验在按钮处已拦截）
   Future<void> _submitQualified() async {
+    if (_gateMessage.isNotEmpty) {
+      SmartDialog.showToast(_gateMessage);
+      return;
+    }
     try {
       SmartDialog.showLoading();
-      Map<String, dynamic> queryParameters = {
-        'code': widget.code,
-        'specialInspectionName': Global.profile.permissions?.user.nickName,
-        'specialInspectionId': Global.profile.permissions?.user.userId,
-        // 后端需要 yyyy-MM-dd HH:mm:ss 格式，不能用 DateTime.toString()
-        'specialInspectionTime':
-            DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now()),
-      };
-
-      logger.i(
-          '[专检合格] POST /tasks/taskCertainPackage/wholePackageSpecialInspection');
-      logger.i('[专检合格] 请求参数=$queryParameters');
+      // 人员与时间均由服务端取当前登录人/服务端时间，客户端不再上送
       final result =
-          await ProductApi().wholePackageSpecialInspection(queryParameters);
-      logger.i('[专检合格] 响应=$result');
-      // 接口失败时接口层已提示，直接结束，避免误报"提报成功"
-      if (result == null) {
+          await ProductApi().wholePackageSpecialInspection({'code': widget.code});
+      if (!mounted) return;
+      if (!result.ok) {
         SmartDialog.dismiss();
-        return;
-      }
-      final resultCode = result is Map ? result['code'] : null;
-      if (resultCode != null && resultCode.toString() != '200') {
-        SmartDialog.dismiss();
-        showToast(
-            '专检提报失败：${result['message'] ?? result['msg'] ?? resultCode}');
+        SmartDialog.showToast(result.toastText);
         return;
       }
       await upLoadFileList();

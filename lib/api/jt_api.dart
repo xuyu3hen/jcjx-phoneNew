@@ -345,7 +345,8 @@ class JtApi extends AppApi{
   }) async {
     var r = await AppApi.dio.post(
       '/tasks/taskInstructPackage/selectPersonalPackage',
-      data: queryParameters
+      data: queryParameters,
+      options: Options(contentType: Headers.jsonContentType),
     );
     log('selectPersonalPackage${r.data}');
     return r.data;
@@ -357,7 +358,8 @@ class JtApi extends AppApi{
   }) async {
     var r = await AppApi.dio.post(
       '/tasks/taskInstructPackage/cancelPersonalPackage',
-      data: queryParameters
+      data: queryParameters,
+      options: Options(contentType: Headers.jsonContentType),
     );
     log('cancelPersonalPackage${r.data}');
     return r.data;

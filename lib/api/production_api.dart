@@ -152,6 +152,136 @@ class ProductApi extends AppApi {
     }
   }
 
+  // 统一动作接口请求：解析两层包装，返回 BizResult；接口层不弹 toast，
+  // 由页面统一按 result.toastText 提示，避免重复弹窗。
+  Future<BizResult> _postBizAction(
+    String path,
+    dynamic body, {
+    required String tag,
+    Dio? client,
+  }) async {
+    final dio = client ?? AppApi.dio;
+    final sw = Stopwatch()..start();
+    try {
+      logger.i('[$tag][REQ] baseUrl=${dio.options.baseUrl} path=$path '
+          'body=${_jsonText(body)}');
+      // 显式指定 JSON content-type：List<String> 无法被 Dio 推断出默认类型，
+      // 否则会抛 "List<String> cannot be used to imply a default content-type"
+      final r = await dio.post(
+        path,
+        data: body,
+        options: Options(contentType: Headers.jsonContentType),
+      );
+      sw.stop();
+      logger.i(
+          '[$tag][RESP] ${sw.elapsedMilliseconds}ms status=${r.statusCode}');
+      _logLargeTagged('[$tag][RAW]', r.data);
+      final result = BizResult.fromResponse(r.data, statusCode: r.statusCode);
+      logger.i('[$tag][PARSED] ok=${result.ok} code=${result.code} '
+          'message=${result.message} data=${_jsonText(result.data)}');
+      return result;
+    } on DioException catch (e) {
+      sw.stop();
+      final statusCode = e.response?.statusCode;
+      final responseBody = e.response?.data;
+      logger.e('[$tag][ERROR] type=${e.type} status=$statusCode '
+          'method=${e.requestOptions.method} uri=${e.requestOptions.uri} '
+          'requestBody=${_jsonText(e.requestOptions.data)} '
+          'error=${e.message}');
+      _logLargeTagged('[$tag][ERROR_RAW]', responseBody);
+      _handleException(e, silent: true);
+
+      // 优先透出后端响应里的真实原因（兼容 Map 与 JSON 字符串）
+      final parsed = _tryParseBizBody(responseBody, statusCode);
+      if (parsed != null) {
+        // 失败原因优先取 data.data（后端 StateResult 把具体原因放在这里）
+        final dataText =
+            parsed.data is String ? parsed.data.trim() : '';
+        final reason = (dataText.isNotEmpty && dataText != 'null')
+            ? dataText
+            : (parsed.message.isNotEmpty ? parsed.message : parsed.code);
+        if (reason.isNotEmpty && reason != 'null') {
+          return BizResult(
+            ok: false,
+            code: parsed.code,
+            message: statusCode != null && statusCode >= 400
+                ? '请求失败（HTTP $statusCode）：$reason'
+                : reason,
+            data: parsed.data,
+            statusCode: statusCode,
+            raw: responseBody,
+          );
+        }
+      }
+
+      // 非 JSON 文本也原样带出，避免只剩“网络异常”
+      if (responseBody is String && responseBody.trim().isNotEmpty) {
+        final text = responseBody.trim();
+        final brief =
+            text.length > 200 ? '${text.substring(0, 200)}...' : text;
+        return BizResult.failure(
+          statusCode != null ? '请求失败（HTTP $statusCode）：$brief' : brief,
+          statusCode: statusCode,
+          raw: responseBody,
+        );
+      }
+
+      // 无响应体时按 Dio 异常类型给出可执行提示
+      String message;
+      switch (e.type) {
+        case DioExceptionType.connectionTimeout:
+        case DioExceptionType.sendTimeout:
+        case DioExceptionType.receiveTimeout:
+          message = '请求超时，请检查网络后重试';
+          break;
+        case DioExceptionType.connectionError:
+          message = '连接服务器失败，请检查网络或服务器地址';
+          break;
+        case DioExceptionType.badCertificate:
+          message = '服务器证书校验失败，请联系管理员';
+          break;
+        case DioExceptionType.badResponse:
+          message = statusCode != null
+              ? '服务器返回异常（HTTP $statusCode）'
+              : '服务器返回异常，请稍后重试';
+          break;
+        case DioExceptionType.cancel:
+          message = '请求已取消';
+          break;
+        case DioExceptionType.unknown:
+        default:
+          final detail = (e.message ?? '').trim();
+          message = detail.isNotEmpty
+              ? '请求失败：$detail'
+              : '网络请求失败，请检查网络后重试';
+      }
+      return BizResult.failure(message,
+          statusCode: statusCode, raw: responseBody);
+    } catch (e, stackTrace) {
+      sw.stop();
+      _handleException(e, stackTrace: stackTrace, silent: true);
+      return BizResult.failure('操作失败：$e');
+    }
+  }
+
+  /// 兼容 Map / JSON 字符串的响应体解析
+  BizResult? _tryParseBizBody(dynamic body, int? statusCode) {
+    dynamic decoded = body;
+    if (body is String) {
+      final text = body.trim();
+      if (text.isEmpty) return null;
+      try {
+        decoded = jsonDecode(text);
+      } catch (_) {
+        return null;
+      }
+    }
+    if (decoded is Map) {
+      return BizResult.fromResponse(decoded, statusCode: statusCode);
+    }
+    return null;
+  }
+
   // 入段列车查询
   Future<TrainEntryList> getTrainEntry({
     Map<String, dynamic>? queryParametrs, // 分页参数
@@ -173,15 +303,24 @@ class ProductApi extends AppApi {
   Future<dynamic> getNeedToMutualInspectionCertainPackageList(
     Map<String, dynamic>? queryParametrs,
   ) async {
+    const path =
+        '/tasks/taskCertainPackage/getNeedToMutualInspectionCertainPackageList';
+    final sw = Stopwatch()..start();
     try {
-      var r = await AppApi.dio.get(
-        '/tasks/taskCertainPackage/getNeedToMutualInspectionCertainPackageList',
-        queryParameters: queryParametrs,
-      );
-      logger.i(((r.data)['data'])['data']);
-      return ((r.data)['data'])['data'];
-    } catch (e) {
-      _handleException(e);
+      logger.i('[待互检列表][REQ] baseUrl=${AppApi.dio.options.baseUrl} '
+          'path=$path params=${_jsonText(queryParametrs)}');
+      var r = await AppApi.dio.get(path, queryParameters: queryParametrs);
+      sw.stop();
+      logger.i('[待互检列表][RESP] ${sw.elapsedMilliseconds}ms '
+          'status=${r.statusCode}');
+      _logLargeTagged('[待互检列表][RAW]', r.data);
+      final list = _extractListPayload(r.data);
+      final result = list is List ? list : const [];
+      logger.i('[待互检列表][PARSED] count=${result.length}');
+      return result;
+    } catch (e, stackTrace) {
+      sw.stop();
+      _handleException(e, stackTrace: stackTrace);
       return [];
     }
   }
@@ -531,6 +670,7 @@ class ProductApi extends AppApi {
       final r = await AppApi.dio.post(
         '/dispatch/changeMainNodeShunting/disableAutomaticShunting',
         data: codes,
+        options: Options(contentType: Headers.jsonContentType),
       );
       logger.i(r.data);
       return r.data;
@@ -799,54 +939,49 @@ class ProductApi extends AppApi {
   }
 
   // /tasks/taskCertainPackage/wholePackageMutualInspection
-  Future<dynamic> wholePackageMutualInspection(
+  Future<BizResult> wholePackageMutualInspection(
     Map<String, dynamic>? queryParametrs,
-  ) async {
-    try {
-      var r = await AppApi.dio.post(
-        '/tasks/taskCertainPackage/wholePackageMutualInspection',
-        data: queryParametrs,
-      );
-      logger.i((r.data)['data']);
-      return (r.data)['data'];
-    } catch (e) {
-      _handleException(e);
-      return [];
-    }
+  ) {
+    return _postBizAction(
+      '/tasks/taskCertainPackage/wholePackageMutualInspection',
+      queryParametrs,
+      tag: '互检完成',
+    );
   }
 
   // /tasks/taskCertainPackage/wholePackageSpecialInspection
-  Future<dynamic> wholePackageSpecialInspection(
+  Future<BizResult> wholePackageSpecialInspection(
     Map<String, dynamic>? queryParametrs,
-  ) async {
-    try {
-      _logLargeTagged('[专检合格][请求参数]', queryParametrs);
-      var r = await AppApi.dio.post(
-        '/tasks/taskCertainPackage/wholePackageSpecialInspection',
-        data: queryParametrs,
-      );
-      _logLargeTagged('[专检合格][响应]', r.data);
-      // 返回完整响应体，供页面判断业务 code 是否成功
-      return r.data;
-    } catch (e) {
-      _handleException(e);
-      return null;
-    }
+  ) {
+    return _postBizAction(
+      '/tasks/taskCertainPackage/wholePackageSpecialInspection',
+      queryParametrs,
+      tag: '专检完成',
+    );
   }
 
   //  /task/taskCertainPackage/getNeedToSpecialInspectionCertainPackageList
   Future<dynamic> getNeedToSpecialInspectionCertainPackageList(
     Map<String, dynamic>? queryParametrs,
   ) async {
+    const path =
+        '/tasks/taskCertainPackage/getNeedToSpecialInspectionCertainPackageList';
+    final sw = Stopwatch()..start();
     try {
-      var r = await AppApi.dio.get(
-        '/tasks/taskCertainPackage/getNeedToSpecialInspectionCertainPackageList',
-        queryParameters: queryParametrs,
-      );
-      logger.i(((r.data)['data'])['data']);
-      return ((r.data)['data'])['data'];
-    } catch (e) {
-      _handleException(e);
+      logger.i('[待专检列表][REQ] baseUrl=${AppApi.dio.options.baseUrl} '
+          'path=$path params=${_jsonText(queryParametrs)}');
+      var r = await AppApi.dio.get(path, queryParameters: queryParametrs);
+      sw.stop();
+      logger.i('[待专检列表][RESP] ${sw.elapsedMilliseconds}ms '
+          'status=${r.statusCode}');
+      _logLargeTagged('[待专检列表][RAW]', r.data);
+      final list = _extractListPayload(r.data);
+      final result = list is List ? list : const [];
+      logger.i('[待专检列表][PARSED] count=${result.length}');
+      return result;
+    } catch (e, stackTrace) {
+      sw.stop();
+      _handleException(e, stackTrace: stackTrace);
       return [];
     }
   }
@@ -1656,53 +1791,35 @@ class ProductApi extends AppApi {
   }
 
   // 成为主修
-  Future<void> beMainRepair(
+  Future<BizResult> beMainRepair(
     List<String> queryParametrs,
-  ) async {
-    try {
-      var r = await AppApi.dio2.post(
-        '/tasks/taskInstructPackage/selectPersonalPackage',
-        data: queryParametrs,
-      );
-      logger.i(r.data['data']);
-      // if(r.data["data"]["code"] == "S_F_5003"){
-      // return RepairResponse.fromJson(r.data["data"]);
-      // }else{
-      //   return FaultResponse.fromJson(r.data["data"]);
-      // }
-    } catch (e) {
-      _handleException(e);
-    }
+  ) {
+    return _postBizAction(
+      '/tasks/taskInstructPackage/selectPersonalPackage',
+      queryParametrs,
+      tag: '领取主修',
+      client: AppApi.dio2,
+    );
   }
 
   // 取消主修
-  Future<void> cancelMainRepair(List<String> queryParametrs) async {
-    try {
-      var r = await AppApi.dio2.post(
-        '/tasks/taskInstructPackage/cancelPersonalPackage',
-        data: queryParametrs,
-      );
-      logger.i(r.data['data']);
-
-      // return RepairResponse.fromJson(r.data["data"]);
-    } catch (e) {
-      _handleException(e);
-    }
+  Future<BizResult> cancelMainRepair(List<String> queryParametrs) {
+    return _postBizAction(
+      '/tasks/taskInstructPackage/cancelPersonalPackage',
+      queryParametrs,
+      tag: '取消主修',
+      client: AppApi.dio2,
+    );
   }
 
   // 成为辅修
-  Future<void> beAssistantRepair(List<String> queryParametrs) async {
-    try {
-      var r = await AppApi.dio2.post(
-        '/tasks/taskInstructPackage/selectAssistantPackage',
-        data: queryParametrs,
-      );
-      logger.i(r.data['data']);
-
-      // return RepairResponse.fromJson(r.data["data"]);
-    } catch (e) {
-      _handleException(e);
-    }
+  Future<BizResult> beAssistantRepair(List<String> queryParametrs) {
+    return _postBizAction(
+      '/tasks/taskInstructPackage/selectAssistantPackage',
+      queryParametrs,
+      tag: '领取辅修',
+      client: AppApi.dio2,
+    );
   }
 
   //查询机车预派工机车
@@ -1730,18 +1847,13 @@ class ProductApi extends AppApi {
   }
 
   // 取消辅修
-  Future<void> cancelAssistantRepair(List<String> queryParametrs) async {
-    try {
-      var r = await AppApi.dio2.post(
-        '/tasks/taskInstructPackage/cancelAssistantPackage',
-        data: queryParametrs,
-      );
-      logger.i(r.data['data']);
-
-      // return RepairResponse.fromJson(r.data["data"]);
-    } catch (e) {
-      _handleException(e);
-    }
+  Future<BizResult> cancelAssistantRepair(List<String> queryParametrs) {
+    return _postBizAction(
+      '/tasks/taskInstructPackage/cancelAssistantPackage',
+      queryParametrs,
+      tag: '取消辅修',
+      client: AppApi.dio2,
+    );
   }
 
   // /subparts/repairProc/selectAll
@@ -1764,6 +1876,7 @@ class ProductApi extends AppApi {
     var r = await AppApi.dio2.post(
       '/dispatch/trainEntry/getTrainEntryByRepairMainNodeCodeList',
       data: codeList,
+      options: Options(contentType: Headers.jsonContentType),
     );
 
     //将Map<String, dynamic>转换为Map<String, List<dynamic>>
@@ -1781,6 +1894,7 @@ class ProductApi extends AppApi {
     var r = await AppApi.dio2.post(
       '/dispatch/trainEntry/getRepairingTrainStatus',
       data: codeList,
+      options: Options(contentType: Headers.jsonContentType),
     );
     logger.i(r.data['data']);
     return r.data['data'];
@@ -2954,37 +3068,74 @@ class ProductApi extends AppApi {
   }
 
   //开工
-  void startWork(
+  Future<BizResult> startWork(
     List<Map<String, dynamic>>? queryParametrs,
-  ) async {
-    try {
-      var r = await AppApi.dio.post(
-        '/tasks/taskInstructPackage/startWork',
-        data: queryParametrs,
-      );
-      logger.i(r.data['data']);
-    } catch (e) {
-      _handleException(e);
-    }
+  ) {
+    return _postBizAction(
+      '/tasks/taskInstructPackage/startWork',
+      queryParametrs,
+      tag: '作业包开工',
+    );
   }
 
-  Future<bool> startCertainPackageWork(
+  Future<BizResult> startCertainPackageWork(
     Map<String, dynamic>? queryParametrs,
-  ) async {
-    try {
-      var r = await AppApi.dio.post(
-        '/tasks/taskCertainPackage/certainPackageStartWork',
-        data: queryParametrs,
-      );
-      logger.i('[开工] 返回=${jsonEncode(r.data)}');
-      final body = r.data;
-      final inner = body is Map && body['data'] is Map ? body['data'] : body;
-      final code = inner is Map ? (inner['code']?.toString() ?? '') : '';
-      return code.isEmpty || !code.startsWith('E_');
-    } catch (e) {
-      _handleException(e);
-      return false;
-    }
+  ) {
+    return _postBizAction(
+      '/tasks/taskCertainPackage/certainPackageStartWork',
+      queryParametrs,
+      tag: '作业项开工',
+    );
+  }
+
+  // ===== 专互检：领取 / 取消领取 / 开工（入参为作业项 code 数组） =====
+
+  Future<BizResult> claimMutualInspection(List<String> codes) {
+    return _postBizAction(
+      '/tasks/taskCertainPackage/claimMutualInspection',
+      codes,
+      tag: '互检领取',
+    );
+  }
+
+  Future<BizResult> claimSpecialInspection(List<String> codes) {
+    return _postBizAction(
+      '/tasks/taskCertainPackage/claimSpecialInspection',
+      codes,
+      tag: '专检领取',
+    );
+  }
+
+  Future<BizResult> cancelMutualInspectionClaim(List<String> codes) {
+    return _postBizAction(
+      '/tasks/taskCertainPackage/cancelMutualInspectionClaim',
+      codes,
+      tag: '互检取消领取',
+    );
+  }
+
+  Future<BizResult> cancelSpecialInspectionClaim(List<String> codes) {
+    return _postBizAction(
+      '/tasks/taskCertainPackage/cancelSpecialInspectionClaim',
+      codes,
+      tag: '专检取消领取',
+    );
+  }
+
+  Future<BizResult> mutualInspectionStartWork(List<String> codes) {
+    return _postBizAction(
+      '/tasks/taskCertainPackage/mutualInspectionStartWork',
+      codes,
+      tag: '互检开工',
+    );
+  }
+
+  Future<BizResult> specialInspectionStartWork(List<String> codes) {
+    return _postBizAction(
+      '/tasks/taskCertainPackage/specialInspectionStartWork',
+      codes,
+      tag: '专检开工',
+    );
   }
 
   // 查看故障视频及图片 /fileserver/jt28File/getByGroupId

@@ -2314,14 +2314,17 @@ class _PackageDetailPageState extends State<_PackageDetailPage> {
       return '';
     }
 
-    // 自检：执行人 executorName + 完成时间 completeTime（与检修作业页字段一致）
+    // 自检：执行人 executorName + 开工/完成时间（与检修作业页字段一致）
     final selfPerson = pick(['executorName', 'selfInspectionName', 'executeUserName', 'executeUser']);
+    final selfStartTime = pick(['startTime']);
     final selfCheckTime = pick(['completeTime', 'selfInspectionDate', 'selfCheckTime', 'selfInspectionTime']);
-    // 互检：互检人 mutualInspectionName + 互检时间
+    // 互检：互检人 + 开工/完成时间
     final mutualPerson = pick(['mutualInspectionName', 'mutualCheckName']);
+    final mutualStartTime = pick(['mutualInspectionStartTime']);
     final mutualCheckTime = pick(['mutualInspectionDate', 'mutualInspectionTime', 'mutualCheckTime']);
-    // 专检：专检人 specialInspectionName + 专检时间
+    // 专检：专检人 + 开工/完成时间
     final specialPerson = pick(['specialInspectionName', 'specialCheckName']);
+    final specialStartTime = pick(['specialInspectionStartTime']);
     final specialCheckTime = pick(['specialInspectionDate', 'specialInspectionTime', 'specialCheckTime']);
 
     // 状态以后端 complete 为准：0未开工/1旧版已完成/2待互检/3待专检/4已完成/5已放行/6已开工
@@ -2414,9 +2417,9 @@ class _PackageDetailPageState extends State<_PackageDetailPage> {
           ]),
           // 自检/互检/专检：人员 + 时间（都为空显示 —）
           const SizedBox(height: 4),
-          _checkLine('自检', selfPerson, selfCheckTime),
-          _checkLine('互检', mutualPerson, mutualCheckTime),
-          _checkLine('专检', specialPerson, specialCheckTime),
+          _checkLine('自检', selfPerson, selfCheckTime, startTime: selfStartTime),
+          _checkLine('互检', mutualPerson, mutualCheckTime, startTime: mutualStartTime),
+          _checkLine('专检', specialPerson, specialCheckTime, startTime: specialStartTime),
           ..._buildStageMediaRows(m),
         ])),
       ]),
@@ -2431,11 +2434,16 @@ class _PackageDetailPageState extends State<_PackageDetailPage> {
     );
   }
 
-  /// 自检/互检/专检一行：人员 + 时间，都为空显示 —
-  Widget _checkLine(String label, String person, String time) {
-    final hasValue = person.isNotEmpty || time.isNotEmpty;
+  /// 自检/互检/专检一行：人员 + 开工/完成时间，都为空显示 —
+  Widget _checkLine(String label, String person, String completeTime,
+      {String startTime = ''}) {
+    final timeParts = <String>[
+      if (startTime.isNotEmpty) '开工 $startTime',
+      if (completeTime.isNotEmpty) '完成 $completeTime',
+    ];
+    final hasValue = person.isNotEmpty || timeParts.isNotEmpty;
     final text = hasValue
-        ? [if (person.isNotEmpty) person, if (time.isNotEmpty) time].join('  ')
+        ? [if (person.isNotEmpty) person, ...timeParts].join('  ')
         : '—';
     return Padding(
       padding: const EdgeInsets.only(top: 2),
