@@ -109,6 +109,12 @@ android {
     }
 
     buildTypes {
+        // 调试构建使用独立的 applicationId（追加 .debug 后缀），与同环境 release 包共存。
+        // 原因：IDE 直接运行 env_release 时产出的是 debug 签名包，若与 release 包同包名，
+        // 测试手机上 release 包会被 debug 包占用导致无法覆盖安装/应用内更新失败。
+        debug {
+            applicationIdSuffix ".debug"
+        }
         release {
             // 使用团队共享的 release 签名证书（不要改回 debug，否则换电脑打包签名就变了）
             // 注意：minify/shrink 由 Flutter 插件统一设置（minifyEnabled=true、shrinkResources=true），
