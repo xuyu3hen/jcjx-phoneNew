@@ -1,4 +1,6 @@
 import 'dart:developer';
+import 'dart:isolate';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:jcjx_phone/models/prework/repair_sys.dart';
@@ -2522,16 +2524,33 @@ class ProductApi extends AppApi {
   }
 
   // 获取个人作业包
+  // 该接口会返回每个作业包内嵌的作業项/作业内容/数据项，响应体可能达到数 MB。
+  // 这里改为先取原始文本，再放到后台 isolate 里 jsonDecode，避免大 JSON 解析卡住 UI 线程；
+  // 同时打印耗时与响应字节数，便于现场定位是网络慢还是解析慢。
   Future<dynamic> getPersonalWorkPackage(
       {Map<String, dynamic>? queryParametrs}) async {
     try {
-      var r = await AppApi.dio.get(
+      final sw = Stopwatch()..start();
+      final r = await AppApi.dio.get(
         '/tasks/taskInstructPackage/getIndividualTaskPackage',
         queryParameters: queryParametrs,
+        options: Options(responseType: ResponseType.plain),
       );
-      final dynamic body = r.data is Map ? r.data['data'] : null;
+      final raw = r.data;
+      final networkMs = sw.elapsedMilliseconds;
+      dynamic decoded = raw;
+      if (raw is String) {
+        // 小响应直接解析，大响应（>64KB）交给后台 isolate，避免阻塞首帧
+        decoded = raw.length > 64 * 1024
+            ? await Isolate.run<dynamic>(() => jsonDecode(raw))
+            : jsonDecode(raw);
+      }
+      final dynamic body = decoded is Map ? decoded['data'] : null;
       final dynamic list = body is Map ? body['data'] : body;
-      logger.i(list);
+      sw.stop();
+      logger.i('[个人作业包] 网络=${networkMs}ms 总耗时=${sw.elapsedMilliseconds}ms '
+          '字节=${raw is String ? raw.length : -1} '
+          '条数=${list is List ? list.length : 0}');
       return list is List ? list : <dynamic>[];
     } catch (e) {
       _handleException(e);

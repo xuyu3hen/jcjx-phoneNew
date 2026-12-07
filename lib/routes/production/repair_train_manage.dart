@@ -2161,8 +2161,6 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
               const SizedBox(width: 12),
 
               // 主修人和辅修人信息
-              // ... existing code ...
-              // 主修人和辅修人信息
               Expanded(
                 flex: 2,
                 child: Column(
@@ -2173,10 +2171,9 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                       style: const TextStyle(fontSize: 14),
                       softWrap: true,
                     ),
-                    Text(
-                      "主修人列表：${task['repairPersonnelNameList'] ?? '未指定'}",
-                      style: const TextStyle(fontSize: 14),
-                      softWrap: true,
+                    _PersonnelListLine(
+                      label: "主修人列表",
+                      names: task['repairPersonnelNameList'],
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -2184,10 +2181,9 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                       style: const TextStyle(fontSize: 14),
                       softWrap: true,
                     ),
-                    Text(
-                      "辅修人列表：${task['assistantNameList'] ?? '未指定'}",
-                      style: const TextStyle(fontSize: 14),
-                      softWrap: true,
+                    _PersonnelListLine(
+                      label: "辅修人列表",
+                      names: task['assistantNameList'],
                     ),
                   ],
                 ),
@@ -2195,19 +2191,18 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
 // ... existing code ...
               const SizedBox(width: 12),
 
-              // 作业人员查询按钮
+              // 派工按钮
               ElevatedButton(
                 onPressed: () async {
-                  // 作业人员查询按钮点击事件
-                  // _onWorkerQueryPressed(task);
                   final result = await Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) =>
-                          RollCallPage(packageCode: task['code']),
+                      builder: (context) => RollCallPage(
+                        packageCode: task['code'],
+                        task: task,
+                      ),
                     ),
                   );
-                  // 如果从派工页面返回了true，则刷新当前页面
                   if (result == true) {
                     getPackageManage(); // 重新获取数据
                   }
@@ -2215,16 +2210,86 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.blue,
                   foregroundColor: Colors.white,
-                  minimumSize: const Size(60, 40),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(64, 36),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(4),
+                  ),
                 ),
-                child: const Text('作业\n人员\n查询', textAlign: TextAlign.center),
+                child: const Text('派工'),
               ),
 
               const SizedBox(width: 12),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 人员列表行：默认一行省略，点击展开/收起完整列表
+class _PersonnelListLine extends StatefulWidget {
+  final String label;
+  final String? names;
+  const _PersonnelListLine({required this.label, this.names});
+
+  @override
+  State<_PersonnelListLine> createState() => _PersonnelListLineState();
+}
+
+class _PersonnelListLineState extends State<_PersonnelListLine> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final raw = (widget.names ?? '').trim();
+    final isEmpty = raw.isEmpty || raw == '未指定';
+
+    if (isEmpty) {
+      return Text('${widget.label}：未指定',
+          style: const TextStyle(fontSize: 14));
+    }
+
+    final parts = raw
+        .split(RegExp(r'[,，、\s]+'))
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final count = parts.length;
+    final collapsedText = count > 0
+        ? '${widget.label}：${parts.first} 等 $count 人'
+        : '${widget.label}：$raw';
+
+    return InkWell(
+      onTap: () => setState(() => _expanded = !_expanded),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: AnimatedCrossFade(
+              firstChild: Text(
+                collapsedText,
+                style: const TextStyle(fontSize: 14, color: Colors.black87),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              secondChild: Text(
+                '${widget.label}：$raw',
+                style: const TextStyle(fontSize: 14, color: Colors.black87),
+              ),
+              crossFadeState: _expanded
+                  ? CrossFadeState.showSecond
+                  : CrossFadeState.showFirst,
+              duration: const Duration(milliseconds: 200),
+            ),
+          ),
+          Icon(
+            _expanded
+                ? Icons.keyboard_arrow_up
+                : Icons.keyboard_arrow_down,
+            size: 18,
+            color: Colors.blueGrey,
+          ),
+        ],
       ),
     );
   }
@@ -2253,8 +2318,9 @@ class InspectionItem {
 
 class RollCallPage extends StatefulWidget {
   final String packageCode;
+  final Map<String, dynamic>? task; // 作业包完整信息，用于回显已派主修/辅修
   final Function()? onRefresh;
-  const RollCallPage({super.key, required this.packageCode, this.onRefresh});
+  const RollCallPage({super.key, required this.packageCode, this.task, this.onRefresh});
 
   @override
   State<RollCallPage> createState() => _RollCallPageState();
@@ -2270,15 +2336,15 @@ class _RollCallPageState extends State<RollCallPage> {
   // 当前选中的成员（默认选第一个）
   late Member _selectedMember;
 
-  // 机型选项（模拟下拉）
-  // final List<String> _modelOptions = ['HXD3CA', 'HXD3C', 'HXD1D'];
-  // final String _selectedModel = 'HXD3CA';
-
   // 检修项列表（模拟状态）
   final List<InspectionItem> _inspectionItems = [
     InspectionItem('主修', false),
     InspectionItem('辅修', false),
   ];
+
+  // 当前已派主修/辅修（用于顶部回显）
+  String? _currentExecutorName;
+  String? _currentAssistantName;
 
   // 添加搜索控制器和过滤后的成员列表
   final TextEditingController _searchController = TextEditingController();
@@ -2346,6 +2412,10 @@ class _RollCallPageState extends State<RollCallPage> {
     super.initState();
     // 初始化团队数据
     _team = Team(deptName ?? '默认班组', []);
+    // 从父页面传入的 task 回显当前已派主修/辅修
+    final t = widget.task;
+    _currentExecutorName = t?['executorName']?.toString();
+    _currentAssistantName = t?['assistantName']?.toString();
     // 监听搜索框输入
     _searchController.addListener(() {
       _filterMembers(_searchController.text);
@@ -2381,23 +2451,33 @@ class _RollCallPageState extends State<RollCallPage> {
       var response = await ProductApi()
           .updateTaskInstructPackageRepairInfo(queryParametrs: params);
 
-      if (response is List) {
-        // 将List<dynamic>转换为List<Map<String, dynamic>>
-      }
-      if (response['code'] == 200) {
-        SmartDialog.dismiss();
+      SmartDialog.dismiss();
+      if (response is Map &&
+          (response['code'] == 200 ||
+              response['data'] is Map &&
+                  ((response['data'] as Map)['code'] ?? '')
+                      .toString()
+                      .startsWith('S_'))) {
+        // 保存成功 → 更新本地回显
+        setState(() {
+          if (_inspectionItems[0].isChecked) {
+            _currentExecutorName = _selectedMember.name;
+          }
+          if (_inspectionItems[1].isChecked) {
+            _currentAssistantName = _selectedMember.name;
+          }
+        });
         SmartDialog.showToast('人员确定成功');
         if (mounted) {
           Navigator.pop(context, true);
         }
         return;
       }
-      SmartDialog.dismiss();
-      SmartDialog.showToast('人员确定失败');
+      SmartDialog.showToast(
+          '人员确定失败：${response is Map ? response['message'] ?? '未知' : '未知'}');
     } catch (e) {
       SmartDialog.dismiss();
-      // 错误处理
-      print('获取用户列表失败: $e');
+      logger.e('派工失败: $e');
       SmartDialog.showToast('人员确定失败');
     }
   }
@@ -2507,6 +2587,39 @@ class _RollCallPageState extends State<RollCallPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // 当前已派信息（回显）
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.blue.shade200),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '当前已派',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Colors.blueGrey,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '主修：${_currentExecutorName?.isNotEmpty == true ? _currentExecutorName : '未指定'}',
+                          style: const TextStyle(fontSize: 15),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '辅修：${_currentAssistantName?.isNotEmpty == true ? _currentAssistantName : '未指定'}',
+                          style: const TextStyle(fontSize: 15),
+                        ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 24),
                   // 检修项列表
                   Column(

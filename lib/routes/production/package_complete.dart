@@ -30,7 +30,9 @@ class _PackagePartInfoState extends State<PackagePartInfo> {
   @override
   void initState() {
     super.initState();
-    print(widget.taskInstructContentList);
+    // 不要 print 整个项点列表：内容可能很大，字符串化会拖慢分包页打开
+    AppLogger.logger.i(
+        '[分包] 打开父包=${widget.parentPackage?['code']} 项点=${widget.taskInstructContentList.length}');
   }
 
   @override
@@ -105,11 +107,20 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
   @override
   void initState() {
     super.initState();
+    // 进过分包页即视为已进入作业流程：父作业包不再允许取消领活
+    final parentCode = (widget.parentPackage?['code'] ?? '').toString();
+    if (parentCode.isNotEmpty) {
+      Global.packageClaimLockedCodes.add(parentCode);
+    }
     packageListUse = widget.packageList;
     getCertainPackage();
   }
 
   Future<void> getCertainPackage() async {
+    if (widget.packageList.isEmpty) {
+      if (mounted) setState(() => _isLoading = false);
+      return;
+    }
     Map<String, dynamic> params = {
       'packageCode': widget.packageList[0]['packageCode'],
       'pageSize': 0,
@@ -145,7 +156,23 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
           logger.w('[分包] 未识别状态作业项=$unknown');
         }
       });
+      // 分包页每次拉到最新状态后，立即把进度回写给父作业包，
+      // 这样返回列表时不需要退出重进即可看到 completeCount/total 变化
+      _syncParentProgress();
     }
+  }
+
+  /// 把当前分包下的完成项数回写到父作业包（父页面与这里共享同一个 Map 引用）
+  void _syncParentProgress() {
+    final parent = widget.parentPackage;
+    if (parent == null || packageListUse.isEmpty) return;
+    final total = packageListUse.length;
+    final completed = packageListUse.where(_isCompleted).length;
+    parent['total'] = total;
+    parent['completeCount'] = completed;
+    parent['progress'] = total == 0 ? 0.0 : completed / total;
+    logger.i('[分包] 回写父包进度 completed=$completed/$total '
+        'package=${parent['code']}');
   }
 
   @override

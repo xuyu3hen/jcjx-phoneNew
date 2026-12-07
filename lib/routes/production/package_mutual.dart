@@ -268,7 +268,21 @@ class _JtShowPageState extends State<MutualPackageList> {
   }
 
   List<Map<String, dynamic>> mutualRepairList = [];
-  bool _busy = false;
+  // 按项点 code 记录正在处理的项点，避免整页按钮一起进入 loading
+  final Set<String> _busyCodes = <String>{};
+
+  bool _isCodeBusy(String code) => _busyCodes.contains(code);
+
+  void _setCodeBusy(String code, bool busy) {
+    if (!mounted) return;
+    setState(() {
+      if (busy) {
+        _busyCodes.add(code);
+      } else {
+        _busyCodes.remove(code);
+      }
+    });
+  }
 
   String _currentUserId() =>
       (Global.profile.permissions?.user.userId ?? '').toString();
@@ -339,11 +353,8 @@ class _JtShowPageState extends State<MutualPackageList> {
       SmartDialog.showToast('未获取到互检任务编码，请刷新列表后重试');
       return;
     }
-    if (_busy) {
-      SmartDialog.showToast('正在处理，请稍候');
-      return;
-    }
-    _busy = true;
+    if (_isCodeBusy(code)) return;
+    _setCodeBusy(code, true);
     try {
       logger.i('[互检领取][REQ] code=$code');
       final result = await ProductApi().claimMutualInspection([code]);
@@ -361,7 +372,7 @@ class _JtShowPageState extends State<MutualPackageList> {
       logger.e('[互检领取] 异常: $e\n$stackTrace');
       if (mounted) await _showClaimError('领取失败：$e');
     } finally {
-      _busy = false;
+      _setCodeBusy(code, false);
     }
   }
 
@@ -371,21 +382,25 @@ class _JtShowPageState extends State<MutualPackageList> {
       SmartDialog.showToast('未获取到互检任务编码，请刷新列表后重试');
       return;
     }
-    if (_busy) {
-      SmartDialog.showToast('正在处理，请稍候');
-      return;
-    }
-    _busy = true;
+    if (_isCodeBusy(code)) return;
+    _setCodeBusy(code, true);
     try {
       final result = await ProductApi().mutualInspectionStartWork([code]);
       if (!mounted) return;
+      if (!result.ok) {
+        SmartDialog.showToast(result.toastText);
+        return;
+      }
       SmartDialog.showToast(result.toastText);
-      await _reload();
+      // 开工成功即进入互检作业页，不再经过“去检查”中间步骤
+      item['mutualInspectionStartTime'] = DateTime.now().toString();
+      setState(() {});
+      await _openDeal(item);
     } catch (e, stackTrace) {
       logger.e('[互检开工] 异常: $e\n$stackTrace');
       if (mounted) SmartDialog.showToast('开工失败：$e');
     } finally {
-      _busy = false;
+      _setCodeBusy(code, false);
     }
   }
 
@@ -399,11 +414,8 @@ class _JtShowPageState extends State<MutualPackageList> {
       SmartDialog.showToast('未获取到互检任务编码，请刷新列表后重试');
       return;
     }
-    if (_busy) {
-      SmartDialog.showToast('正在处理，请稍候');
-      return;
-    }
-    _busy = true;
+    if (_isCodeBusy(code)) return;
+    _setCodeBusy(code, true);
     try {
       final result = await ProductApi().cancelMutualInspectionClaim([code]);
       if (!mounted) return;
@@ -413,7 +425,7 @@ class _JtShowPageState extends State<MutualPackageList> {
       logger.e('[互检取消领取] 异常: $e\n$stackTrace');
       if (mounted) SmartDialog.showToast('取消领取失败：$e');
     } finally {
-      _busy = false;
+      _setCodeBusy(code, false);
     }
   }
 
@@ -649,8 +661,10 @@ class _JtShowPageState extends State<MutualPackageList> {
     );
   }
 
-  /// 互检卡片操作区：领取 / 开工 + 取消领取 / 去检查 / 已被他人领取
+  /// 互检卡片操作区：领取 / 开工 + 取消领取 / 继续作业 / 已被他人领取
   Widget _buildMutualActions(Map<String, dynamic> item) {
+    final code = (item['code'] ?? '').toString();
+    final busy = _isCodeBusy(code);
     final claimedId = item['mutualInspectionId'];
     final hasClaim = claimedId != null &&
         claimedId.toString().trim().isNotEmpty &&
@@ -681,14 +695,23 @@ class _JtShowPageState extends State<MutualPackageList> {
         );
       }
       return ElevatedButton(
-        onPressed: _busy ? null : () => _claim(item),
+        onPressed: busy ? null : () => _claim(item),
         style: ElevatedButton.styleFrom(
           backgroundColor: const Color(0xFFE53935),
           foregroundColor: Colors.white,
           elevation: 0,
           visualDensity: VisualDensity.compact,
         ),
-        child: const Text('领取'),
+        child: busy
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : const Text('领取'),
       );
     }
     if (!started) {
@@ -696,22 +719,37 @@ class _JtShowPageState extends State<MutualPackageList> {
         mainAxisSize: MainAxisSize.min,
         children: [
           OutlinedButton(
-            onPressed: _busy ? null : () => _cancelClaim(item),
+            onPressed: busy ? null : () => _cancelClaim(item),
             style: OutlinedButton.styleFrom(
               visualDensity: VisualDensity.compact,
             ),
-            child: const Text('取消领取'),
+            child: busy
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('取消领取'),
           ),
           const SizedBox(width: 8),
           ElevatedButton(
-            onPressed: _busy ? null : () => _start(item),
+            onPressed: busy ? null : () => _start(item),
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.green,
               foregroundColor: Colors.white,
               elevation: 0,
               visualDensity: VisualDensity.compact,
             ),
-            child: const Text('开工'),
+            child: busy
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Text('开工'),
           ),
         ],
       );
@@ -724,7 +762,7 @@ class _JtShowPageState extends State<MutualPackageList> {
         elevation: 0,
         visualDensity: VisualDensity.compact,
       ),
-      child: const Text('去检查'),
+      child: const Text('继续作业'),
     );
   }
 

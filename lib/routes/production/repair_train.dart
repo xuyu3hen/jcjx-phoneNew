@@ -1,4 +1,7 @@
 import 'package:intl/intl.dart';
+import 'dart:async';
+import 'dart:isolate';
+
 import 'package:camera/camera.dart' show ResolutionPreset;
 import 'package:jcjx_phone/routes/production/jt_work.dart';
 import 'package:jcjx_phone/routes/production/package_complete.dart';
@@ -1794,15 +1797,32 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
 
   // 作业包按机车缓存：再次进入同一机车时先展示缓存，再后台静默刷新
   static final Map<String, List<Map<String, dynamic>>> _packageCache = {};
+  // 内存缓存最近一次网络成功时间（毫秒），用于短 TTL 去重，避免短时间内重复拉整包
+  static final Map<String, int> _packageCacheAt = {};
+  // 磁盘缓存签名：内容没变化时不重复 jsonEncode + 写盘
+  static final Map<String, String> _packageDiskSignature = {};
   // 工序节点名称/排序按修程缓存：避免每次进入都重复请求
   static final Map<String, Map<String, String>> _nodeNameCache = {};
   static final Map<String, Map<String, int>> _nodeSortCache = {};
+  static const Duration _packageCacheTtl = Duration(seconds: 15);
   bool _isLoadingPackages = true;
   bool _loadPackagesFailed = false;
   int _packageLoadSeq = 0;
+  // 同一页面的作业包加载复用同一个 Future，防止初始化/自动重试/点击刷新并发重复请求
+  Future<void>? _packageInflight;
+  // 已有网络数据后，磁盘缓存不能再覆盖内存中的新数据
+  bool _hasNetworkPackageData = false;
 
   String get _packageCacheKey =>
       '${widget.locoInfo?['code']}_${Global.profile.permissions?.user.userId}';
+
+  /// 当前机车所属修程编码
+  String get _locoProcCode =>
+      (widget.locoInfo?['repairProcCode'] ??
+              widget.locoInfo?['repair_procode'] ??
+              widget.locoInfo?['procCode'])
+          ?.toString() ??
+      '';
 
   /// 磁盘缓存路径：按机车+用户隔离，冷启动时先展示缓存再刷新
   Future<String> get _packageDiskCachePath async {
@@ -1816,13 +1836,18 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     try {
       final file = File(await _packageDiskCachePath);
       if (!await file.exists()) return;
-      final decoded = jsonDecode(await file.readAsString());
+      final text = await file.readAsString();
+      // 缓存文件可能较大，解析放到后台 isolate，避免冷启动卡白屏
+      final decoded = text.length > 64 * 1024
+          ? await Isolate.run<dynamic>(() => jsonDecode(text))
+          : jsonDecode(text);
       if (decoded is List) {
         final list = decoded
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
-        if (list.isNotEmpty && mounted) {
+        // 网络数据已先返回时，磁盘缓存不再覆盖
+        if (list.isNotEmpty && mounted && !_hasNetworkPackageData) {
           setState(() {
             Global.packageList = list;
             _packageCache[_packageCacheKey] = list;
@@ -1836,11 +1861,39 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     }
   }
 
+  /// 列表 UI 真正用到的字段签名，用于判断磁盘缓存是否需要重写
+  String _packageListSignature(List<Map<String, dynamic>> list) {
+    final buffer = StringBuffer();
+    for (final item in list) {
+      buffer
+        ..write(item['code'] ?? '')
+        ..write('|')
+        ..write(item['complete'] ?? '')
+        ..write('|')
+        ..write(item['completeCount'] ?? '')
+        ..write('/')
+        ..write(item['total'] ?? '')
+        ..write('|')
+        ..write(item['executorId'] ?? '')
+        ..write('|')
+        ..write(item['assistantId'] ?? '')
+        ..write('|')
+        ..write(item['startTime'] ?? '')
+        ..write(';');
+    }
+    return buffer.toString();
+  }
+
   /// 作业包加载成功后写入磁盘缓存，供下次冷启动秒开（后台执行，不阻塞 UI）
   Future<void> _writePackageDiskCache(
       List<Map<String, dynamic>> list) async {
     try {
-      await File(await _packageDiskCachePath).writeAsString(jsonEncode(list));
+      final signature = _packageListSignature(list);
+      if (_packageDiskSignature[_packageCacheKey] == signature) return;
+      // 整个列表可能很大，jsonEncode 放到后台 isolate，避免刷新时卡顿
+      final text = await Isolate.run<String>(() => jsonEncode(list));
+      await File(await _packageDiskCachePath).writeAsString(text);
+      _packageDiskSignature[_packageCacheKey] = signature;
     } catch (e) {
       logger.w('[检修作业-作业包] 写入磁盘缓存失败: $e');
     }
@@ -2098,6 +2151,12 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     super.initState();
     // 命中缓存先立即展示，避免每次进入都白屏等待
     final cached = _packageCache[_packageCacheKey];
+    final fetchedAt = _packageCacheAt[_packageCacheKey];
+    final isFresh = cached != null &&
+        cached.isNotEmpty &&
+        fetchedAt != null &&
+        DateTime.now().millisecondsSinceEpoch - fetchedAt <
+            _packageCacheTtl.inMilliseconds;
     if (cached != null && cached.isNotEmpty) {
       Global.packageList = cached;
       _isLoadingPackages = false;
@@ -2107,7 +2166,13 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
       // 内存未命中，尝试磁盘缓存（冷启动秒开）：命中后立即展示，再由 getWorkPackage 后台刷新
       _loadPackageDiskCache();
     }
-    getWorkPackage();
+    if (isFresh) {
+      // 15 秒内重复进入同一机车：直接复用内存数据，避免再次拉取整个作业包大响应；
+      // 工序节点映射是页面实例私有的，这里单独补齐
+      unawaited(_ensureMainNodes(_locoProcCode));
+    } else {
+      getWorkPackage();
+    }
     _loadPendingUploadData();
     // 进入作业包页面后，如果本地有待上传的数据，后台静默自动重试上传
     // （不阻塞首屏展示，也不弹 loading，只有 Toast 提示结果）
@@ -2142,7 +2207,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     if (successCount > 0) {
       // 只在有数据真的传成功时才刷新后端进度，且要等当前帧用户不在作业
       // （_userWorking 此时为 false，用户仍停留在列表页）
-      await getWorkPackage();
+      await getWorkPackage(force: true);
       if (!mounted) return;
       SmartDialog.showToast('已自动上传 $successCount 条待上传数据');
     } else {
@@ -2151,21 +2216,59 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     }
   }
 
-  Future<void> getWorkPackage() async {
+  /// 加载作业包列表。
+  /// [force] 为 true 时忽略短 TTL 缓存（手动刷新、领活/开工后回读）。
+  /// 同一页面的并发调用复用同一个请求，避免初始化、自动重试、点击刷新重复拉整包。
+  Future<void> getWorkPackage({bool force = false}) async {
+    final inflight = _packageInflight;
+    if (inflight != null) {
+      await inflight;
+      if (!force) return;
+    }
+    final future = _loadPackagesFromServer(force: force);
+    _packageInflight = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_packageInflight, future)) {
+        _packageInflight = null;
+      }
+    }
+  }
+
+  Future<void> _loadPackagesFromServer({required bool force}) async {
+    // 短 TTL 内直接复用内存缓存：避免返回列表页、切页时重复下载数 MB 的整包数据
+    if (!force) {
+      final cached = _packageCache[_packageCacheKey];
+      final fetchedAt = _packageCacheAt[_packageCacheKey];
+      final fresh = cached != null &&
+          cached.isNotEmpty &&
+          fetchedAt != null &&
+          DateTime.now().millisecondsSinceEpoch - fetchedAt <
+              _packageCacheTtl.inMilliseconds;
+      if (fresh) {
+        if (mounted) {
+          setState(() {
+            Global.packageList = cached;
+            _isLoadingPackages = false;
+            _loadPackagesFailed = false;
+          });
+        }
+        unawaited(_ensureMainNodes(_locoProcCode));
+        logger.i('[检修作业-作业包] 命中会话缓存，跳过重复请求');
+        return;
+      }
+    }
+
     // 请求序号：慢的旧请求返回时不再覆盖新数据，避免出现作业包“变少”
     final seq = ++_packageLoadSeq;
     Map<String, dynamic> params = {
       'trainEntryCode': widget.locoInfo?['code'],
       'userId': Global.profile.permissions?.user.userId
     };
-    logger.i(params);
     // 工序节点与作业包互不依赖：并行请求，缩短首屏等待
-    final locoProcCode = (widget.locoInfo?['repairProcCode'] ??
-            widget.locoInfo?['repair_procode'] ??
-            widget.locoInfo?['procCode'])
-        ?.toString() ??
-        '';
-    final nodeFuture = _ensureMainNodes(locoProcCode);
+    final nodeFuture = _ensureMainNodes(_locoProcCode);
+    final sw = Stopwatch()..start();
     try {
       final r = await ProductApi().getPersonalWorkPackage(queryParametrs: params);
       // 接口异常时可能返回非 List（错误对象），这里统一兜底，避免页面一直空着
@@ -2191,12 +2294,17 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         _isLoadingPackages = false;
         _loadPackagesFailed = false;
       });
+      _hasNetworkPackageData = true;
       if (list.isNotEmpty) {
         _packageCache[_packageCacheKey] = list;
+        _packageCacheAt[_packageCacheKey] =
+            DateTime.now().millisecondsSinceEpoch;
         // 后台写磁盘缓存，供下次冷启动秒开
-        _writePackageDiskCache(list);
+        unawaited(_writePackageDiskCache(list));
       }
-      logger.i('[检修作业-作业包] 作业包=${list.length} 修程=$locoProcCode');
+      sw.stop();
+      logger.i('[检修作业-作业包] 请求耗时=${sw.elapsedMilliseconds}ms '
+          '作业包=${list.length} 修程=$_locoProcCode');
     } catch (e) {
       logger.e('[检修作业-作业包] 加载作业包失败: $e');
       if (!mounted || seq != _packageLoadSeq) return;
@@ -2294,7 +2402,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                 _isLoadingPackages = Global.packageList.isEmpty;
                 _loadPackagesFailed = false;
               });
-              getWorkPackage();
+              getWorkPackage(force: true);
             },
           ),
         ],
@@ -2626,12 +2734,52 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         .any((e) => e.trim() == uid);
   }
 
-  /// 作业包是否已开工：startTime 有值或 complete=5
+  /// 作业包是否已进入作业流程：开工时间/状态、已做过的项数/进度、
+  /// 以及本次会话点过开工或进过分包页，都视为不可再取消领活。
   bool _packageStarted(Map<String, dynamic> task) {
     final startTime = (task['startTime'] ?? '').toString().trim();
     final complete = (task['complete'] ?? '').toString().trim();
+    final code = (task['code'] ?? '').toString();
     final hasStart = startTime.isNotEmpty && startTime != 'null';
-    return hasStart || complete == '5';
+    final progress = task['progress'];
+    final progressValue = progress is num
+        ? progress.toDouble()
+        : double.tryParse(progress?.toString() ?? '') ?? 0;
+    final hasWorkRecord =
+        _toInt(task['completeCount']) > 0 || progressValue > 0;
+    final locked = code.isNotEmpty &&
+        Global.packageClaimLockedCodes.contains(code);
+    return hasStart || complete == '5' || hasWorkRecord || locked;
+  }
+
+  /// 是否为主修候选人
+  bool _isMainCandidate(Map<String, dynamic> task) =>
+      _containsUser(task['repairPersonnel']);
+
+  /// 是否为辅修候选人
+  bool _isAssistantCandidate(Map<String, dynamic> task) =>
+      _containsUser(task['assistant']);
+
+  /// 主修不可领的原因，null 表示可领
+  String? _mainClaimBlockedReason(Map<String, dynamic> task) {
+    if (_packageStarted(task)) return '已开工或已进入作业，不能再领活';
+    if ((task['executorId'] ?? '').toString().trim().isNotEmpty) {
+      return '主修已被${task['executorName'] ?? '他人'}领取';
+    }
+    if (_isMeId(task['assistantId'])) return '你已领取辅修，不能再领主修';
+    if (!_isMainCandidate(task)) return '你不是主修候选人';
+    return null;
+  }
+
+  /// 辅修不可领的原因，null 表示可领
+  String? _assistantClaimBlockedReason(Map<String, dynamic> task) {
+    if (_packageStarted(task)) return '已开工或已进入作业，不能再领活';
+    if ((task['assistantId'] ?? '').toString().trim().isNotEmpty) {
+      return '辅修已被${task['assistantName'] ?? '他人'}领取';
+    }
+    if (_isMeId(task['executorId'])) return '你已领取主修，不能再领辅修';
+    if (!_isAssistantCandidate(task)) return '你不是辅修候选人';
+    return null;
   }
 
   /// 当前人是否已领取该作业包（主修或辅修）
@@ -2641,18 +2789,53 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
   bool _claiming = false;
   bool _startingPackage = false;
 
+  /// 直接写入主修/辅修字段并重建卡片，按钮文案与人员信息立即变化
+  void _setClaimFields(Map<String, dynamic> task, bool main, dynamic id,
+      dynamic name) {
+    if (main) {
+      task['executorId'] = id;
+      task['executorName'] = name;
+    } else {
+      task['assistantId'] = id;
+      task['assistantName'] = name;
+    }
+    if (mounted) setState(() {});
+  }
+
+  /// 领活/取消成功后先本地更新按钮状态，避免等待整包接口回读才变化；
+  /// 真正的后端数据随后在后台刷新校正。
+  void _applyClaimLocally(Map<String, dynamic> task,
+      {required bool main, required bool claimed}) {
+    final user = Global.profile.permissions?.user;
+    final name = (user?.nickName ?? user?.userName ?? '').toString();
+    _setClaimFields(task, main, claimed ? user?.userId : null,
+        claimed ? name : null);
+  }
+
   Future<void> _claimPackage(Map<String, dynamic> task,
       {required bool main}) async {
     final code = (task['code'] ?? '').toString();
     if (code.isEmpty || _claiming) return;
     _claiming = true;
+    // 先乐观更新：点击后立即显示“取消主修/取消辅修”，不等接口返回
+    final prevId = main ? task['executorId'] : task['assistantId'];
+    final prevName = main ? task['executorName'] : task['assistantName'];
+    _applyClaimLocally(task, main: main, claimed: true);
+
     final result = main
         ? await ProductApi().beMainRepair([code])
         : await ProductApi().beAssistantRepair([code]);
     _claiming = false;
     if (!mounted) return;
-    SmartDialog.showToast(result.toastText);
-    await getWorkPackage();
+    final text = result.toastText;
+    final success = result.ok && text.contains('成功');
+    SmartDialog.showToast(text);
+    if (!success) {
+      // 已被他人领取等失败场景：回滚乐观状态，再由后台刷新校正
+      _setClaimFields(task, main, prevId, prevName);
+    }
+    // 后台回读真实状态，不阻塞当前页面
+    unawaited(getWorkPackage(force: true));
   }
 
   /// 取消领活：已开工的作业包禁止操作
@@ -2665,13 +2848,168 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     final code = (task['code'] ?? '').toString();
     if (code.isEmpty || _claiming) return;
     _claiming = true;
+    final prevId = main ? task['executorId'] : task['assistantId'];
+    final prevName = main ? task['executorName'] : task['assistantName'];
+    _applyClaimLocally(task, main: main, claimed: false);
+
     final result = main
         ? await ProductApi().cancelMainRepair([code])
         : await ProductApi().cancelAssistantRepair([code]);
     _claiming = false;
     if (!mounted) return;
-    SmartDialog.showToast(result.toastText);
-    await getWorkPackage();
+    final text = result.toastText;
+    final success = result.ok && text.contains('成功');
+    SmartDialog.showToast(text);
+    if (!success) {
+      _setClaimFields(task, main, prevId, prevName);
+    }
+    unawaited(getWorkPackage(force: true));
+  }
+
+  /// 统一领活入口：弹层内选择领取主修/辅修；不可领取的角色置灰并写明原因。
+  /// 即使两个角色都不可领，也允许打开弹层查看具体原因。
+  Future<void> _showClaimPicker(Map<String, dynamic> task) async {
+    final mainReason = _mainClaimBlockedReason(task);
+    final assistReason = _assistantClaimBlockedReason(task);
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 12),
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE2E8F0),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 14, 20, 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '选择领活方式',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1E293B),
+                    ),
+                  ),
+                ),
+              ),
+              _claimOptionTile(
+                title: '领取主修',
+                subtitle: mainReason,
+                icon: Icons.person_rounded,
+                color: const Color(0xFFF59E0B),
+                onTap: () => Navigator.pop(ctx, 'main'),
+              ),
+              _claimOptionTile(
+                title: '领取辅修',
+                subtitle: assistReason,
+                icon: Icons.support_agent_rounded,
+                color: const Color(0xFF2563EB),
+                onTap: () => Navigator.pop(ctx, 'assist'),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text(
+                  '取消',
+                  style: TextStyle(color: Color(0xFF64748B)),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (!mounted || choice == null) return;
+    if (choice == 'main') {
+      await _claimPackage(task, main: true);
+    } else if (choice == 'assist') {
+      await _claimPackage(task, main: false);
+    }
+  }
+
+  /// 弹层内单个领取选项：subtitle 为 null 表示可领取，否则置灰并展示原因
+  Widget _claimOptionTile({
+    required String title,
+    required String? subtitle,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    final enabled = subtitle == null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Material(
+        color: enabled ? const Color(0xFFF8FAFC) : const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: enabled ? onTap : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 22,
+                  color: enabled ? color : const Color(0xFF94A3B8),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: enabled
+                              ? const Color(0xFF1E293B)
+                              : const Color(0xFF94A3B8),
+                        ),
+                      ),
+                      if (subtitle != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            subtitle,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF94A3B8),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (enabled)
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: Color(0xFF94A3B8),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /// 整包开工：领活是硬前置，接口成功后才进入项点页
@@ -2680,6 +3018,10 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
       SmartDialog.showToast('请先领取作业包后再开工');
       return;
     }
+    // 点过开工后就不再允许取消领活（即使接口失败，也不回退领取状态）
+    final taskCode = (task['code'] ?? '').toString();
+    if (taskCode.isNotEmpty) Global.packageClaimLockedCodes.add(taskCode);
+    if (mounted) setState(() {});
     if (_startingPackage) return;
     _startingPackage = true;
     final result = await ProductApi().startWork([_buildStartWorkPayload(task)]);
@@ -2741,6 +3083,32 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     getWorkPackage();
   }
 
+  /// 整包标识：接口 wholePackage=true 为整包，false 为分包
+  bool _isWholePackage(Map<String, dynamic> task) =>
+      task['wholePackage'] == true;
+
+  /// 作业包类型角标：整包/分包一眼可辨
+  Widget _packageTypeBadge(bool wholePackage) {
+    final color =
+        wholePackage ? const Color(0xFF2563EB) : const Color(0xFFF59E0B);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: color.withOpacity(0.45)),
+      ),
+      child: Text(
+        wholePackage ? '整包' : '分包',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
+      ),
+    );
+  }
+
   /// 作业包状态文案（1 已完成 / 2 异常 / 3 已放行 / 4 待检）
   String _packageStatusText(String complete) {
     switch (complete) {
@@ -2781,17 +3149,16 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     final progress =
         total > 0 ? (completeCount / total).clamp(0.0, 1.0).toDouble() : 0.0;
 
-    // 开工判断：startTime 有值或 complete=5 均视为已开工
+    // 开工判断：startTime/complete=5/已做过项点/点过开工或进过分包，均视为已开工
     final startTime = task['startTime']?.toString().trim() ?? '';
+    final hasStartTime = startTime.isNotEmpty && startTime != 'null';
     final hasStarted = _packageStarted(task);
     final meMain = _isMeId(task['executorId']);
     final meAssist = _isMeId(task['assistantId']);
     final claimedByMe = meMain || meAssist;
-    final canClaimMain = (task['executorId'] ?? '').toString().trim().isEmpty &&
-        _containsUser(task['repairPersonnel']);
-    final canClaimAssist =
-        (task['assistantId'] ?? '').toString().trim().isEmpty &&
-            _containsUser(task['assistant']);
+    final isMainCandidate = _isMainCandidate(task);
+    final isAssistCandidate = _isAssistantCandidate(task);
+    final isCandidate = isMainCandidate || isAssistCandidate;
     final otherMainName = !_isMeId(task['executorId']) &&
             (task['executorId'] ?? '').toString().trim().isNotEmpty
         ? (task['executorName'] ?? '他人').toString()
@@ -2809,9 +3176,11 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
 
     final hasExecutor = executorName.isNotEmpty;
     final hasAssistant = assistantName.isNotEmpty;
-    final anyWorker = hasExecutor || hasAssistant || hasStarted;
+    final anyWorker = hasExecutor || hasAssistant || hasStartTime;
     final ends = formatEndsSuffix(task['ends']);
     final packageName = '${task['name'] ?? ''}$ends';
+    // 整包/分包角标置于卡片左上角，不占用标题行宽度
+    final hasPackageType = task['wholePackage'] is bool;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -2820,245 +3189,254 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: Colors.grey[300]!),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(12.0),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            // 文件夹图标
-            Icon(
-              Icons.folder,
-              color: Colors.yellow.shade700,
-              size: 32,
-            ),
-            const SizedBox(width: 12),
+      child: Stack(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(12, hasPackageType ? 30 : 12, 12, 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                // 文件夹图标
+                Icon(
+                  Icons.folder,
+                  color: Colors.yellow.shade700,
+                  size: 32,
+                ),
+                const SizedBox(width: 12),
 
-            // 作业名称 + 进度文本 + 进度条
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    "${index != null ? '${index + 1}. ' : ''}$packageName $completeCount/$total",
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-
-                  // 作业者信息：分行展示，每行独立 ellipsis 防溢出
-                  if (anyWorker) ...[
-                    if (hasExecutor)
+                // 作业名称 + 进度文本 + 进度条
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        '主修 $executorName',
-                        style: const TextStyle(fontSize: 12, color: Colors.blueAccent),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    if (hasExecutor && hasAssistant) const SizedBox(height: 2),
-                    if (hasAssistant)
-                      Text(
-                        '辅修 $assistantName',
-                        style: const TextStyle(fontSize: 12, color: Colors.blueAccent),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    if ((hasExecutor || hasAssistant) && hasStarted) const SizedBox(height: 2),
-                    if (hasStarted)
-                      Text(
-                        '开工 $startTime',
-                        style: const TextStyle(fontSize: 12, color: Colors.grey),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    const SizedBox(height: 4),
-                  ],
-
-                  // 进度条
-                  LinearProgressIndicator(
-                    value: progress,
-                    backgroundColor: Colors.grey[200],
-                    color: Colors.blue,
-                    minHeight: 8,
-                  ),
-                  // 已完成：标识与查看按钮放在进度条下一行
-                  if (completeCount == total && total > 0) ...[
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.green.withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(color: Colors.green),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.check_circle,
-                                  size: 14, color: Colors.green),
-                              SizedBox(width: 4),
-                              Text(
-                                '已完成',
-                                style: TextStyle(
-                                  color: Colors.green,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ],
-                          ),
+                        "${index != null ? '${index + 1}. ' : ''}$packageName $completeCount/$total",
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
                         ),
-                        const SizedBox(width: 8),
-                        SizedBox(
-                          height: 30,
-                          child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 8),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            onPressed: () async {
-                              logger.i(
-                                  '[检修作业-作业包] 点击查看: 机车=${widget.locoInfo?['typeName']} ${widget.locoInfo?['trainNum']} 入段码=${widget.locoInfo?['code']} 作业包=$task');
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => InspectionVertexPage(
-                                    locoInfo: widget.locoInfo,
-                                    packageInfo: task,
-                                    count: 0,
-                                    index: index,
-                                    readOnly: true,
-                                  ),
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.visibility, size: 16),
-                            label: const Text('查看',
-                                style: TextStyle(fontSize: 13)),
+                      ),
+                      const SizedBox(height: 4),
+
+                      // 作业者信息：分行展示，每行独立 ellipsis 防溢出
+                      if (anyWorker) ...[
+                        if (hasExecutor)
+                          Text(
+                            '主修 $executorName',
+                            style: const TextStyle(fontSize: 12, color: Colors.blueAccent),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
+                        if (hasExecutor && hasAssistant) const SizedBox(height: 2),
+                        if (hasAssistant)
+                          Text(
+                            '辅修 $assistantName',
+                            style: const TextStyle(fontSize: 12, color: Colors.blueAccent),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        if ((hasExecutor || hasAssistant) && hasStartTime) const SizedBox(height: 2),
+                        if (hasStartTime)
+                          Text(
+                            '开工 $startTime',
+                            style: const TextStyle(fontSize: 12, color: Colors.grey),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        const SizedBox(height: 4),
+                      ],
+
+                      // 进度条
+                      LinearProgressIndicator(
+                        value: progress,
+                        backgroundColor: Colors.grey[200],
+                        color: Colors.blue,
+                        minHeight: 8,
+                      ),
+                      // 已完成：标识与查看按钮放在进度条下一行
+                      if (completeCount == total && total > 0) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.green.withOpacity(0.12),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: Colors.green),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.check_circle,
+                                      size: 14, color: Colors.green),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    '已完成',
+                                    style: TextStyle(
+                                      color: Colors.green,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              height: 30,
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 8),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                onPressed: () async {
+                                  // 不要拼接整个 task：单包可能内嵌上百项点，字符串化会明显卡顿
+                                  final pointCount = task['taskCertainPackageList'] is List
+                                      ? (task['taskCertainPackageList'] as List).length
+                                      : 0;
+                                  logger.i(
+                                      '[检修作业-作业包] 点击查看: 机车=${widget.locoInfo?['typeName']} ${widget.locoInfo?['trainNum']} 入段码=${widget.locoInfo?['code']} 作业包=${task['code']} ${task['name']} 项点=$pointCount');
+                                  await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => InspectionVertexPage(
+                                        locoInfo: widget.locoInfo,
+                                        packageInfo: task,
+                                        count: 0,
+                                        index: index,
+                                        readOnly: true,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.visibility, size: 16),
+                                label: const Text('查看',
+                                    style: TextStyle(fontSize: 13)),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                // 未开工：主修/辅修分别展示领取或取消（领活是开工的硬前置）
-                if (!hasStarted && !blockedStatus) ...[
-                  if (meMain)
-                    _packageActionButton(
-                        '取消主修', () => _cancelPackage(task, main: true),
-                        backgroundColor: Colors.grey)
-                  else if (canClaimMain)
-                    _packageActionButton(
-                        '领取主修', () => _claimPackage(task, main: true)),
-                  if ((meMain || canClaimMain) &&
-                      (meAssist || canClaimAssist))
-                    const SizedBox(height: 6),
-                  if (meAssist)
-                    _packageActionButton(
-                        '取消辅修', () => _cancelPackage(task, main: false),
-                        backgroundColor: Colors.grey)
-                  else if (canClaimAssist)
-                    _packageActionButton(
-                        '领取辅修', () => _claimPackage(task, main: false)),
-                  if (!meMain &&
-                      !meAssist &&
-                      !canClaimMain &&
-                      !canClaimAssist)
-                    SizedBox(
-                      width: 88,
-                      child: Text(
-                        otherMainName.isNotEmpty
-                            ? '已被$otherMainName领取'
-                            : '未领取',
-                        textAlign: TextAlign.right,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 11, color: Colors.grey),
-                      ),
-                    ),
-                ],
-                // 已领活未开工：整包显示开工，分包进入逐项开工
-                if (!hasStarted && claimedByMe && notFinished && !blockedStatus) ...[
-                  if (task['wholePackage'] == true)
-                    _packageActionButton('开工', () => _startWholePackage(task))
-                  else
-                    _packageActionButton('分包', () => _openSubPackage(task)),
-                ],
-                // 已开工未完成：继续作业
-                if (hasStarted && notFinished)
-                  _packageActionButton('继续作业', () async {
-                    setState(() {
-                      _userWorking = true;
-                    });
-                    final result = await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => task['wholePackage'] == true
-                            ? InspectionVertexPage(
-                                locoInfo: widget.locoInfo,
-                                packageInfo: task,
-                                count: completeCount,
-                                index: index,
-                              )
-                            : PackagePartInfo(
-                                locoInfo: widget.locoInfo,
-                                taskInstructContentList: task[
-                                            'taskCertainPackageList'] !=
-                                        null
-                                    ? (task['taskCertainPackageList']
-                                            as List<dynamic>)
-                                        .map((item) =>
-                                            item is Map<String, dynamic>
-                                                ? item
-                                                : Map<String, dynamic>.from(
-                                                    item as Map))
-                                        .toList()
-                                    : <Map<String, dynamic>>[],
-                                parentPackage: task,
-                              ),
-                      ),
-                    );
-                    setState(() {
-                      _userWorking = false;
-                    });
-                    if (result == true) {
-                      if (mounted) setState(() {});
-                      getWorkPackage();
-                      _loadPendingUploadData();
-                    }
-                  }),
-                // 已完成/异常/放行/待检：只读状态标识
-                if (blockedStatus && packageStatusText.isNotEmpty)
-                  Text(
-                    packageStatusText,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: packageCompleteValue == '2'
-                          ? const Color(0xFFEF4444)
-                          : packageCompleteValue == '4'
-                              ? const Color(0xFFF59E0B)
-                              : const Color(0xFF10B981),
-                    ),
+                    ],
                   ),
+                ),
+                const SizedBox(width: 12),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    // 已领活且尚未进入作业流程：显示取消入口；
+                    // 一旦开工/做过项点/进过分包，取消入口直接隐藏（不是置灰）
+                    if (claimedByMe && !hasStarted && !blockedStatus) ...[
+                      if (meMain)
+                        _packageActionButton(
+                            '取消主修', () => _cancelPackage(task, main: true),
+                            backgroundColor: Colors.grey),
+                      if (meMain && meAssist) const SizedBox(height: 6),
+                      if (meAssist)
+                        _packageActionButton(
+                            '取消辅修', () => _cancelPackage(task, main: false),
+                            backgroundColor: Colors.grey),
+                    ]
+                    // 候选人未领活：统一「领活」按钮，弹层内选主修/辅修；
+                    // 两个角色都不可领时也允许点开查看原因
+                    else if (isCandidate && !hasStarted && !blockedStatus)
+                      _packageActionButton('领活', () => _showClaimPicker(task),
+                          backgroundColor: const Color(0xFF2563EB))
+                    // 非候选人：只显示领取状态文字
+                    else if (!claimedByMe && !isCandidate && !blockedStatus)
+                      SizedBox(
+                        width: 88,
+                        child: Text(
+                          otherMainName.isNotEmpty
+                              ? '已被$otherMainName领取'
+                              : '未领取',
+                          textAlign: TextAlign.right,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.grey),
+                        ),
+                      ),
+                    // 已领活未开工：整包显示开工，分包进入逐项开工
+                    if (!hasStarted && claimedByMe && notFinished && !blockedStatus) ...[
+                      if (_isWholePackage(task))
+                        _packageActionButton('开工', () => _startWholePackage(task))
+                      else
+                        _packageActionButton('分包', () => _openSubPackage(task)),
+                    ],
+                    // 已开工未完成：继续作业
+                    if (hasStarted && notFinished)
+                      _packageActionButton('继续作业', () async {
+                        setState(() {
+                          _userWorking = true;
+                        });
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => _isWholePackage(task)
+                                ? InspectionVertexPage(
+                                    locoInfo: widget.locoInfo,
+                                    packageInfo: task,
+                                    count: completeCount,
+                                    index: index,
+                                  )
+                                : PackagePartInfo(
+                                    locoInfo: widget.locoInfo,
+                                    taskInstructContentList: task[
+                                                'taskCertainPackageList'] !=
+                                            null
+                                        ? (task['taskCertainPackageList']
+                                                as List<dynamic>)
+                                            .map((item) =>
+                                                item is Map<String, dynamic>
+                                                    ? item
+                                                    : Map<String, dynamic>.from(
+                                                        item as Map))
+                                            .toList()
+                                        : <Map<String, dynamic>>[],
+                                    parentPackage: task,
+                                  ),
+                          ),
+                        );
+                        setState(() {
+                          _userWorking = false;
+                        });
+                        // 分包页会把最新进度回写到父包 Map；无论系统返回还是点左上角返回，
+                        // 这里都重建列表，避免必须退出重进才看到进度
+                        getWorkPackage();
+                        _loadPendingUploadData();
+                      }),
+                    // 已完成/异常/放行/待检：只读状态标识
+                    if (blockedStatus && packageStatusText.isNotEmpty)
+                      Text(
+                        packageStatusText,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: packageCompleteValue == '2'
+                              ? const Color(0xFFEF4444)
+                              : packageCompleteValue == '4'
+                                  ? const Color(0xFFF59E0B)
+                                  : const Color(0xFF10B981),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(width: 12),
               ],
             ),
-            const SizedBox(width: 12),
-          ],
-        ),
+          ),
+          if (hasPackageType)
+            Positioned(
+              left: 10,
+              top: 8,
+              child: _packageTypeBadge(task['wholePackage'] as bool),
+            ),
+        ],
       ),
     );
   }
@@ -3145,7 +3523,7 @@ class _InspectionVertexPageState extends State<InspectionVertexPage> {
     }
 
     _rebuildTaskContentForCurrent();
-    logger.i(packagePoints);
+    logger.i('[项点] 作业包=${widget.packageInfo?['code']} 项点=${packagePoints.length}');
     _loadPendingUploadData();
 
     // 只读查看已完成的作业包时，从后端补全各作业项已上传的图片/视频

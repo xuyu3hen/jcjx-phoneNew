@@ -65,6 +65,10 @@ class Global {
 
   static List<Map<String, dynamic>> packageList = [];
 
+  // 已点过开工或进过分包页的作业包 code：
+  // 一旦进入作业流程，就永久禁止取消领活（取消入口直接隐藏）
+  static final Set<String> packageClaimLockedCodes = <String>{};
+
   // 机车派工数据缓存
   static List<Map<String, dynamic>> cachedRepairMainNodeInfoC4 = [];
   static List<Map<String, dynamic>> cachedRepairMainNodeInfoC5 = [];
@@ -156,6 +160,7 @@ class Global {
     repairInfo.clear();
     faultPartList.clear();
     packageList.clear();
+    packageClaimLockedCodes.clear();
     cachedRepairMainNodeInfoC4.clear();
     cachedRepairMainNodeInfoC5.clear();
     cachedRepairMainNodeInfoLinXiu.clear();

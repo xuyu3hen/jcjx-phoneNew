@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../index.dart';
 
 class GetWorkPackage extends StatefulWidget {
@@ -51,11 +53,21 @@ class _DataDisplayPageState extends State<GetWorkPackage> {
   bool _isMe(dynamic id) =>
       id != null && id.toString() == permissions.user.userId.toString();
 
-  /// 作业包是否已开工：已开工后不允许取消领活
+  /// 作业包是否已进入作业流程：此时不允许取消领活。
+  /// 开工时间、状态、已做过的项数/进度，以及本次会话点过开工或进过分包页，
+  /// 任一成立即视为不可取消。
   bool _isStarted(WorkPackage package) {
     final startTime = (package.startTime ?? '').toString().trim();
     final hasStart = startTime.isNotEmpty && startTime != 'null';
-    return hasStart || (package.complete ?? '').toString() == '5';
+    final hasWorkRecord =
+        (package.completeCount ?? 0) > 0 || (package.progress ?? 0) > 0;
+    final code = (package.code ?? '').toString();
+    final locked = code.isNotEmpty &&
+        Global.packageClaimLockedCodes.contains(code);
+    return hasStart ||
+        hasWorkRecord ||
+        locked ||
+        (package.complete ?? '').toString() == '5';
   }
 
   /// 逗号/全角逗号/顿号/空格分隔的候选人串是否包含当前人
@@ -69,41 +81,49 @@ class _DataDisplayPageState extends State<GetWorkPackage> {
         .any((e) => e.trim() == uid);
   }
 
-  String getMainRepairText(WorkPackage package) {
-    try {
-      final me = package.executorId == permissions.user.userId;
-      final started = _isStarted(package);
-      if (me && started) return '已开工';
-      if (me) return '取消主修';
-      if (package.executorId != null) return '已有其他主修';
-      if (_containsUser(package.repairPersonnel)) return '成为主修';
-      return '无法成为主修';
-    } catch (e, stackTrace) {
-      logger.e('getMainRepairText 方法中发生异常: $e\n堆栈信息: $stackTrace');
-      return '无法成为主修';
+  /// 是否为主修候选人
+  bool _isMainCandidate(WorkPackage package) =>
+      _containsUser(package.repairPersonnel);
+
+  /// 是否为辅修候选人
+  bool _isAssistantCandidate(WorkPackage package) =>
+      _containsUser(package.assistant);
+
+  /// 主修不可领的原因，null 表示可领
+  String? _mainClaimBlockedReason(WorkPackage package) {
+    if (_isStarted(package)) return '已开工或已进入作业，不能再领活';
+    if (package.executorId != null) {
+      return '主修已被${package.executorName ?? '他人'}领取';
     }
+    if (package.assistantId == permissions.user.userId) {
+      return '你已领取辅修，不能再领主修';
+    }
+    if (!_isMainCandidate(package)) return '你不是主修候选人';
+    return null;
   }
 
-  String getAssistantText(WorkPackage package) {
-    try {
-      final me = package.assistantId == permissions.user.userId;
-      final started = _isStarted(package);
-      if (me && started) return '已开工';
-      if (me) return '取消辅修';
-      if (package.assistantId != null) return '已有其他辅修';
-      if (_containsUser(package.assistant)) return '成为辅修';
-      return '无法成为辅修';
-    } catch (e, stackTrace) {
-      logger.e('getAssistantText 方法中发生异常: $e\n堆栈信息: $stackTrace');
-      return '无法成为辅修';
+  /// 辅修不可领的原因，null 表示可领
+  String? _assistantClaimBlockedReason(WorkPackage package) {
+    if (_isStarted(package)) return '已开工或已进入作业，不能再领活';
+    if (package.assistantId != null) {
+      return '辅修已被${package.assistantName ?? '他人'}领取';
     }
+    if (package.executorId == permissions.user.userId) {
+      return '你已领取主修，不能再领辅修';
+    }
+    if (!_isAssistantCandidate(package)) return '你不是辅修候选人';
+    return null;
   }
 
 Future<void> initData() async {
   try {
-    // 获取动力类型列表
-    var r = await ProductApi().getDynamicType();
-    var permissionResponse = await LoginApi().getpermissions();
+    // 动力类型与用户权限互不依赖：并行请求，少一个串行往返
+    final initResults = await Future.wait<dynamic>([
+      ProductApi().getDynamicType(),
+      LoginApi().getpermissions(),
+    ]);
+    final r = initResults[0];
+    final permissionResponse = initResults[1] as Permissions;
 
     if (r.toMapList().isEmpty) {
       logger.e('动力类型列表为空');
@@ -132,14 +152,9 @@ Future<void> initData() async {
     trainNumCodeList = r2.toMapList();
     trainNumSelected = trainNumCodeList[0];
 
-    // 构建查询作业包参数
-    Map<String, dynamic> queryParameters2 = {
-      'trainEntryCode': trainNumSelected['code'],
-    };
-
-    // 获取作业包
-    var r3 = await ProductApi().getWorkPackage(queryParametrs: queryParameters2);
-    workPackageList = r3;
+    // 获取作业包（与其他入口共用 15 秒列表缓存）
+    workPackageList = await _fetchPackageList(
+        (trainNumSelected['code'] ?? '').toString());
 
     // 更新状态
     setState(() {
@@ -150,8 +165,9 @@ Future<void> initData() async {
       permissions = permissionResponse;
     });
 
-    // 加载工序节点用于分组展示（车号已选中，包含 repairProcCode）
-    await _loadMainNodes();
+    // 加载工序节点用于分组展示（车号已选中，包含 repairProcCode）；
+    // 节点只影响分组标题，放到后台加载，列表先展示
+    unawaited(_loadMainNodes());
   } catch (e, stackTrace) {
     logger.e('initData 方法中发生异常: $e\n堆栈信息: $stackTrace');
   }
@@ -233,6 +249,7 @@ Future<void> initData() async {
         _nodeSortMap[code] = rows[i].sort ?? i;
       }
       logger.i('[领取作业包] 工序节点=${_nodeNameMap.length} 个: $_nodeNameMap');
+      if (mounted) setState(() {});
     } catch (e) {
       logger.e('[领取作业包] _loadMainNodes 异常: $e');
     }
@@ -322,6 +339,9 @@ Future<void> initData() async {
     // 判断辅修状态（用于UI配色）
     bool isAssistant = package.assistantId == permissions.user.userId;
     bool hasAssistant = package.assistantId != null;
+
+    // 领活入口：null 表示不展示（非候选人且非本人已领取）
+    final Widget? claimAction = _buildClaimAction(package);
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 8),
@@ -510,163 +530,399 @@ Future<void> initData() async {
               ],
             ),
           ),
-          // ---------- 按钮行 ----------
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-            child: Row(
-              children: [
-                // ===== 主修按钮 =====
-                Expanded(
-                  child: SizedBox(
-                    height: 38,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: isExecutor
-                            ? const Color(0xFFEF4444)
-                            : const Color(0xFFF59E0B),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      onPressed: _isStarted(package)
-                          ? null
-                          : () async {
-                              if (_isButtonProcessing) return;
-                              if (package.executorId != null &&
-                                  package.executorId !=
-                                      permissions.user.userId) {
-                                return;
-                              }
-                              if (package.executorId == null &&
-                                  !_containsUser(package.repairPersonnel)) {
-                                return;
-                              }
-                              _isButtonProcessing = true;
-                              try {
-                                if (package.executorId == null) {
-                                  await beMainRepair(package.code ?? '');
-                                } else {
-                                  await cancelMainRepair(package.code ?? '');
-                                }
-                              } finally {
-                                _isButtonProcessing = false;
-                              }
-                            },
-                      child: Text(
-                        getMainRepairText(package),
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                // ===== 辅修按钮 =====
-                Expanded(
-                  child: SizedBox(
-                    height: 38,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: isAssistant
-                            ? const Color(0xFF6B7280)
-                            : const Color(0xFF2563EB),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      onPressed: _isStarted(package)
-                          ? null
-                          : () async {
-                              if (_isButtonProcessing) return;
-                              if (package.assistantId != null &&
-                                  package.assistantId !=
-                                      permissions.user.userId) {
-                                return;
-                              }
-                              if (package.assistantId == null &&
-                                  !_containsUser(package.assistant)) {
-                                return;
-                              }
-                              _isButtonProcessing = true;
-                              try {
-                                if (package.assistantId == null) {
-                                  await beAssistantRepair(package.code ?? '');
-                                } else {
-                                  await cancelAssistantRepair(
-                                      package.code ?? '');
-                                }
-                              } finally {
-                                _isButtonProcessing = false;
-                              }
-                            },
-                      child: Text(
-                        getAssistantText(package),
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+          // ---------- 领活入口（仅候选人/本人已领取时出现） ----------
+          if (claimAction != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              child: SizedBox(
+                height: 38,
+                width: double.infinity,
+                child: claimAction,
+              ),
             ),
-          ),
         ],
       ),
     );
   }
 
-  // 成为主修
-  Future<void> beMainRepair(String code) async {
-    final result = await ProductApi().beMainRepair([code]);
-    if (!mounted) return;
-    SmartDialog.showToast(result.toastText);
-    await getWorkPackage();
+  /// 领活入口：已进入作业流程则完全隐藏；已领取显示取消；候选人显示统一「领活」按钮
+  Widget? _buildClaimAction(WorkPackage package) {
+    final me = permissions.user.userId;
+    final started = _isStarted(package);
+    final meMain = package.executorId == me;
+    final meAssist = package.assistantId == me;
+
+    // 已开工/已做过项点/进过分包页：取消入口直接隐藏（不是置灰）
+    if (started) return null;
+
+    // 本人已领取：只保留一个取消入口
+    if (meMain || meAssist) {
+      final isMain = meMain;
+      return _claimActionButton(
+        label: isMain ? '取消主修' : '取消辅修',
+        backgroundColor:
+            isMain ? const Color(0xFFEF4444) : const Color(0xFF6B7280),
+        onPressed: () async {
+          if (_isButtonProcessing) return;
+          _isButtonProcessing = true;
+          try {
+            await (isMain
+                ? cancelMainRepair(package.code ?? '')
+                : cancelAssistantRepair(package.code ?? ''));
+          } finally {
+            _isButtonProcessing = false;
+          }
+        },
+      );
+    }
+
+    // 非候选人不出现领活入口
+    if (!_isMainCandidate(package) && !_isAssistantCandidate(package)) {
+      return null;
+    }
+
+    // 候选人：按钮始终可点，两个角色都不可领时也能点开弹层查看原因
+    return _claimActionButton(
+      label: '领活',
+      backgroundColor: const Color(0xFF2563EB),
+      onPressed: () {
+        _showClaimPicker(package);
+      },
+    );
   }
+
+  Widget _claimActionButton({
+    required String label,
+    required Color backgroundColor,
+    required VoidCallback? onPressed,
+  }) {
+    return ElevatedButton(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: backgroundColor,
+        disabledBackgroundColor: const Color(0xFFCBD5E1),
+        foregroundColor: Colors.white,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+      onPressed: onPressed,
+      child: Text(
+        label,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+
+  /// 弹出主修/辅修选择；不可领取的角色置灰并展示原因。
+  /// 两个角色都不可领时也允许打开，便于用户看到具体原因。
+  Future<void> _showClaimPicker(WorkPackage package) async {
+    final mainReason = _mainClaimBlockedReason(package);
+    final assistReason = _assistantClaimBlockedReason(package);
+
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 12),
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE2E8F0),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 14, 20, 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '选择领活方式',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1E293B),
+                    ),
+                  ),
+                ),
+              ),
+              _claimOptionTile(
+                title: '领取主修',
+                subtitle: mainReason,
+                icon: Icons.person_rounded,
+                color: const Color(0xFFF59E0B),
+                onTap: () => Navigator.pop(ctx, 'main'),
+              ),
+              _claimOptionTile(
+                title: '领取辅修',
+                subtitle: assistReason,
+                icon: Icons.support_agent_rounded,
+                color: const Color(0xFF2563EB),
+                onTap: () => Navigator.pop(ctx, 'assist'),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text(
+                  '取消',
+                  style: TextStyle(color: Color(0xFF64748B)),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (!mounted || choice == null) return;
+    if (choice == 'main') {
+      await beMainRepair(package.code ?? '');
+    } else if (choice == 'assist') {
+      await beAssistantRepair(package.code ?? '');
+    }
+  }
+
+  Widget _claimOptionTile({
+    required String title,
+    required String? subtitle,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    final enabled = subtitle == null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Material(
+        color: enabled ? const Color(0xFFF8FAFC) : const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: enabled ? onTap : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 22,
+                  color: enabled ? color : const Color(0xFF94A3B8),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: enabled
+                              ? const Color(0xFF1E293B)
+                              : const Color(0xFF94A3B8),
+                        ),
+                      ),
+                      if (subtitle != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            subtitle,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF94A3B8),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (enabled)
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: Color(0xFF94A3B8),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  WorkPackage? _findPackage(String code) {
+    for (final p in workPackageList.data ?? const <WorkPackage>[]) {
+      if (p.code == code) return p;
+    }
+    return null;
+  }
+
+  /// 领活/取消成功后立即刷新按钮与人员信息，不再等待整包接口回读
+  void _applyClaimLocally(WorkPackage? pkg,
+      {required bool main, required bool claimed}) {
+    if (pkg == null) return;
+    final user = permissions.user;
+    final name = (user.nickName ?? user.userName ?? '').toString();
+    if (main) {
+      pkg.executorId = claimed ? user.userId : null;
+      pkg.executorName = claimed ? name : null;
+    } else {
+      pkg.assistantId = claimed ? user.userId : null;
+      pkg.assistantName = claimed ? name : null;
+    }
+    if (mounted) setState(() {});
+  }
+
+  /// 先乐观更新，接口失败再回滚；成功后后台静默刷新，不阻塞按钮反馈
+  Future<void> _doClaim(String code,
+      {required bool main, required bool claim}) async {
+    final pkg = _findPackage(code);
+    // 已开工/已有作业记录禁止取消领活（防止过期 UI 或并发下的误操作）
+    if (!claim && pkg != null && _isStarted(pkg)) {
+      SmartDialog.showToast('已开工，不能取消领活');
+      return;
+    }
+    final prevId = main ? pkg?.executorId : pkg?.assistantId;
+    final prevName = main ? pkg?.executorName : pkg?.assistantName;
+
+    _applyClaimLocally(pkg, main: main, claimed: claim);
+
+    final result = claim
+        ? (main
+            ? await ProductApi().beMainRepair([code])
+            : await ProductApi().beAssistantRepair([code]))
+        : (main
+            ? await ProductApi().cancelMainRepair([code])
+            : await ProductApi().cancelAssistantRepair([code]));
+    if (!mounted) return;
+    final text = result.toastText;
+    final success = result.ok && text.contains('成功');
+    SmartDialog.showToast(text);
+    if (!success) {
+      // 后端拒绝（如已被他人选择）时回滚乐观状态
+      if (pkg != null) {
+        if (main) {
+          pkg.executorId = prevId;
+          pkg.executorName = prevName;
+        } else {
+          pkg.assistantId = prevId;
+          pkg.assistantName = prevName;
+        }
+        setState(() {});
+      }
+    }
+    // 后台回读真实状态；领活不涉及车号变化，无需重复加载工序节点。
+    // force=true 确保复用旧在途请求时不会把乐观状态覆盖回去
+    unawaited(getWorkPackage(reloadNodes: false, force: true));
+  }
+
+  // 成为主修
+  Future<void> beMainRepair(String code) =>
+      _doClaim(code, main: true, claim: true);
 
   // 取消主修
-  Future<void> cancelMainRepair(String code) async {
-    final result = await ProductApi().cancelMainRepair([code]);
-    if (!mounted) return;
-    SmartDialog.showToast(result.toastText);
-    await getWorkPackage();
-  }
+  Future<void> cancelMainRepair(String code) =>
+      _doClaim(code, main: true, claim: false);
 
   //成为辅修
-  Future<void> beAssistantRepair(String code) async {
-    final result = await ProductApi().beAssistantRepair([code]);
-    if (!mounted) return;
-    SmartDialog.showToast(result.toastText);
-    await getWorkPackage();
-  }
+  Future<void> beAssistantRepair(String code) =>
+      _doClaim(code, main: false, claim: true);
 
   //取消辅修
-  Future<void> cancelAssistantRepair(String code) async {
-    final result = await ProductApi().cancelAssistantRepair([code]);
-    if (!mounted) return;
-    SmartDialog.showToast(result.toastText);
-    await getWorkPackage();
+  Future<void> cancelAssistantRepair(String code) =>
+      _doClaim(code, main: false, claim: false);
+
+  // 同一车号的列表请求复用；车号切换时不能复用旧车号的在途请求
+  Future<void>? _packageInflight;
+  String? _packageInflightTrainCode;
+
+  // 列表按车号+用户缓存：与检修作业页一致的 15 秒 TTL，避免返回列表/切页重复拉整包
+  static final Map<String, WorkPackageList> _packageListCache = {};
+  static final Map<String, int> _packageListCacheAt = {};
+  static const Duration _packageListCacheTtl = Duration(seconds: 15);
+
+  String _packageCacheKey(String trainCode) =>
+      '${trainCode}_${Global.profile.permissions?.user.userId ?? ''}';
+
+  Future<void> getWorkPackage(
+      {bool reloadNodes = true, bool force = false}) async {
+    final trainCode = (trainNumSelected['code'] ?? '').toString();
+    final inflight = _packageInflight;
+    if (inflight != null && _packageInflightTrainCode == trainCode) {
+      if (!force) return inflight;
+      // 领活后的回读必须等旧请求结束再发新请求，否则旧响应会把乐观状态覆盖回去
+      await inflight;
+    }
+    final future = _loadPackages(
+      trainEntryCode: trainCode,
+      reloadNodes: reloadNodes,
+      force: force,
+    );
+    _packageInflight = future;
+    _packageInflightTrainCode = trainCode;
+    try {
+      await future;
+    } finally {
+      if (identical(_packageInflight, future)) {
+        _packageInflight = null;
+        _packageInflightTrainCode = null;
+      }
+    }
   }
 
-  //获取作业包
-  Future<void> getWorkPackage() async {
-    try {
-      //构建查询作业包参数
-      Map<String, dynamic> queryParameters = {
-        'trainEntryCode': trainNumSelected['code'],
-      };
-      //获取作业包
-      var r =
-          await ProductApi().getWorkPackage(queryParametrs: queryParameters);
+  /// 获取列表（命中 15 秒 TTL 缓存则直接返回），成功后写入缓存。
+  /// 领活/开工后的回读传 force=true，忽略缓存拿后端真实状态。
+  Future<WorkPackageList> _fetchPackageList(String trainCode,
+      {bool force = false}) async {
+    final cacheKey = _packageCacheKey(trainCode);
+    if (!force) {
+      final cached = _packageListCache[cacheKey];
+      final at = _packageListCacheAt[cacheKey];
+      final fresh = cached != null &&
+          at != null &&
+          DateTime.now().millisecondsSinceEpoch - at <
+              _packageListCacheTtl.inMilliseconds;
+      if (fresh) {
+        logger.i('[领取作业包] 命中列表缓存，跳过重复请求 车号=$trainCode');
+        return cached;
+      }
+    }
+    final r = await ProductApi()
+        .getWorkPackage(queryParametrs: {'trainEntryCode': trainCode});
+    final list = r.data;
+    if (list != null && list.isNotEmpty) {
+      _packageListCache[cacheKey] = r;
+      _packageListCacheAt[cacheKey] = DateTime.now().millisecondsSinceEpoch;
+    }
+    return r;
+  }
 
+  Future<void> _loadPackages(
+      {required String trainEntryCode,
+      required bool reloadNodes,
+      bool force = false}) async {
+    try {
+      final r =
+          await _fetchPackageList(trainEntryCode, force: force);
+      if (!mounted) return;
+      // 车号已切换：旧车号的慢响应不能再覆盖当前列表
+      if ((trainNumSelected['code'] ?? '').toString() != trainEntryCode) return;
       setState(() {
         workPackageList = r;
-        logger.i(workPackageList.toJson());
       });
+      // 不要在这里 toJson()：整包可能内嵌上百项点，序列化会拖慢列表刷新
+      logger.i('领取作业包列表条数=${workPackageList.data?.length ?? 0}');
 
       // 车号变更时，重新加载工序节点（分组依赖 repairProcCode）
-      await _loadMainNodes();
+      if (reloadNodes) unawaited(_loadMainNodes());
     } catch (e, stackTrace) {
       logger.e('getWorkPackage 方法中发生异常: $e\n堆栈信息: $stackTrace');
     }

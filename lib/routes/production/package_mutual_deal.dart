@@ -149,10 +149,10 @@ class _MutualDisposalPackagePageState extends State<MutualDisposalPackagePage> {
     final hasStart = startTime.isNotEmpty && startTime != 'null';
     if (uid.isEmpty) return '未获取到当前登录人，无法提交互检';
     if (claimedId.isEmpty || claimedId == 'null') {
-      return '请先在互检列表领取任务后再检查';
+      return '请先在互检列表领取任务后再作业';
     }
     if (claimedId != uid) return '该互检任务已被他人领取，无法提交';
-    if (!hasStart) return '请先在互检列表开工后再检查';
+    if (!hasStart) return '请先在互检列表开工后再作业';
     return '';
   }
 
