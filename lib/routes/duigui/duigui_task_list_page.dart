@@ -142,12 +142,23 @@ class _DuiguiTaskListPageState extends State<DuiguiTaskListPage> {
   Future<void> _openPlan(Map<String, dynamic> task) async {
     final planId = dgText(task, ['planId']);
     if (planId.isEmpty) return;
+    final received = dgBool(task['received']) ||
+        dgText(task, ['pushStatus']) == DgPushStatus.received;
+    final status = dgText(task, ['status']);
+    final phase = dgText(task, ['phase']);
+    final closed =
+        status == '4' || status == '5' || phase == DgPhase.done;
+    if (!received && !closed) {
+      showToast('请先接收任务后再进入检查');
+      return;
+    }
     final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => DuiguiPlanDetailPage(
           planId: planId,
           planName: dgText(task, ['planName']),
+          received: received,
         ),
       ),
     );
@@ -318,12 +329,16 @@ class _DuiguiTaskListPageState extends State<DuiguiTaskListPage> {
     final received = dgBool(task['received']) ||
         dgText(task, ['pushStatus']) == DgPushStatus.received;
     final receiveTime = dgText(task, ['receiveTime']);
+    final receiveText = dgDateTimeText(receiveTime);
     final assigned = dgInt(task, ['assigned']) ?? 0;
     final finished = dgInt(task, ['finished']) ?? 0;
     final problems = dgInt(task, ['problems']) ?? 0;
     final startTime = dgText(task, ['startTime']);
     final endTime = dgText(task, ['endTime']);
-    final closed = planStatus == '4' || planStatus == '5';
+    final closed = planStatus == '4' ||
+        planStatus == '5' ||
+        phase == DgPhase.done;
+    final canEnter = received || closed;
     final progress = assigned <= 0 ? 0.0 : finished / assigned;
 
     return Opacity(
@@ -391,7 +406,7 @@ class _DuiguiTaskListPageState extends State<DuiguiTaskListPage> {
                     const SizedBox(width: 4),
                     Expanded(
                       child: Text(
-                        '${dgDateText(startTime)} ~ ${dgDateText(endTime)}',
+                        '${dgDateTimeText(startTime)} ~ ${dgDateTimeText(endTime)}',
                         style: const TextStyle(fontSize: 11.5, color: kDgSub),
                       ),
                     ),
@@ -403,10 +418,10 @@ class _DuiguiTaskListPageState extends State<DuiguiTaskListPage> {
                     ),
                   ],
                 ),
-                if (received && receiveTime.isNotEmpty) ...[
+                if (received && receiveText != '—') ...[
                   const SizedBox(height: 4),
                   Text(
-                    '接收时间 $receiveTime',
+                    '接收时间 $receiveText',
                     style: const TextStyle(fontSize: 11, color: kDgSub),
                   ),
                 ],
@@ -467,7 +482,7 @@ class _DuiguiTaskListPageState extends State<DuiguiTaskListPage> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    if (!received)
+                    if (!received && !closed)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: OutlinedButton(
@@ -487,16 +502,22 @@ class _DuiguiTaskListPageState extends State<DuiguiTaskListPage> {
                         ),
                       ),
                     FilledButton(
-                      onPressed: () => _openPlan(task),
+                      onPressed: canEnter ? () => _openPlan(task) : null,
                       style: FilledButton.styleFrom(
                         backgroundColor: kDgPrimary,
+                        disabledBackgroundColor: const Color(0xFFCBD5E1),
+                        disabledForegroundColor: Colors.white,
                         visualDensity: VisualDensity.compact,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(16),
                         ),
                       ),
                       child: Text(
-                        closed ? '查看' : '进入检查',
+                        closed
+                            ? '查看'
+                            : received
+                                ? '进入检查'
+                                : '请先接收',
                         style: const TextStyle(fontSize: 12.5),
                       ),
                     ),

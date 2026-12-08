@@ -95,7 +95,8 @@ class InspectionPackagePage extends StatefulWidget {
 
 class _InspectionPackagePageState extends State<InspectionPackagePage> {
   List<Map<String, dynamic>> packageListUse = [];
-  bool _isLoading = true;
+  /// 是否正在后台刷新（不再用全屏转圈遮挡整个列表，首帧先渲染父包带过来的数据）
+  bool _refreshing = false;
   var logger = AppLogger.logger;
 
   /// 上次已知的作业项状态，接口慢或瞬时返回 0 时沿用，避免「待互检」闪成未完成
@@ -117,10 +118,15 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
   }
 
   Future<void> getCertainPackage() async {
+    if (!mounted) return;
     if (widget.packageList.isEmpty) {
-      if (mounted) setState(() => _isLoading = false);
+      setState(() {
+        packageListUse = const [];
+        _refreshing = false;
+      });
       return;
     }
+    setState(() => _refreshing = true);
     Map<String, dynamic> params = {
       'packageCode': widget.packageList[0]['packageCode'],
       'pageSize': 0,
@@ -136,7 +142,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
             .whereType<Map>()
             .map((item) => _mergeWithKnown(Map<String, dynamic>.from(item)))
             .toList();
-        _isLoading = false;
+        _refreshing = false;
         logger.i('[分包] 作业项数=${packageListUse.length} 状态='
             '${packageListUse.take(10).map((e) => "${e['code']}:${e['complete']}(${e['complete'].runtimeType})").toList()}');
         // 打印未识别状态，便于排查线上“做完了但什么都不显示”
@@ -196,38 +202,48 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         backgroundColor: Colors.white,
         elevation: 1,
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-        // 支持滚动（防止内容溢出）
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 1. 机车基本信息
-            _buildTrainInfo(),
-            const SizedBox(height: 16),
-            // 父包未领活提示：领活是开工的硬前置
-            if (!_parentClaimedByMe()) ...[
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFF4E5),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFF59E0B)),
-                ),
-                child: const Text(
-                  '该作业包尚未领取，请返回作业包列表领取主修/辅修后再开工',
-                  style: TextStyle(fontSize: 13, color: Color(0xFF92400E)),
-                ),
+      body: Column(
+        children: [
+          // 后台刷新中的小进度条，提示"正在同步最新状态"，但不遮挡已渲染的列表
+          if (_refreshing)
+            const LinearProgressIndicator(
+              minHeight: 2,
+              backgroundColor: Colors.transparent,
+              valueColor: AlwaysStoppedAnimation<Color>(Colors.blue),
+            ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 1. 机车基本信息
+                  _buildTrainInfo(),
+                  const SizedBox(height: 16),
+                  // 父包未领活提示：领活是开工的硬前置
+                  if (!_parentClaimedByMe()) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF4E5),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFF59E0B)),
+                      ),
+                      child: const Text(
+                        '该作业包尚未领取，请返回作业包列表领取主修/辅修后再开工',
+                        style: TextStyle(fontSize: 13, color: Color(0xFF92400E)),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  // 2. 作业项列表（父包带过来的首帧数据立即可见，后台同步回来后再刷新）
+                  ...packageListUse.map((task) => _buildTaskItem(task)).toList(),
+                ],
               ),
-              const SizedBox(height: 12),
-            ],
-            // 2. 作业项列表
-            ...packageListUse.map((task) => _buildTaskItem(task)).toList(),
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -524,6 +540,9 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                           if (!mounted) return;
                           if (!result.ok) {
                             SmartDialog.showToast(result.toastText);
+                            // 并发下他人先开工，后端返回「已由XX开工，仅可查看」，
+                            // 刷新列表让本项点切到查看态
+                            if (mounted) getCertainPackage();
                             return;
                           }
                           var navResult = await Navigator.push(
@@ -553,6 +572,23 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                   foregroundColor: Colors.white, // 文字颜色设为白色
                 ),
                 child: Text(_startingCode.isEmpty ? '开工' : '开工中...'),
+              )
+            // 父包或本项点已被他人实际开工：仅可查看（不显示开工/继续）
+            else if (!isCompleted &&
+                (_parentActualIsOther() || _itemActualIsOther(task)))
+              SizedBox(
+                height: 30,
+                child: OutlinedButton.icon(
+                  onPressed: () => _viewTaskDetail(task),
+                  icon: const Icon(Icons.visibility, size: 14),
+                  label:
+                      const Text('查看', style: TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
               )
             else if (!isCompleted && completeFlag == '6')
               ElevatedButton(
@@ -724,6 +760,30 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     return uid.isNotEmpty && id != null && id.toString() == uid;
   }
 
+  /// 实际施修人 id（后端开工时原子写入）
+  String _actualExecutorId(Map<String, dynamic> task) =>
+      (task['actualExecutorId'] ?? '').toString().trim();
+
+  String _parentActualExecutorId() =>
+      (widget.parentPackage?['actualExecutorId'] ?? '').toString().trim();
+
+  bool _parentHasActual() => _parentActualExecutorId().isNotEmpty;
+
+  bool _parentActualIsMe() {
+    final id = _parentActualExecutorId();
+    return id.isNotEmpty && _isMeId(id);
+  }
+
+  /// 父包已被他人实际开工：本人只能查看
+  bool _parentActualIsOther() =>
+      _parentHasActual() && !_parentActualIsMe();
+
+  /// 本项点已被他人实际开工
+  bool _itemActualIsOther(Map<String, dynamic> task) {
+    final id = _actualExecutorId(task);
+    return id.isNotEmpty && !_isMeId(id);
+  }
+
   /// 父作业包是否已由当前人领取（领活是分包开工的硬前置）
   bool _parentClaimedByMe() {
     final pkg = widget.parentPackage;
@@ -734,11 +794,18 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         (pkg['assistantId']?.toString() == uid);
   }
 
-  /// 作业项是否可开工：父包已领活，且执行人为空或本人
+  /// 作业项是否可开工：父包已领活、父包未被他人实际开工、
+  /// 本项点未被他人开工，且项点执行人为空或本人
   bool _canStartItem(Map<String, dynamic> task) {
     if (!_parentClaimedByMe()) return false;
-    final executorId = (task['executorId'] ?? '').toString().trim();
-    return executorId.isEmpty || executorId == _currentUserId();
+    if (_parentActualIsOther()) return false;
+    if (_itemActualIsOther(task)) return false;
+    // 注意：这里不再校验项点 executorId 是否等于本人。
+    // 原因：后端答复明确 executorId 保持为「计划/派工执行人」，actualExecutorId 才是「实际施修人」。
+    // 辅修只要领了父包辅修角色，任何项点都能调开工接口；
+    // 后端用 ACTUAL_EXECUTOR_ID IS NULL 原子认领保证并发安全，
+    // 前端不应在项点级再用 executorId 拦辅修。
+    return true;
   }
 
   /// 开工接口只传必要字段：剔除作业项/作业内容/数据项等大集合

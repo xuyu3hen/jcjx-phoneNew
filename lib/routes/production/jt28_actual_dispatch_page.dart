@@ -1,0 +1,2048 @@
+import 'package:flutter/material.dart';
+
+import '../../index.dart';
+
+/// 机统28实际派工页面
+/// 入口：消息中心调令列表 shuntingType=20（Jt28提报单），点击"查看"后跳转至此
+class Jt28ActualDispatchPage extends StatefulWidget {
+  final String code;
+  final String trainEntryCode;
+
+  const Jt28ActualDispatchPage({
+    Key? key,
+    required this.code,
+    required this.trainEntryCode,
+  }) : super(key: key);
+
+  @override
+  State<Jt28ActualDispatchPage> createState() => _Jt28ActualDispatchPageState();
+}
+
+class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
+  final _logger = AppLogger.logger;
+
+  bool _loading = true;
+  List<Map<String, dynamic>> _rows = [];
+  final ScrollController _scrollController = ScrollController();
+
+  // 车间树（用于弹窗里找班组）
+  final List<Map<String, dynamic>> _deptTree = [];
+
+  // completeStatus 兜底映射
+  static const Map<int, String> _completeStatusMap = {
+    0: '待施修',
+    1: '待派工',
+    2: '待互检',
+    3: '待专检',
+    4: '已完成',
+    5: '已放行',
+    6: '已开工',
+  };
+
+  static const Map<int, Color> _completeStatusColor = {
+    0: Colors.orangeAccent,
+    1: Colors.yellowAccent,
+    2: Colors.blueAccent,
+    3: Colors.purpleAccent,
+    4: Colors.green,
+    5: Colors.teal,
+    6: Colors.lightBlueAccent,
+  };
+
+  static const Map<int, String> _dispatchModeMap = {
+    0: '车间自修',
+    1: '安指派工',
+    2: '自检自修',
+    3: '车间派工',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+    _init();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _init() async {
+    setState(() => _loading = true);
+    await Future.wait([
+      _loadDeptTree(),
+      _loadList(),
+    ]);
+  }
+
+  Future<void> _loadDeptTree() async {
+    if (_deptTree.isNotEmpty) return;
+    try {
+      final res = await ProductApi().getDeptTreeByParentIdList(
+        queryParametrs: {'parentIdList': 227},
+      );
+      if (res is List) {
+        for (final e in res) {
+          if (e is Map) _deptTree.add(Map<String, dynamic>.from(e));
+        }
+      }
+    } catch (e) {
+      debugPrint('_loadDeptTree fail: $e');
+    }
+  }
+
+  Future<void> _loadList() async {
+    try {
+      setState(() => _loading = true);
+      final res = await ProductApi().selectNotCompletedJt28(
+        queryParametrs: {
+          'code': widget.code,
+          'trainEntryCode': widget.trainEntryCode,
+          'pageNum': 1,
+          'pageSize': 50,
+        },
+      );
+      _logger.i('[Jt28ActualDispatch] 返回: $res');
+      List<Map<String, dynamic>> rows = [];
+      if (res is Map) {
+        final rawRows = res['rows'];
+        if (rawRows is List) {
+          rows = rawRows
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      }
+      // ===== 调试: 打印权限和每行 dispatchStatus =====
+      final perms = Global.profile.permissions?.permissions ?? [];
+      _logger.i('[Jt28ActualDispatch] 当前账号权限列表: $perms');
+      for (var i = 0; i < rows.length; i++) {
+        final r = rows[i];
+        _logger.i('[Jt28ActualDispatch] 行$i dispatchStatus='
+            '${r['dispatchStatus']}(${r['dispatchStatus']?.runtimeType}) '
+            'dispatchStatusName=${r['dispatchStatusName']} '
+            'deptId=${r['deptId']} team=${r['team']}');
+      }
+      // ==============================================
+      if (!mounted) return;
+      setState(() {
+        _rows = rows;
+        _loading = false;
+      });
+    } catch (e, st) {
+      _logger.e('[Jt28ActualDispatch] 加载失败: $e', e, st);
+      if (!mounted) return;
+      setState(() => _loading = false);
+      showToast('加载失败');
+    }
+  }
+
+  void _onScroll() {
+    // 暂不分页，一次全查
+  }
+
+  // ========== 弹窗入口 ==========
+
+  bool _hasPerm(String perm) {
+    final perms = Global.profile.permissions?.permissions;
+    if (perms == null || perms.isEmpty) return false;
+    return perms.contains(perm) || perms.contains('*:*:*');
+  }
+
+  /// 派工弹窗
+  void _openDispatchDialog(Map<String, dynamic> row) {
+    showDialog(
+      context: context,
+      builder: (_) => _DispatchDialog(
+        row: row,
+        deptTree: _deptTree,
+        onSaved: () => _loadList(),
+      ),
+    );
+  }
+
+  /// 编辑施修方案弹窗
+  void _openEditNoticeDialog(Map<String, dynamic> row) {
+    showDialog(
+      context: context,
+      builder: (_) => _EditNoticeDialog(
+        row: row,
+        deptTree: _deptTree,
+        onSaved: () => _loadList(),
+      ),
+    );
+  }
+
+  // ========== UI ==========
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('机统28实际派工'),
+        actions: [
+          TextButton.icon(
+            onPressed: _loadList,
+            icon: const Icon(Icons.refresh, size: 18, color: Colors.black87),
+            label: const Text('刷新', style: TextStyle(color: Colors.black87)),
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _rows.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.inbox, size: 64, color: Colors.grey.shade300),
+                      const SizedBox(height: 12),
+                      Text('暂无数据',
+                          style: TextStyle(fontSize: 16, color: Colors.grey.shade600)),
+                    ],
+                  ),
+                )
+              : ListView.builder(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.all(8),
+                  itemCount: _rows.length,
+                  itemBuilder: (_, i) => _buildItemCard(_rows[i]),
+                ),
+    );
+  }
+
+  Widget _buildItemCard(Map<String, dynamic> item) {
+    final trainType = item['trainType']?.toString() ?? '';
+    final trainNum = item['trainNum']?.toString() ?? '';
+    final ends = item['ends']?.toString() ?? '';
+    final faultDesc = item['faultDescription']?.toString() ?? '';
+    final jcNodeName = item['jcNodeName']?.toString() ?? '';
+    final deptName = item['deptName']?.toString() ?? '';
+    final teamName = item['teamName']?.toString() ?? '';
+    final riskLevel = item['riskLevel']?.toString() ?? '';
+    final processMainNode = item['processMainNode']?.toString() ?? '';
+    final scheduleNodeName = item['scheduleNodeName']?.toString() ?? '';
+
+    // 状态
+    final dispatchStatusName = item['dispatchStatusName']?.toString() ?? '';
+    final ds = item['dispatchStatus'];
+    final dispatchStatus = ds is num
+        ? ds.toInt()
+        : int.tryParse(ds?.toString() ?? '') ?? -1;
+    final completeStatus = item['completeStatus'] is int
+        ? item['completeStatus'] as int
+        : int.tryParse(item['completeStatus']?.toString() ?? '') ?? -1;
+    final statusLabel = dispatchStatusName.isNotEmpty
+        ? dispatchStatusName
+        : _completeStatusMap[completeStatus] ?? '未知';
+    final statusColor = _completeStatusColor[completeStatus] ?? Colors.grey;
+
+    // 派工方式
+    final dm = item['dispatchMode'];
+    final dispatchMode = dm is num
+        ? dm.toInt()
+        : int.tryParse(dm?.toString() ?? '') ?? -1;
+    final dispatchModeName = item['dispatchModeName']?.toString() ?? '';
+    final modeLabel = dispatchModeName.isNotEmpty
+        ? dispatchModeName
+        : _dispatchModeMap[dispatchMode] ?? '';
+
+    final canDispatch = dispatchStatus == 40 || dispatchStatus == 50;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '$trainType $trainNum${ends.isNotEmpty ? ends : ''}',
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.bold),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: statusColor,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      statusLabel,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (modeLabel.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('派工方式: $modeLabel',
+                    style: TextStyle(
+                        fontSize: 12, color: Colors.grey.shade600)),
+              ),
+            const SizedBox(height: 8),
+            if (faultDesc.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 70,
+                      child: Text('故障现象:',
+                          style: TextStyle(
+                              fontSize: 13, color: Colors.grey.shade600)),
+                    ),
+                    Expanded(child: Text(faultDesc, style: const TextStyle(fontSize: 13))),
+                  ],
+                ),
+              ),
+            if (jcNodeName.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 70,
+                      child: Text('故障零部件:',
+                          style: TextStyle(
+                              fontSize: 13, color: Colors.grey.shade600)),
+                    ),
+                    Expanded(child: Text(jcNodeName, style: const TextStyle(fontSize: 13))),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                _tag('工序节点', processMainNode),
+                if (scheduleNodeName.isNotEmpty) _tag('排程节点', scheduleNodeName),
+                _tag('责任车间', deptName),
+                if (teamName.isNotEmpty) _tag('班组', teamName),
+                if (riskLevel.isNotEmpty) _tag('风险等级', riskLevel),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (canDispatch && _hasPerm('jt28Dispatch:edit2')) ...[
+                  SizedBox(
+                    height: 34,
+                    child: ElevatedButton.icon(
+                      onPressed: () => _openEditNoticeDialog(item),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.orange,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                      icon: const Icon(Icons.edit_note, size: 16),
+                      label: const Text('编辑施修方案'),
+                    ),
+                  ),
+                  if (_hasPerm('jt28Dispatch:edit')) const SizedBox(width: 8),
+                ],
+                if (canDispatch && _hasPerm('jt28Dispatch:edit'))
+                  SizedBox(
+                    height: 34,
+                    child: ElevatedButton.icon(
+                      onPressed: () => _openDispatchDialog(item),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.blue,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                      ),
+                      icon: const Icon(Icons.assignment, size: 16),
+                      label: const Text('派工'),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tag(String label, String value) {
+    if (value.isEmpty) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade100,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: Colors.grey.shade300!),
+      ),
+      child: Text('$label: $value',
+          style: TextStyle(fontSize: 11, color: Colors.grey.shade700)),
+    );
+  }
+}
+
+// ========== 派工弹窗 ==========
+
+class _DispatchDialog extends StatefulWidget {
+  final Map<String, dynamic> row;
+  final List<Map<String, dynamic>> deptTree;
+  final VoidCallback onSaved;
+
+  const _DispatchDialog({
+    required this.row,
+    required this.deptTree,
+    required this.onSaved,
+  });
+
+  @override
+  State<_DispatchDialog> createState() => _DispatchDialogState();
+}
+
+class _DispatchDialogState extends State<_DispatchDialog> {
+  final _logger = AppLogger.logger;
+
+  // 只读基础信息
+  late final String _deptName = widget.row['deptName']?.toString() ?? '';
+  late final int? _deptId = int.tryParse(widget.row['deptId']?.toString() ?? '');
+  late final String _repairProcCode = widget.row['repairProcCode']?.toString() ?? '';
+  late final String _trainNum = widget.row['trainNum']?.toString() ?? '';
+  late final String _ends = widget.row['ends']?.toString() ?? '';
+  late final dynamic _dispatchMode = widget.row['dispatchMode'];
+
+  // 表单
+  Map<String, dynamic>? _selectedTeam;       // 班组 { deptId, deptName }
+  final List<Map<String, dynamic>> _candidateUsers = []; // 施修人候选 [{ userId, nickName }]
+  final List<Map<String, dynamic>> _selectedCandidates = []; // 已选施修人
+  Map<String, dynamic>? _mutualPerson;       // 互检 { userId, nickName }
+  final List<Map<String, dynamic>> _mutualCandidates = [];
+  Map<String, dynamic>? _specialPerson;      // 专检 { userId, nickName }
+  final List<Map<String, dynamic>> _specialCandidates = [];
+  Map<String, dynamic>? _selectedNode;        // 完成工序节点 { code, name }
+  final List<Map<String, dynamic>> _nodeOptions = [];
+  Map<String, dynamic>? _selectedScheduleNode;// 完成排程节点 { scheduleNodeCode, scheduleNodeName }
+  final List<Map<String, dynamic>> _scheduleNodeOptions = [];
+
+  // 签收人多行：每行为 { roleId, roleName, peopleList, peopleSelected }
+  final List<Map<String, dynamic>> _auditRows = [];
+  final List<Map<String, dynamic>> _allRoles = [];
+
+  bool _loading = true;
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    setState(() => _loading = true);
+
+    // 1. 初始化已有班组
+    final existingTeamId = widget.row['team'];
+    final existingTeamName = widget.row['teamName']?.toString() ?? '';
+    if (existingTeamId != null) {
+      final idStr = existingTeamId.toString();
+      final idNum = int.tryParse(idStr);
+      if (idNum != null) {
+        _selectedTeam = {'deptId': idNum, 'deptName': existingTeamName};
+      }
+    }
+
+    // 2. 回填施修人
+    final cids = widget.row['candidateUserIdList']?.toString() ?? '';
+    final cnames = widget.row['candidateUserNameList']?.toString() ?? '';
+    if (cids.isNotEmpty && cnames.isNotEmpty) {
+      final idList = cids.split(',');
+      final nameList = cnames.split(',');
+      for (var i = 0; i < idList.length; i++) {
+        if (i < nameList.length) {
+          final uid = int.tryParse(idList[i].trim()) ?? idList[i].trim();
+          _selectedCandidates.add({'userId': uid, 'nickName': nameList[i].trim()});
+        }
+      }
+    }
+
+    // 3. 回填互检
+    final mId = widget.row['mutualInspectionPersonnel'];
+    final mName = widget.row['mutualName']?.toString() ?? '';
+    if (mId != null && mName.isNotEmpty) {
+      final idNum = mId is num ? mId.toInt() : int.tryParse(mId.toString());
+      if (idNum != null) _mutualPerson = {'userId': idNum, 'nickName': mName};
+    }
+
+    // 4. 回填专检
+    final sId = widget.row['specialInspectionPersonnel'];
+    final sName = widget.row['specialName']?.toString() ?? '';
+    if (sId != null && sName.isNotEmpty) {
+      final idNum = sId is num ? sId.toInt() : int.tryParse(sId.toString());
+      if (idNum != null) _specialPerson = {'userId': idNum, 'nickName': sName};
+    }
+
+    // 5. 回填完成工序节点
+    final mainPoint = widget.row['mainProcessPoint']?.toString() ?? '';
+    final pName = widget.row['processMainNode']?.toString() ?? '';
+    if (mainPoint.isNotEmpty || pName.isNotEmpty) {
+      _selectedNode = {'code': mainPoint, 'name': pName};
+    }
+
+    // 6. 回填完成排程节点
+    final schedCode = widget.row['scheduleNodeCode']?.toString() ?? '';
+    final schedName = widget.row['scheduleNodeName']?.toString() ?? '';
+    if (schedCode.isNotEmpty || schedName.isNotEmpty) {
+      _selectedScheduleNode = {'scheduleNodeCode': schedCode, 'scheduleNodeName': schedName};
+    }
+
+    // 7. 并发加载候选
+    await Future.wait([
+      _loadTeamCandidates(),       // 班组下拉
+      if (_selectedTeam != null) _loadWorkerCandidates(), // 班组成员
+      _loadMutualCandidates(),     // 互检专检候选
+      _loadNodeOptions(),          // 工序节点
+      _loadScheduleNodeOptions(),  // 排程节点
+      _loadAuditRows(),            // 签收人
+    ]);
+
+    if (!mounted) return;
+    setState(() => _loading = false);
+  }
+
+  // ---------- 候选加载 ----------
+
+  Future<void> _loadTeamCandidates() async {
+    // 找 _deptId 对应的车间节点，取其 children
+    if (_deptId == null) return;
+    final dept = _findDept(_deptId!);
+    if (dept == null) return;
+    final children = dept['children'];
+    if (children is List) {
+      // 回填 _selectedTeam 可能需要 deptId 为 int
+      if (_selectedTeam != null) {
+        // 保持已选
+      }
+      // 暂存：直接存在 _deptTree 里，buildTeamPicker 会从 _findDept.children 取
+    }
+  }
+
+  Map<String, dynamic>? _findDept(int deptId) {
+    for (final d in widget.deptTree) {
+      if (int.tryParse(d['deptId']?.toString() ?? '') == deptId) return d;
+      final children = d['children'];
+      if (children is List) {
+        for (final c in children) {
+          if (c is Map<String, dynamic> &&
+              int.tryParse(c['deptId']?.toString() ?? '') == deptId) {
+            return c;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<void> _loadWorkerCandidates() async {
+    if (_selectedTeam == null) return;
+    final teamId = _selectedTeam!['deptId'];
+    if (teamId == null) return;
+    try {
+      final res = await ProductApi().getTeamUser(
+        queryParametrs: {
+          'pageNum': 0,
+          'pageSize': 0,
+          'deptId': teamId,
+        },
+      );
+      _candidateUsers.clear();
+      if (res is List) {
+        for (final e in res) {
+          if (e is Map) {
+            final uid = e['userId'] is num
+                ? (e['userId'] as num).toInt()
+                : int.tryParse(e['userId']?.toString() ?? '') ?? e['userId'];
+            _candidateUsers.add({
+              'userId': uid,
+              'nickName': e['nickName']?.toString() ?? '',
+            });
+          }
+        }
+      }
+      // 合并已选值（可能不在候选里）
+      for (final s in _selectedCandidates) {
+        if (!_candidateUsers.any((c) => '${c['userId']}' == '${s['userId']}')) {
+          _candidateUsers.add(s);
+        }
+      }
+      if (mounted) setState(() {});
+    } catch (e) {
+      _logger.e('_loadWorkerCandidates fail: $e');
+    }
+  }
+
+  Future<void> _loadMutualCandidates() async {
+    final riskLevel = widget.row['riskLevel']?.toString() ?? '';
+    if (riskLevel.isEmpty || _deptId == null) return;
+    try {
+      await Future.wait([
+        _fetchPersonList(isSpecialCheck: true, target: _specialCandidates),
+        _fetchPersonList(isSpecialCheck: false, target: _mutualCandidates),
+      ]);
+      if (mounted) setState(() {});
+    } catch (e) {
+      _logger.e('_loadMutualCandidates fail: $e');
+    }
+  }
+
+  Future<void> _fetchPersonList({
+    required bool isSpecialCheck,
+    required List<Map<String, dynamic>> target,
+  }) async {
+    final riskLevel = widget.row['riskLevel']?.toString() ?? '';
+    final res = await ProductApi().getUserListByPostAndDeptId(
+      queryParametrs: {
+        'riskLevel': riskLevel,
+        'deptId': _deptId,
+        'isSpecialCheck': isSpecialCheck,
+      },
+    );
+    target.clear();
+    final list = res is List ? res : (res is Map && res['rows'] is List ? res['rows'] : []);
+    for (final e in list) {
+      if (e is Map) {
+        final uid = e['userId'] is num
+            ? (e['userId'] as num).toInt()
+            : int.tryParse(e['userId']?.toString() ?? '') ?? e['userId'];
+        target.add({
+          'userId': uid,
+          'nickName': e['nickName']?.toString() ?? '',
+        });
+      }
+    }
+  }
+
+  Future<void> _loadNodeOptions() async {
+    if (_dispatchMode == 1 || _dispatchMode == '1') return;
+    if (_deptId == null) return;
+    try {
+      final res = await ProductApi().getRepairMainNodeAll(
+        queryParametrs: {
+          'deptIds': _deptId,
+          'repairProcCode': _repairProcCode,
+          'pageNum': 0,
+          'pageSize': 0,
+        },
+      );
+      _nodeOptions.clear();
+      final rows = res.rows ?? [];
+      for (final e in rows) {
+        _nodeOptions.add({
+          'code': e.code ?? '',
+          'name': e.name ?? '',
+        });
+      }
+      if (mounted) setState(() {});
+    } catch (e) {
+      _logger.e('_loadNodeOptions fail: $e');
+    }
+  }
+
+  Future<void> _loadScheduleNodeOptions() async {
+    if (_dispatchMode == 1 || _dispatchMode == '1') return;
+    final code = _selectedNode?['code'];
+    if (code == null || code.toString().isEmpty) return;
+    try {
+      final res = await ProductApi().getMainNodeSchedleNodeAll(
+        queryParametrs: {
+          'repairMainNodeCode': code,
+          'pageNum': 0,
+          'pageSize': 0,
+        },
+      );
+      _scheduleNodeOptions.clear();
+      final list = res is Map && res['rows'] is List ? res['rows'] : (res is List ? res : []);
+      for (final e in list) {
+        if (e is Map) {
+          _scheduleNodeOptions.add({
+            'scheduleNodeCode': e['scheduleNodeCode']?.toString() ?? '',
+            'scheduleNodeName': e['scheduleNodeName']?.toString() ?? '',
+          });
+        }
+      }
+      if (mounted) setState(() {});
+    } catch (e) {
+      _logger.e('_loadScheduleNodeOptions fail: $e');
+    }
+  }
+
+  Future<void> _loadAuditRows() async {
+    try {
+      final roles = await ProductApi().listAllRole();
+      _allRoles.clear();
+      for (final r in roles) {
+        if (r is Map) {
+          _allRoles.add({
+            'roleId': r['roleId']?.toString() ?? '',
+            'roleName': r['roleName']?.toString() ?? '',
+          });
+        }
+      }
+      // 找"工长"
+      final gzRole = _allRoles.firstWhere(
+        (r) => (r['roleName'] ?? '').trim() == '工长',
+        orElse: () => <String, dynamic>{},
+      );
+      _auditRows.add({
+        'roleId': gzRole['roleId'] ?? '',
+        'roleName': gzRole['roleName'] ?? '',
+        'peopleList': <Map<String, dynamic>>[],
+        'peopleSelected': <Map<String, dynamic>>[],
+      });
+      if (gzRole['roleId'] != null && gzRole['roleId'].toString().isNotEmpty) {
+        await _loadAuditRowPeople(_auditRows.last);
+      }
+      if (mounted) setState(() {});
+    } catch (e) {
+      _logger.e('_loadAuditRows fail: $e');
+    }
+  }
+
+  Future<void> _loadAuditRowPeople(Map<String, dynamic> row) async {
+    final roleId = row['roleId']?.toString() ?? '';
+    if (roleId.isEmpty) return;
+    try {
+      final result = await ProductApi().getUserListByRoleIdList([roleId]);
+      final list = result[roleId] ?? [];
+      final people = <Map<String, dynamic>>[];
+      for (final e in list) {
+        if (e is Map) {
+          final uid = e['userId'] is num
+              ? (e['userId'] as num).toInt()
+              : int.tryParse(e['userId']?.toString() ?? '') ?? e['userId'];
+          people.add({
+            'userId': uid,
+            'nickName': e['nickName']?.toString() ?? '',
+            'deptId': e['deptId'],
+          });
+        }
+      }
+      row['peopleList'] = people;
+      row['peopleSelected'] = List<Map<String, dynamic>>.from(people);
+      if (mounted) setState(() {});
+    } catch (e) {
+      _logger.e('_loadAuditRowPeople fail: $e');
+    }
+  }
+
+  // ---------- 联动 ----------
+
+  Future<void> _onTeamChanged(Map<String, dynamic>? team) async {
+    setState(() {
+      _selectedTeam = team;
+      _selectedCandidates.clear();
+      _candidateUsers.clear();
+    });
+    if (team == null) return;
+    // 加载班组成员
+    await _loadWorkerCandidates();
+    // 加载模板
+    await _loadTeamTemplate();
+    // 重签签收人
+    for (final r in _auditRows) {
+      if (r['roleId']?.toString().isNotEmpty == true) {
+        await _loadAuditRowPeople(r);
+      }
+    }
+  }
+
+  Future<void> _loadTeamTemplate() async {
+    if (_selectedTeam == null || _deptId == null) return;
+    try {
+      final list = await ProductApi().selectPreDispatchTemplate(
+        queryParametrs: {
+          'deptId': _deptId,
+          'teamId': _selectedTeam!['deptId'],
+          'repairMainNodeName': _selectedNode?['name'] ?? '',
+          'pageNum': 0,
+          'pageSize': 0,
+        },
+      );
+      if (list is List && list.isNotEmpty) {
+        final tpl = list.first;
+        if (tpl is Map) {
+          final eids = tpl['executorIdList']?.toString() ?? '';
+          final enames = tpl['executorNameList']?.toString() ?? '';
+          if (eids.isNotEmpty && enames.isNotEmpty) {
+            final ids = eids.split(',');
+            final names = enames.split(',');
+            _selectedCandidates.clear();
+            for (var i = 0; i < ids.length && i < names.length; i++) {
+              final uid = int.tryParse(ids[i].trim()) ?? ids[i].trim();
+              _selectedCandidates.add({'userId': uid, 'nickName': names[i].trim()});
+            }
+            if (mounted) setState(() {});
+          }
+        }
+      }
+    } catch (e) {
+      _logger.e('_loadTeamTemplate fail: $e');
+    }
+  }
+
+  Future<void> _onNodeChanged(Map<String, dynamic>? node) async {
+    setState(() {
+      _selectedNode = node;
+      _selectedScheduleNode = null;
+      _scheduleNodeOptions.clear();
+    });
+    if (node != null && node['code']?.toString().isNotEmpty == true) {
+      await _loadScheduleNodeOptions();
+    }
+  }
+
+  // ---------- 校验 & 保存 ----------
+
+  bool get _isAnZhi => _dispatchMode == 1 || _dispatchMode == '1';
+
+  Future<void> _submit() async {
+    if (_selectedTeam == null) {
+      showToast('班组不能为空');
+      return;
+    }
+
+    // 组装 shuntingNoticeList
+    final shuntingNoticeList = <Map<String, dynamic>>[];
+    for (final row in _auditRows) {
+      final selected = row['peopleSelected'] as List? ?? [];
+      for (final p in selected) {
+        if (p is Map) {
+          shuntingNoticeList.add({
+            'auditDeptId': p['deptId'] ?? _deptId,
+            'auditUserId': p['userId'],
+            'auditUserName': p['nickName'] ?? '',
+            'shuntingCode': widget.row['code']?.toString() ?? '',
+            'shuntingType': 20,
+            'status': 0,
+            'content': '$_trainNum$_ends车间自修，需派工至个人',
+          });
+        }
+      }
+    }
+
+    // 组装请求体
+    final body = <String, dynamic>{
+      'code': widget.row['code']?.toString() ?? '',
+      'team': _selectedTeam!['deptId'],
+      'teamName': _selectedTeam!['deptName'],
+      'candidateUserNameList': _selectedCandidates.map((e) => e['nickName']).join(','),
+      'candidateUserIdList': _selectedCandidates.map((e) => '${e['userId']}').join(','),
+      'mutualInspectionPersonnel': _mutualPerson?['userId'],
+      'mutualName': _mutualPerson?['nickName'],
+      'specialInspectionPersonnel': _specialPerson?['userId'],
+      'specialName': _specialPerson?['nickName'],
+      'shuntingNoticeList': shuntingNoticeList,
+    };
+    if (!_isAnZhi) {
+      body['mainProcessPoint'] = _selectedNode?['code'];
+      body['processMainNode'] = _selectedNode?['name'];
+      body['scheduleNodeCode'] = _selectedScheduleNode?['scheduleNodeCode'];
+      body['scheduleNodeName'] = _selectedScheduleNode?['scheduleNodeName'];
+    }
+
+    _logger.i('[派工保存] body: $body');
+    setState(() => _submitting = true);
+    SmartDialog.showLoading(msg: '保存中');
+    try {
+      final res = await ProductApi().updateUserId(body);
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      if (!mounted) return;
+      Navigator.pop(context);
+      widget.onSaved();
+    } catch (e) {
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      showToast('保存失败: $e');
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  // ---------- UI ----------
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      insetPadding: const EdgeInsets.all(12),
+      child: Container(
+        constraints: const BoxConstraints(maxHeight: 680),
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                    child: Row(
+                      children: [
+                        const Text('编辑派工',
+                            style: TextStyle(
+                                fontSize: 18, fontWeight: FontWeight.bold)),
+                        const Spacer(),
+                        IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => Navigator.pop(context)),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _readonly('责任车间', _deptName),
+                          const SizedBox(height: 12),
+                          _teamPicker(),
+                          const SizedBox(height: 12),
+                          _candidatePicker(),
+                          const SizedBox(height: 12),
+                          _personPicker(
+                            label: '互检',
+                            candidates: _mutualCandidates,
+                            value: _mutualPerson,
+                            onChanged: (v) => setState(() => _mutualPerson = v),
+                          ),
+                          const SizedBox(height: 12),
+                          _personPicker(
+                            label: '专检',
+                            candidates: _specialCandidates,
+                            value: _specialPerson,
+                            onChanged: (v) => setState(() => _specialPerson = v),
+                          ),
+                          const SizedBox(height: 16),
+                          if (!_isAnZhi) ...[
+                            _nodePicker(),
+                            const SizedBox(height: 12),
+                            _scheduleNodePicker(),
+                            const SizedBox(height: 16),
+                          ],
+                          _auditSection(),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('取消'),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed: _submitting ? null : _submit,
+                          child: Text(_submitting ? '保存中…' : '保存'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _readonly(String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 80,
+          child: Text('$label:', style: const TextStyle(color: Colors.grey, fontSize: 14)),
+        ),
+        Expanded(
+          child: Text(value,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+        ),
+      ],
+    );
+  }
+
+  Widget _teamPicker() {
+    final dept = _findDept(_deptId!);
+    final teams = dept != null && dept['children'] is List
+        ? (dept['children'] as List).whereType<Map>().toList()
+        : <Map<String, dynamic>>[];
+    return _pickerField(
+      label: '班组 *',
+      canClear: true,
+      displayText: _selectedTeam?['deptName']?.toString() ?? '',
+      onTap: () async {
+        final v = await _pickSingle(
+          title: '选择班组',
+          items: teams
+              .map<Map<String, dynamic>>((e) => {
+                    'deptId': int.tryParse(e['deptId']?.toString() ?? '') ?? 0,
+                    'deptName': e['deptName']?.toString() ?? '',
+                  })
+              .toList(),
+          labelKey: 'deptName',
+        );
+        if (mounted) _onTeamChanged(v);
+      },
+      onClear: _selectedTeam != null
+          ? () => _onTeamChanged(null)
+          : null,
+    );
+  }
+
+  Widget _candidatePicker() {
+    return _multiPickerField(
+      label: '施修人',
+      selected: _selectedCandidates,
+      candidates: _candidateUsers,
+      labelKey: 'nickName',
+      onChanged: (v) {
+        setState(() {
+          _selectedCandidates
+            ..clear()
+            ..addAll(v);
+        });
+      },
+    );
+  }
+
+  Widget _personPicker({
+    required String label,
+    required List<Map<String, dynamic>> candidates,
+    required Map<String, dynamic>? value,
+    required ValueChanged<Map<String, dynamic>?> onChanged,
+  }) {
+    return _pickerField(
+      label: label,
+      canClear: value != null,
+      displayText: value?['nickName']?.toString() ?? '',
+      onTap: () async {
+        final v = await _pickSingle(
+          title: '选择$label',
+          items: candidates,
+          labelKey: 'nickName',
+        );
+        if (mounted) onChanged(v);
+      },
+      onClear: value != null ? () => onChanged(null) : null,
+    );
+  }
+
+  Widget _nodePicker() {
+    return _pickerField(
+      label: '完成工序节点',
+      canClear: _selectedNode != null,
+      displayText: _selectedNode?['name']?.toString() ?? '',
+      onTap: () async {
+        final v = await _pickSingle(
+          title: '选择完成工序节点',
+          items: _nodeOptions,
+          labelKey: 'name',
+        );
+        if (mounted) _onNodeChanged(v);
+      },
+      onClear: _selectedNode != null ? () => _onNodeChanged(null) : null,
+    );
+  }
+
+  Widget _scheduleNodePicker() {
+    return _pickerField(
+      label: '完成排程节点',
+      canClear: _selectedScheduleNode != null,
+      displayText: _selectedScheduleNode?['scheduleNodeName']?.toString() ?? '',
+      onTap: () async {
+        final v = await _pickSingle(
+          title: '选择完成排程节点',
+          items: _scheduleNodeOptions,
+          labelKey: 'scheduleNodeName',
+        );
+        setState(() {
+          _selectedScheduleNode = v;
+        });
+      },
+      onClear: _selectedScheduleNode != null
+          ? () => setState(() => _selectedScheduleNode = null)
+          : null,
+    );
+  }
+
+  Widget _auditSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: const [
+            Text('签收人',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          ],
+        ),
+        const SizedBox(height: 8),
+        for (var i = 0; i < _auditRows.length; i++) ...[
+          _auditRow(i),
+          const SizedBox(height: 6),
+        ],
+        if (_auditRows.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () {
+                setState(() {
+                  _auditRows.add({
+                    'roleId': '',
+                    'roleName': '',
+                    'peopleList': <Map<String, dynamic>>[],
+                    'peopleSelected': <Map<String, dynamic>>[],
+                  });
+                });
+              },
+              icon: const Icon(Icons.add, size: 16),
+              label: const Text('新增签收人'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _auditRow(int index) {
+    final row = _auditRows[index];
+    final isLast = index == _auditRows.length - 1;
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade50,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: Colors.grey.shade200!),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text('角色: ',
+                  style: TextStyle(fontSize: 13, color: Colors.grey)),
+              Expanded(
+                child: InkWell(
+                  onTap: () async {
+                    final v = await _pickSingle(
+                      title: '选择角色',
+                      items: _allRoles,
+                      labelKey: 'roleName',
+                    );
+                    if (v != null && mounted) {
+                      row['roleId'] = v['roleId'];
+                      row['roleName'] = v['roleName'];
+                      row['peopleSelected'] = <Map<String, dynamic>>[];
+                      await _loadAuditRowPeople(row);
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 6),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.grey.shade300!),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      row['roleName']?.toString().isEmpty == true
+                          ? '请选择'
+                          : row['roleName']?.toString() ?? '请选择',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: row['roleName']?.toString().isEmpty == true
+                            ? Colors.grey
+                            : Colors.black,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                iconSize: 18,
+                color: Colors.red,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                onPressed: _auditRows.length > 1
+                    ? () => setState(() => _auditRows.removeAt(index))
+                    : null,
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          _multiPickerField(
+            label: '人员',
+            selected: row['peopleSelected'] as List<Map<String, dynamic>>,
+            candidates: row['peopleList'] as List<Map<String, dynamic>>,
+            labelKey: 'nickName',
+            onChanged: (v) {
+              setState(() {
+                row['peopleSelected'] = v;
+              });
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------- 通用选择器组件 ----------
+
+  Widget _pickerField({
+    required String label,
+    required bool canClear,
+    required String displayText,
+    required VoidCallback onTap,
+    VoidCallback? onClear,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontSize: 13, color: Colors.grey)),
+        const SizedBox(height: 4),
+        InkWell(
+          onTap: onTap,
+          child: Container(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.grey.shade300!),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    displayText.isEmpty ? '请选择' : displayText,
+                    style: TextStyle(
+                      color:
+                          displayText.isEmpty ? Colors.grey : Colors.black87,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+                if (canClear && onClear != null)
+                  GestureDetector(
+                    onTap: onClear,
+                    child: const Icon(Icons.close,
+                        size: 18, color: Colors.grey),
+                  )
+                else
+                  const Icon(Icons.chevron_right,
+                      size: 18, color: Colors.grey),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _multiPickerField({
+    required String label,
+    required List<Map<String, dynamic>> selected,
+    required List<Map<String, dynamic>> candidates,
+    required String labelKey,
+    required ValueChanged<List<Map<String, dynamic>>> onChanged,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontSize: 13, color: Colors.grey)),
+        const SizedBox(height: 4),
+        InkWell(
+          onTap: () async {
+            final v = await _pickMulti(
+              title: '选择$label',
+              items: candidates,
+              selectedIds: selected.map((e) => '${e['userId']}').toSet(),
+              labelKey: labelKey,
+            );
+            onChanged(v);
+          },
+          child: Container(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.grey.shade300!),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: selected.isEmpty
+                      ? const Text('请选择',
+                          style: TextStyle(color: Colors.grey, fontSize: 14))
+                      : Wrap(
+                          spacing: 4,
+                          runSpacing: 4,
+                          children: selected
+                              .map((e) => Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.blue.shade100,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      e[labelKey]?.toString() ?? '',
+                                      style: const TextStyle(
+                                          fontSize: 12, color: Colors.blue),
+                                    ),
+                                  ))
+                              .toList(),
+                        ),
+                ),
+                const Icon(Icons.chevron_right,
+                    size: 18, color: Colors.grey),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ---------- 通用弹出选择 ----------
+
+  Future<Map<String, dynamic>?> _pickSingle({
+    required String title,
+    required List<Map<String, dynamic>> items,
+    required String labelKey,
+  }) async {
+    if (!mounted) return null;
+    String keyword = '';
+    List<Map<String, dynamic>> filtered = List.from(items);
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx2, setDialog) => AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  decoration: const InputDecoration(
+                    hintText: '搜索',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (v) {
+                    setDialog(() {
+                      keyword = v.trim();
+                      filtered = keyword.isEmpty
+                          ? List.from(items)
+                          : items.where((e) {
+                              final n = e[labelKey]?.toString() ?? '';
+                              return n.contains(keyword);
+                            }).toList();
+                    });
+                  },
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: filtered.length,
+                    itemBuilder: (_, i) {
+                      final item = filtered[i];
+                      return ListTile(
+                        title: Text(item[labelKey]?.toString() ?? ''),
+                        onTap: () => Navigator.pop(ctx, item),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> _pickMulti({
+    required String title,
+    required List<Map<String, dynamic>> items,
+    required Set<String> selectedIds,
+    required String labelKey,
+  }) async {
+    if (!mounted) return [];
+    String keyword = '';
+    Set<String> picked = Set.from(selectedIds);
+    List<Map<String, dynamic>> filtered = List.from(items);
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx2, setDialog) => AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  decoration: const InputDecoration(
+                    hintText: '搜索',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (v) {
+                    setDialog(() {
+                      keyword = v.trim();
+                      filtered = keyword.isEmpty
+                          ? List.from(items)
+                          : items.where((e) {
+                              final n = e[labelKey]?.toString() ?? '';
+                              return n.contains(keyword);
+                            }).toList();
+                    });
+                  },
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: filtered.length,
+                    itemBuilder: (_, i) {
+                      final item = filtered[i];
+                      final id = '${item['userId'] ?? item['deptId'] ?? item['roleId'] ?? item['code'] ?? ''}';
+                      final checked = picked.contains(id);
+                      return CheckboxListTile(
+                        title: Text(item[labelKey]?.toString() ?? ''),
+                        value: checked,
+                        onChanged: (_) {
+                          setDialog(() {
+                            if (picked.contains(id)) {
+                              picked.remove(id);
+                            } else {
+                              picked.add(id);
+                            }
+                          });
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('确定'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == true) {
+      return items.where((e) {
+        final id = '${e['userId'] ?? e['deptId'] ?? e['roleId'] ?? e['code'] ?? ''}';
+        return picked.contains(id);
+      }).toList();
+    }
+    return [];
+  }
+}
+
+// ========== 编辑施修方案弹窗 ==========
+
+class _EditNoticeDialog extends StatefulWidget {
+  final Map<String, dynamic> row;
+  final List<Map<String, dynamic>> deptTree;
+  final VoidCallback onSaved;
+
+  const _EditNoticeDialog({
+    required this.row,
+    required this.deptTree,
+    required this.onSaved,
+  });
+
+  @override
+  State<_EditNoticeDialog> createState() => _EditNoticeDialogState();
+}
+
+class _EditNoticeDialogState extends State<_EditNoticeDialog> {
+  final _logger = AppLogger.logger;
+  final _noticeCtrl = TextEditingController();
+
+  final List<Map<String, dynamic>> _auditRows = [];
+  final List<Map<String, dynamic>> _allRoles = [];
+  bool _loading = true;
+  bool _submitting = false;
+
+  String get _trainNum => widget.row['trainNum']?.toString() ?? '';
+  String get _ends => widget.row['ends']?.toString() ?? '';
+
+  @override
+  void initState() {
+    super.initState();
+    _noticeCtrl.text = widget.row['maintenanceNotice']?.toString() ?? '';
+    _init();
+  }
+
+  @override
+  void dispose() {
+    _noticeCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _init() async {
+    try {
+      final roles = await ProductApi().listAllRole();
+      _allRoles.clear();
+      for (final r in roles) {
+        if (r is Map) {
+          _allRoles.add({
+            'roleId': r['roleId']?.toString() ?? '',
+            'roleName': r['roleName']?.toString() ?? '',
+          });
+        }
+      }
+      // 筛选"车间调度"
+      final matched = _allRoles.where(
+          (r) => (r['roleName'] ?? '').contains('车间调度')).toList();
+      if (matched.isEmpty) {
+        // 兜底：显示所有角色让用户自己选
+        debugPrint('未找到"车间调度"角色');
+      }
+      for (final role in matched) {
+        _auditRows.add({
+          'roleId': role['roleId'] ?? '',
+          'roleName': role['roleName'] ?? '',
+          'peopleList': <Map<String, dynamic>>[],
+          'peopleSelected': <Map<String, dynamic>>[],
+        });
+        if (role['roleId']?.toString().isNotEmpty == true) {
+          await _loadAuditRowPeople(_auditRows.last);
+        }
+      }
+      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      _logger.e('_EditNoticeDialog._init fail: $e');
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadAuditRowPeople(Map<String, dynamic> row) async {
+    final roleId = row['roleId']?.toString() ?? '';
+    if (roleId.isEmpty) return;
+    try {
+      final result = await ProductApi().getUserListByRoleIdList([roleId]);
+      final list = result[roleId] ?? [];
+      final people = <Map<String, dynamic>>[];
+      for (final e in list) {
+        if (e is Map) {
+          final uid = e['userId'] is num
+              ? (e['userId'] as num).toInt()
+              : int.tryParse(e['userId']?.toString() ?? '') ?? e['userId'];
+          people.add({
+            'userId': uid,
+            'nickName': e['nickName']?.toString() ?? '',
+            'deptId': e['deptId'],
+          });
+        }
+      }
+      row['peopleList'] = people;
+      row['peopleSelected'] = List<Map<String, dynamic>>.from(people);
+      if (mounted) setState(() {});
+    } catch (e) {
+      _logger.e('_loadAuditRowPeople fail: $e');
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_noticeCtrl.text.trim().isEmpty) {
+      showToast('施修方案不能为空');
+      return;
+    }
+
+    final shuntingNoticeList = <Map<String, dynamic>>[];
+    for (final row in _auditRows) {
+      final selected = row['peopleSelected'] as List? ?? [];
+      for (final p in selected) {
+        if (p is Map) {
+          shuntingNoticeList.add({
+            'auditDeptId': p['deptId'] ?? widget.row['deptId'],
+            'auditUserId': p['userId'],
+            'auditUserName': p['nickName'] ?? '',
+            'shuntingCode': widget.row['code']?.toString() ?? '',
+            'shuntingType': 20,
+            'status': 0,
+            'content': '$_trainNum$_ends车间派工，需派工至班组',
+          });
+        }
+      }
+    }
+
+    final body = {
+      'code': widget.row['code']?.toString() ?? '',
+      'maintenanceNotice': _noticeCtrl.text.trim(),
+      'shuntingNoticeList': shuntingNoticeList,
+    };
+
+    setState(() => _submitting = true);
+    SmartDialog.showLoading(msg: '保存中');
+    try {
+      await ProductApi().updateUserId(body);
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      if (!mounted) return;
+      Navigator.pop(context);
+      widget.onSaved();
+    } catch (e) {
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      showToast('保存失败: $e');
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      insetPadding: const EdgeInsets.all(12),
+      child: Container(
+        constraints: const BoxConstraints(maxHeight: 620),
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                    child: Row(
+                      children: [
+                        const Text('编辑施修方案',
+                            style: TextStyle(
+                                fontSize: 18, fontWeight: FontWeight.bold)),
+                        const Spacer(),
+                        IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => Navigator.pop(context)),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _readonlyRow('机型',
+                              widget.row['trainType']?.toString() ?? ''),
+                          const SizedBox(height: 8),
+                          _readonlyRow(
+                              '车号', '$_trainNum${_ends.isNotEmpty ? _ends : ''}'),
+                          const SizedBox(height: 8),
+                          _readonlyRow(
+                              '故障现象', widget.row['faultDescription']?.toString() ?? ''),
+                          const SizedBox(height: 12),
+                          const Text('施修方案 *',
+                              style: TextStyle(
+                                  fontSize: 13, color: Colors.grey)),
+                          const SizedBox(height: 4),
+                          TextField(
+                            controller: _noticeCtrl,
+                            maxLines: 4,
+                            maxLength: 500,
+                            decoration: InputDecoration(
+                              hintText: '请输入施修方案',
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              counterText: '',
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          _auditSection(),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('取消'),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed: _submitting ? null : _submit,
+                          child: Text(_submitting ? '保存中…' : '保存'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _readonlyRow(String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 80,
+          child: Text('$label:', style: const TextStyle(color: Colors.grey, fontSize: 14)),
+        ),
+        Expanded(
+          child: Text(value,
+              style: const TextStyle(fontSize: 14),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis),
+        ),
+      ],
+    );
+  }
+
+  Widget _auditSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('签收人',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        if (_auditRows.isEmpty)
+          const Text('未找到车间调度角色，可手动新增签收人',
+              style: TextStyle(color: Colors.orangeAccent, fontSize: 12)),
+        for (var i = 0; i < _auditRows.length; i++) ...[
+          _auditRow(i),
+          const SizedBox(height: 6),
+        ],
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () {
+              setState(() {
+                _auditRows.add({
+                  'roleId': '',
+                  'roleName': '',
+                  'peopleList': <Map<String, dynamic>>[],
+                  'peopleSelected': <Map<String, dynamic>>[],
+                });
+              });
+            },
+            icon: const Icon(Icons.add, size: 16),
+            label: const Text('新增签收人'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _auditRow(int index) {
+    final row = _auditRows[index];
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade50,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: Colors.grey.shade200!),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text('角色: ',
+                  style: TextStyle(fontSize: 13, color: Colors.grey)),
+              Expanded(
+                child: InkWell(
+                  onTap: () async {
+                    final v = await _pickSingle(
+                      title: '选择角色',
+                      items: _allRoles,
+                      labelKey: 'roleName',
+                    );
+                    if (v != null && mounted) {
+                      row['roleId'] = v['roleId'];
+                      row['roleName'] = v['roleName'];
+                      row['peopleSelected'] = <Map<String, dynamic>>[];
+                      await _loadAuditRowPeople(row);
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 6),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.grey.shade300!),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      row['roleName']?.toString().isEmpty == true
+                          ? '请选择'
+                          : row['roleName']?.toString() ?? '请选择',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: row['roleName']?.toString().isEmpty == true
+                            ? Colors.grey
+                            : Colors.black,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                iconSize: 18,
+                color: Colors.red,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                onPressed: _auditRows.length > 1
+                    ? () => setState(() => _auditRows.removeAt(index))
+                    : null,
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          _multiPicker(
+            selected: row['peopleSelected'] as List<Map<String, dynamic>>,
+            candidates: row['peopleList'] as List<Map<String, dynamic>>,
+            labelKey: 'nickName',
+            onChanged: (v) {
+              setState(() => row['peopleSelected'] = v);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>?> _pickSingle({
+    required String title,
+    required List<Map<String, dynamic>> items,
+    required String labelKey,
+  }) async {
+    if (!mounted) return null;
+    String keyword = '';
+    List<Map<String, dynamic>> filtered = List.from(items);
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx2, setDialog) => AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  decoration: const InputDecoration(
+                    hintText: '搜索',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (v) {
+                    setDialog(() {
+                      keyword = v.trim();
+                      filtered = keyword.isEmpty
+                          ? List.from(items)
+                          : items.where((e) {
+                              final n = e[labelKey]?.toString() ?? '';
+                              return n.contains(keyword);
+                            }).toList();
+                    });
+                  },
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: filtered.length,
+                    itemBuilder: (_, i) {
+                      final item = filtered[i];
+                      return ListTile(
+                        title: Text(item[labelKey]?.toString() ?? ''),
+                        onTap: () => Navigator.pop(ctx, item),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _multiPicker({
+    required List<Map<String, dynamic>> selected,
+    required List<Map<String, dynamic>> candidates,
+    required String labelKey,
+    required ValueChanged<List<Map<String, dynamic>>> onChanged,
+  }) {
+    return InkWell(
+      onTap: () async {
+        String keyword = '';
+        Set<String> picked = selected
+            .map((e) => '${e['userId']}')
+            .toSet();
+        List<Map<String, dynamic>> filtered = List.from(candidates);
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => StatefulBuilder(
+            builder: (ctx2, setDialog) => AlertDialog(
+              title: const Text('选择人员'),
+              content: SizedBox(
+                width: double.maxFinite,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      decoration: const InputDecoration(
+                        hintText: '搜索',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      onChanged: (v) {
+                        setDialog(() {
+                          keyword = v.trim();
+                          filtered = keyword.isEmpty
+                              ? List.from(candidates)
+                              : candidates.where((e) {
+                                  final n = e[labelKey]?.toString() ?? '';
+                                  return n.contains(keyword);
+                                }).toList();
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: filtered.length,
+                        itemBuilder: (_, i) {
+                          final item = filtered[i];
+                          final id = '${item['userId'] ?? ''}';
+                          final checked = picked.contains(id);
+                          return CheckboxListTile(
+                            title: Text(item[labelKey]?.toString() ?? ''),
+                            value: checked,
+                            onChanged: (_) {
+                              setDialog(() {
+                                if (picked.contains(id)) {
+                                  picked.remove(id);
+                                } else {
+                                  picked.add(id);
+                                }
+                              });
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('取消'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('确定'),
+                ),
+              ],
+            ),
+          ),
+        );
+        if (ok == true) {
+          final v = candidates.where((e) {
+            final id = '${e['userId'] ?? ''}';
+            return picked.contains(id);
+          }).toList();
+          onChanged(v);
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          border: Border.all(color: Colors.grey.shade300!),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: selected.isEmpty
+                  ? const Text('请选择',
+                      style: TextStyle(color: Colors.grey, fontSize: 14))
+                  : Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: selected
+                          .map((e) => Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.blue.shade100,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  e[labelKey]?.toString() ?? '',
+                                  style: const TextStyle(
+                                      fontSize: 12, color: Colors.blue),
+                                ),
+                              ))
+                          .toList(),
+                    ),
+            ),
+            const Icon(Icons.chevron_right, size: 18, color: Colors.grey),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -11,10 +11,14 @@ class DuiguiPlanDetailPage extends StatefulWidget {
     super.key,
     required this.planId,
     this.planName = '',
+    this.received,
   });
 
   final String planId;
   final String planName;
+
+  /// 从列表带入的接收状态，概览接口未返回接收字段时作为兜底
+  final bool? received;
 
   @override
   State<DuiguiPlanDetailPage> createState() => _DuiguiPlanDetailPageState();
@@ -43,12 +47,37 @@ class _DuiguiPlanDetailPageState extends State<DuiguiPlanDetailPage> {
   final Set<String> _collapsed = <String>{};
 
   bool get _received =>
+      widget.received == true ||
       dgBool(_overview['received']) ||
-      dgText(_overview, ['pushStatus']) == DgPushStatus.received;
+      dgBool(_plan['received']) ||
+      dgText(_overview, ['pushStatus']) == DgPushStatus.received ||
+      dgText(_plan, ['pushStatus']) == DgPushStatus.received;
 
+  String get _planStatus => dgText(
+        _plan,
+        ['status'],
+        fallback: dgText(_overview, ['status']),
+      );
+
+  String get _phase => dgText(
+        _plan,
+        ['phase'],
+        fallback: dgText(_overview, ['phase']),
+      );
+
+  String get _statusLabel {
+    final label = DgPlanStatus.labelOf(_planStatus);
+    if (label.isNotEmpty) return label;
+    final phaseLabel = DgPhase.labelOf(_phase);
+    if (phaseLabel.isNotEmpty) return phaseLabel;
+    if (_planStatus.isNotEmpty) return _planStatus;
+    return _received ? '检查中' : '待接收';
+  }
+
+  /// 已完成/归档计划只读，不再提供任何检查操作
   bool get _closed {
-    final status = dgText(_plan, ['status']);
-    return status == '4' || status == '5';
+    final status = _planStatus;
+    return status == '4' || status == '5' || _phase == DgPhase.done;
   }
 
   bool get _canAssign {
@@ -133,7 +162,7 @@ class _DuiguiPlanDetailPageState extends State<DuiguiPlanDetailPage> {
       if (!mounted) return;
       final plan = overview['plan'] is Map
           ? Map<String, dynamic>.from(overview['plan'] as Map)
-          : <String, dynamic>{};
+          : Map<String, dynamic>.from(overview);
       setState(() {
         _overview = overview;
         _plan = plan;
@@ -180,6 +209,10 @@ class _DuiguiPlanDetailPageState extends State<DuiguiPlanDetailPage> {
   }
 
   Future<void> _openItem(Map<String, dynamic> item) async {
+    if (!_received && !_closed) {
+      showToast('请先接收任务后再进行填报');
+      return;
+    }
     final itemId = dgText(item, ['planItemId']);
     if (itemId.isEmpty) return;
     final changed = await Navigator.push<bool>(
@@ -344,11 +377,12 @@ class _DuiguiPlanDetailPageState extends State<DuiguiPlanDetailPage> {
   }
 
   Widget _buildOverviewCard() {
-    final planNo = dgText(_plan, ['planNo']);
-    final status = dgText(_plan, ['status']);
-    final startTime = dgText(_plan, ['startTime']);
-    final endTime = dgText(_plan, ['endTime']);
+    final planNo = dgText(_plan, ['planNo'], fallback: dgText(_overview, ['planNo']));
+    final status = _planStatus;
+    final startTime = dgText(_plan, ['startTime'], fallback: dgText(_overview, ['startTime']));
+    final endTime = dgText(_plan, ['endTime'], fallback: dgText(_overview, ['endTime']));
     final receiveTime = dgText(_overview, ['receiveTime']);
+    final receiveText = dgDateTimeText(receiveTime);
     final assigned = _assignedCount;
     final finished = _finishedCount;
     final progress = assigned <= 0 ? 0.0 : finished / assigned;
@@ -357,7 +391,7 @@ class _DuiguiPlanDetailPageState extends State<DuiguiPlanDetailPage> {
       title: '计划概览',
       icon: Icons.fact_check_outlined,
       trailing: DgStatusBadge(
-        text: DgPlanStatus.labelOf(status),
+        text: _statusLabel,
         color: status == '4'
             ? const Color(0xFF16A34A)
             : status == '5'
@@ -373,11 +407,15 @@ class _DuiguiPlanDetailPageState extends State<DuiguiPlanDetailPage> {
               style: const TextStyle(fontSize: 11.5, color: kDgSub),
             ),
           const SizedBox(height: 6),
-          DgInfoRow(label: '计划周期', value: '$startTime ~ $endTime'),
+          DgInfoRow(
+            label: '计划周期',
+            value:
+                '${dgDateTimeText(startTime)} ~ ${dgDateTimeText(endTime)}',
+          ),
           DgInfoRow(
             label: '接收状态',
             value: _received
-                ? (receiveTime.isEmpty ? '已接收' : '已接收 · $receiveTime')
+                ? (receiveText == '—' ? '已接收' : '已接收 · $receiveText')
                 : '待接收',
             valueColor: _received ? const Color(0xFF16A34A) : const Color(0xFFD97706),
           ),

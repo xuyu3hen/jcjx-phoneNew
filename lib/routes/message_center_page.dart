@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:jcjx_phone/routes/production/jt28_actual_dispatch_page.dart';
 import 'package:jcjx_phone/routes/production/jt28_dispatch_page.dart';
 import 'package:jcjx_phone/routes/production/train_shunting_package_page.dart';
 import 'package:jcjx_phone/routes/production/repair_train_manage.dart'
@@ -930,6 +931,19 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
             shuntingItem: itemMap,
             shuntingCode: shuntingCode,
             forceReadOnly: true,
+          ),
+        ),
+      );
+      return true;
+    }
+    // 机统28提报单 shuntingType=20 → 跳转机统28实际派工页面
+    if (st == 20 || st == '20') {
+      final trainEntryCode = itemMap['trainEntryCode']?.toString() ?? '';
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => Jt28ActualDispatchPage(
+            code: shuntingCode ?? '',
+            trainEntryCode: trainEntryCode,
           ),
         ),
       );

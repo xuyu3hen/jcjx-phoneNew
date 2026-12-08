@@ -1,3 +1,5 @@
+import 'package:intl/intl.dart';
+
 /// 对规手持端通用常量与字段兼容访问器
 ///
 /// 后端返回的数值字段可能是数字或空字符串，统一用这里的取值方法，避免强类型反序列化抛异常。
@@ -120,16 +122,49 @@ String dgPhotoCountText(int? count) {
   return '已上传 $count 张照片';
 }
 
-/// 日期时间字符串截断到分钟展示
-String dgTimeText(dynamic value) {
+/// 解析后端时间字段
+///
+/// 兼容：10 位秒级时间戳、13 位毫秒级时间戳、`yyyy-MM-dd HH:mm:ss` 等日期字符串。
+/// 解析失败返回 null。
+DateTime? dgParseTime(dynamic value) {
   final s = value?.toString().trim() ?? '';
-  if (s.isEmpty || s == 'null') return '—';
+  if (s.isEmpty || s == 'null' || s == 'undefined') return null;
+  final n = num.tryParse(s);
+  if (n != null) {
+    var ms = n.toInt();
+    if (ms <= 0) return null;
+    // 秒级时间戳（10 位）转毫秒
+    if (ms.abs() < 100000000000) ms *= 1000;
+    return DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+  return DateTime.tryParse(s);
+}
+
+/// 日期时间展示，默认 `yyyy-MM-dd HH:mm`
+String dgDateTimeText(dynamic value, {String pattern = 'yyyy-MM-dd HH:mm'}) {
+  final dt = dgParseTime(value);
+  if (dt != null) return DateFormat(pattern).format(dt);
+  final s = value?.toString().trim() ?? '';
+  if (s.isEmpty || s == 'null' || s == 'undefined' || num.tryParse(s) != null) {
+    return '—';
+  }
   return s;
 }
 
-/// 从“2026-12-01 08:00:00”中取日期部分
+/// 日期时间展示（精确到秒）
+String dgTimeText(dynamic value) =>
+    dgDateTimeText(value, pattern: 'yyyy-MM-dd HH:mm:ss');
+
+/// 只取日期部分展示
 String dgDateText(dynamic value) {
+  final dt = dgParseTime(value);
+  if (dt != null) return DateFormat('yyyy-MM-dd').format(dt);
   final s = value?.toString().trim() ?? '';
-  if (s.isEmpty || s == 'null') return '—';
+  if (s.isEmpty ||
+      s == 'null' ||
+      s == 'undefined' ||
+      num.tryParse(s) != null) {
+    return '—';
+  }
   return s.length >= 10 ? s.substring(0, 10) : s;
 }

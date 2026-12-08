@@ -2734,8 +2734,23 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         .any((e) => e.trim() == uid);
   }
 
+  /// 实际施修人 id：后端开工时原子写入（第一个开工的人），可能为 int/String
+  String _actualExecutorId(Map<String, dynamic> task) =>
+      (task['actualExecutorId'] ?? '').toString().trim();
+
+  String _actualExecutorName(Map<String, dynamic> task) =>
+      (task['actualExecutorName'] ?? '').toString().trim();
+
+  bool _hasActualExecutor(Map<String, dynamic> task) =>
+      _actualExecutorId(task).isNotEmpty;
+
+  bool _actualExecutorIsMe(Map<String, dynamic> task) {
+    final id = _actualExecutorId(task);
+    return id.isNotEmpty && _isMeId(id);
+  }
+
   /// 作业包是否已进入作业流程：开工时间/状态、已做过的项数/进度、
-  /// 以及本次会话点过开工或进过分包页，都视为不可再取消领活。
+  /// 已被实际施修人认领，以及本次会话点过开工或进过分包页，都视为不可再取消领活。
   bool _packageStarted(Map<String, dynamic> task) {
     final startTime = (task['startTime'] ?? '').toString().trim();
     final complete = (task['complete'] ?? '').toString().trim();
@@ -2749,7 +2764,11 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         _toInt(task['completeCount']) > 0 || progressValue > 0;
     final locked = code.isNotEmpty &&
         Global.packageClaimLockedCodes.contains(code);
-    return hasStart || complete == '5' || hasWorkRecord || locked;
+    return _hasActualExecutor(task) ||
+        hasStart ||
+        complete == '5' ||
+        hasWorkRecord ||
+        locked;
   }
 
   /// 是否为主修候选人
@@ -3012,7 +3031,100 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     );
   }
 
-  /// 整包开工：领活是硬前置，接口成功后才进入项点页
+  /// 从 startWork 返回数组里找到指定 code 的那一条（后端逐包带 actualIsSelf）
+  Map<String, dynamic>? _findStartResult(dynamic data, String code) {
+    if (data is List) {
+      for (final item in data) {
+        if (item is Map && (item['code'] ?? '').toString() == code) {
+          return Map<String, dynamic>.from(item);
+        }
+      }
+      // 单包开工时数组只有一条，兜底取第一条
+      if (data.isNotEmpty && data.first is Map) {
+        return Map<String, dynamic>.from(data.first as Map);
+      }
+    }
+    return null;
+  }
+
+  /// 进入作业页（整包→项点页；分包→分包页），用于「继续作业」
+  Future<void> _openContinueWork(
+      Map<String, dynamic> task, int completeCount, int? index) async {
+    setState(() {
+      _userWorking = true;
+    });
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => _isWholePackage(task)
+            ? InspectionVertexPage(
+                locoInfo: widget.locoInfo,
+                packageInfo: task,
+                count: completeCount,
+                index: index,
+              )
+            : PackagePartInfo(
+                locoInfo: widget.locoInfo,
+                taskInstructContentList: task['taskCertainPackageList'] != null
+                    ? (task['taskCertainPackageList'] as List<dynamic>)
+                        .map((item) => item is Map<String, dynamic>
+                            ? item
+                            : Map<String, dynamic>.from(item as Map))
+                        .toList()
+                    : <Map<String, dynamic>>[],
+                parentPackage: task,
+              ),
+      ),
+    );
+    if (!mounted) return;
+    setState(() {
+      _userWorking = false;
+    });
+    getWorkPackage();
+    _loadPendingUploadData();
+  }
+
+  /// 以只读方式查看作业（他人已开工时），不渲染提交按钮
+  Future<void> _viewPackageReadOnly(
+      Map<String, dynamic> task, int? index) async {
+    if (_isWholePackage(task)) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => InspectionVertexPage(
+            locoInfo: widget.locoInfo,
+            packageInfo: task,
+            count: 0,
+            index: index,
+            readOnly: true,
+          ),
+        ),
+      );
+    } else {
+      final taskList = task['taskCertainPackageList'] != null
+          ? (task['taskCertainPackageList'] as List<dynamic>)
+              .map((item) => item is Map<String, dynamic>
+                  ? item
+                  : Map<String, dynamic>.from(item as Map))
+              .toList()
+          : <Map<String, dynamic>>[];
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => PackagePartInfo(
+            locoInfo: widget.locoInfo,
+            taskInstructContentList: taskList,
+            parentPackage: task,
+          ),
+        ),
+      );
+    }
+    if (!mounted) return;
+    getWorkPackage();
+  }
+
+  /// 整包开工：领活是硬前置；按返回数组逐包判定 actualIsSelf，
+  /// 本人→继续作业；他人→静默切查看（readOnly），不弹错。
   Future<void> _startWholePackage(Map<String, dynamic> task) async {
     if (!_claimedByMe(task)) {
       SmartDialog.showToast('请先领取作业包后再开工');
@@ -3029,10 +3141,27 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
     if (!mounted) return;
     if (!result.ok) {
       SmartDialog.showToast(result.toastText);
+      // 失败也回读：并发下别人先开工，提示后刷新列表让卡片切到「查看」
+      getWorkPackage();
       return;
     }
-    task['startTime'] =
-        DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now());
+    // 后端返回数组：逐包带 actualIsSelf / actualExecutorId / startTime
+    final mine = _findStartResult(result.data, taskCode);
+    // 数组缺失（旧后端）时按 legacy 视为本人开工
+    final actualIsSelf = mine == null || mine['actualIsSelf'] == true;
+    final respActualId = (mine?['actualExecutorId'] ?? '').toString();
+    final respActualName = (mine?['actualExecutorName'] ?? '').toString();
+    final respStartTime = (mine?['startTime'] ?? '').toString();
+    if (respActualId.isNotEmpty) {
+      task['actualExecutorId'] = respActualId;
+      task['actualExecutorName'] = respActualName;
+    }
+    if (respStartTime.isNotEmpty && respStartTime != 'null') {
+      task['startTime'] = respStartTime;
+    } else {
+      task['startTime'] ??=
+          DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now());
+    }
     setState(() {
       _userWorking = true;
     });
@@ -3044,6 +3173,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
           packageInfo: task,
           count: 0,
           index: Global.packageList.indexOf(task),
+          readOnly: !actualIsSelf,
         ),
       ),
     );
@@ -3170,12 +3300,47 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         const ['1', '2', '3', '4'].contains(packageCompleteValue);
     final packageStatusText = _packageStatusText(packageCompleteValue);
 
-    // 只展示主修 executorName 和辅修 assistantName，加开工时间
-    final executorName = task['executorName']?.toString().trim() ?? '';
-    final assistantName = task['assistantName']?.toString().trim() ?? '';
+    // 实际施修人（后端原子写入）：优先级高于 startTime/complete，
+    // 决定按钮走「继续作业 / 查看 / 开工」哪一态
+    final actualId = _actualExecutorId(task);
+    final hasActual = actualId.isNotEmpty;
+    final actualIsMe = hasActual && _isMeId(actualId);
+    final actualOtherName =
+        hasActual && !actualIsMe ? _actualExecutorName(task) : '';
 
-    final hasExecutor = executorName.isNotEmpty;
-    final hasAssistant = assistantName.isNotEmpty;
+    // —— 主修 / 辅修 显示逻辑 ——
+    // 有 actualExecutor 时：谁是实际施修人，谁就站在「主修 XXX」那一行；
+    // 另一个领取人自动降级站在「辅修 XXX」那一行。
+    // 没有 actualExecutor 时：按原始 executorId/assistantId 原样渲染。
+    // 后端答复明确：executorId/assistantId 不改库，只新增 actualExecutorId，
+    // 所以前端必须自己做这层「实际施修人 = 主修」的视图对调。
+    String mainLineName;   // 显示在「主修 XXX」行的名字
+    String assistLineName; // 显示在「辅修 XXX」行的名字
+    if (hasActual) {
+      final origExecutorName = task['executorName']?.toString().trim() ?? '';
+      final origAssistantName = task['assistantName']?.toString().trim() ?? '';
+      final origExecutorId = (task['executorId'] ?? '').toString();
+      final origAssistantId = (task['assistantId'] ?? '').toString();
+      // actualExecutorId 等于原始辅修 assistantId → 辅修站主修位、原主修降为辅修位
+      if (origAssistantId.isNotEmpty && actualId == origAssistantId) {
+        mainLineName = origAssistantName;
+        assistLineName = origExecutorName;
+      } else if (origExecutorId.isNotEmpty && actualId == origExecutorId) {
+        // 主修实际开工：保持原位
+        mainLineName = origExecutorName;
+        assistLineName = origAssistantName;
+      } else {
+        // actualExecutor 不属于任何一个领取人（边界：管理员派工后直接开工）
+        mainLineName = actualOtherName.isNotEmpty ? actualOtherName : '';
+        assistLineName = origExecutorName;
+      }
+    } else {
+      mainLineName = task['executorName']?.toString().trim() ?? '';
+      assistLineName = task['assistantName']?.toString().trim() ?? '';
+    }
+
+    final hasExecutor = mainLineName.isNotEmpty;
+    final hasAssistant = assistLineName.isNotEmpty;
     final anyWorker = hasExecutor || hasAssistant || hasStartTime;
     final ends = formatEndsSuffix(task['ends']);
     final packageName = '${task['name'] ?? ''}$ends';
@@ -3222,7 +3387,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                       if (anyWorker) ...[
                         if (hasExecutor)
                           Text(
-                            '主修 $executorName',
+                            '主修 $mainLineName',
                             style: const TextStyle(fontSize: 12, color: Colors.blueAccent),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -3230,7 +3395,7 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                         if (hasExecutor && hasAssistant) const SizedBox(height: 2),
                         if (hasAssistant)
                           Text(
-                            '辅修 $assistantName',
+                            '辅修 $assistLineName',
                             style: const TextStyle(fontSize: 12, color: Colors.blueAccent),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -3328,88 +3493,87 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    // 已领活且尚未进入作业流程：显示取消入口；
-                    // 一旦开工/做过项点/进过分包，取消入口直接隐藏（不是置灰）
-                    if (claimedByMe && !hasStarted && !blockedStatus) ...[
-                      if (meMain)
-                        _packageActionButton(
-                            '取消主修', () => _cancelPackage(task, main: true),
-                            backgroundColor: Colors.grey),
-                      if (meMain && meAssist) const SizedBox(height: 6),
-                      if (meAssist)
-                        _packageActionButton(
-                            '取消辅修', () => _cancelPackage(task, main: false),
-                            backgroundColor: Colors.grey),
-                    ]
-                    // 候选人未领活：统一「领活」按钮，弹层内选主修/辅修；
-                    // 两个角色都不可领时也允许点开查看原因
-                    else if (isCandidate && !hasStarted && !blockedStatus)
-                      _packageActionButton('领活', () => _showClaimPicker(task),
-                          backgroundColor: const Color(0xFF2563EB))
-                    // 非候选人：只显示领取状态文字
-                    else if (!claimedByMe && !isCandidate && !blockedStatus)
-                      SizedBox(
-                        width: 88,
-                        child: Text(
-                          otherMainName.isNotEmpty
-                              ? '已被$otherMainName领取'
-                              : '未领取',
-                          textAlign: TextAlign.right,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontSize: 11, color: Colors.grey),
-                        ),
-                      ),
-                    // 已领活未开工：整包显示开工，分包进入逐项开工
-                    if (!hasStarted && claimedByMe && notFinished && !blockedStatus) ...[
-                      if (_isWholePackage(task))
-                        _packageActionButton('开工', () => _startWholePackage(task))
-                      else
-                        _packageActionButton('分包', () => _openSubPackage(task)),
-                    ],
-                    // 已开工未完成：继续作业
-                    if (hasStarted && notFinished)
-                      _packageActionButton('继续作业', () async {
-                        setState(() {
-                          _userWorking = true;
-                        });
-                        await Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => _isWholePackage(task)
-                                ? InspectionVertexPage(
-                                    locoInfo: widget.locoInfo,
-                                    packageInfo: task,
-                                    count: completeCount,
-                                    index: index,
-                                  )
-                                : PackagePartInfo(
-                                    locoInfo: widget.locoInfo,
-                                    taskInstructContentList: task[
-                                                'taskCertainPackageList'] !=
-                                            null
-                                        ? (task['taskCertainPackageList']
-                                                as List<dynamic>)
-                                            .map((item) =>
-                                                item is Map<String, dynamic>
-                                                    ? item
-                                                    : Map<String, dynamic>.from(
-                                                        item as Map))
-                                            .toList()
-                                        : <Map<String, dynamic>>[],
-                                    parentPackage: task,
-                                  ),
+                    // —— 实际施修人分流（优先级最高，后端原子写入保证唯一）——
+                    // 我是实际施修人 → 继续作业
+                    if (hasActual && actualIsMe && notFinished)
+                      _packageActionButton('继续作业',
+                          () => _openContinueWork(task, completeCount, index)),
+                    // 他人是实际施修人 → 仅查看（readOnly），不弹错、不开工、不领活
+                    if (hasActual && !actualIsMe && notFinished) ...[
+                      if (actualOtherName.isNotEmpty)
+                        SizedBox(
+                          width: 92,
+                          child: Text(
+                            '由$actualOtherName施修',
+                            textAlign: TextAlign.right,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 11,
+                                color: Colors.grey,
+                                fontWeight: FontWeight.w600),
                           ),
-                        );
-                        setState(() {
-                          _userWorking = false;
-                        });
-                        // 分包页会把最新进度回写到父包 Map；无论系统返回还是点左上角返回，
-                        // 这里都重建列表，避免必须退出重进才看到进度
-                        getWorkPackage();
-                        _loadPendingUploadData();
-                      }),
+                        ),
+                      const SizedBox(height: 6),
+                      _packageActionButton(
+                          '查看', () => _viewPackageReadOnly(task, index),
+                          backgroundColor: Colors.grey),
+                    ],
+                    // —— 无人实际开工：领活 / 取消 / 开工 原逻辑 ——
+                    if (!hasActual) ...[
+                      // 已领活且尚未进入作业流程：显示取消入口；
+                      // 一旦开工/做过项点/进过分包，取消入口直接隐藏（不是置灰）
+                      if (claimedByMe && !hasStarted && !blockedStatus) ...[
+                        if (meMain)
+                          _packageActionButton('取消主修',
+                              () => _cancelPackage(task, main: true),
+                              backgroundColor: Colors.grey),
+                        if (meMain && meAssist) const SizedBox(height: 6),
+                        if (meAssist)
+                          _packageActionButton('取消辅修',
+                              () => _cancelPackage(task, main: false),
+                              backgroundColor: Colors.grey),
+                      ]
+                      // 候选人未领活：统一「领活」按钮，弹层内选主修/辅修；
+                      // 两个角色都不可领时也允许点开查看原因
+                      else if (isCandidate && !hasStarted && !blockedStatus)
+                        _packageActionButton(
+                            '领活', () => _showClaimPicker(task),
+                            backgroundColor: const Color(0xFF2563EB))
+                      // 非候选人：只显示领取状态文字
+                      else if (!claimedByMe &&
+                          !isCandidate &&
+                          !blockedStatus)
+                        SizedBox(
+                          width: 88,
+                          child: Text(
+                            otherMainName.isNotEmpty
+                                ? '已被$otherMainName领取'
+                                : '未领取',
+                            textAlign: TextAlign.right,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 11, color: Colors.grey),
+                          ),
+                        ),
+                      // 已领活未开工：整包显示开工，分包进入逐项开工
+                      if (!hasStarted &&
+                          claimedByMe &&
+                          notFinished &&
+                          !blockedStatus) ...[
+                        if (_isWholePackage(task))
+                          _packageActionButton(
+                              '开工', () => _startWholePackage(task))
+                        else
+                          _packageActionButton(
+                              '分包', () => _openSubPackage(task)),
+                      ],
+                      // 历史已开工但 actualExecutor 尚未回填：按 startTime 兜底继续作业
+                      if (hasStarted && notFinished)
+                        _packageActionButton('继续作业',
+                            () => _openContinueWork(task, completeCount, index)),
+                    ],
                     // 已完成/异常/放行/待检：只读状态标识
                     if (blockedStatus && packageStatusText.isNotEmpty)
                       Text(

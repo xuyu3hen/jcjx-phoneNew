@@ -1367,6 +1367,34 @@ class ProductApi extends AppApi {
     }
   }
 
+  // 机统28实际派工主列表接口 tasks/vJtWebSearch/selectNotCompletedJt28
+  Future<dynamic> selectNotCompletedJt28({
+    Map<String, dynamic>? queryParametrs,
+  }) async {
+    try {
+      var r = await AppApi.dio.get(
+        '/tasks/vJtWebSearch/selectNotCompletedJt28',
+        queryParameters: queryParametrs,
+      );
+      logger.i('selectNotCompletedJt28: ${r.data}');
+      // 响应可能被多层 data 包裹，尝试逐层解包
+      final raw = r.data;
+      if (raw is Map) {
+        final inner = raw['data'];
+        if (inner is Map) {
+          final inner2 = inner['data'];
+          if (inner2 is Map) return inner2;
+          return inner;
+        }
+        return raw;
+      }
+      return raw;
+    } catch (e, stackTrace) {
+      logger.e('selectNotCompletedJt28: ${e.toString()}', e, stackTrace);
+      return null;
+    }
+  }
+
   // 机统28派工 tasks/locomotiveMaitenanceLogDO/getNeedToDispatchJt28
   Future<dynamic> getNeedToDispatchJt28({
     Map<String, dynamic>? queryParametrs,
@@ -4197,6 +4225,85 @@ class ProductApi extends AppApi {
     } catch (e) {
       logger.e('TechNotice shuntingReceiveGroup 失败: $e');
       return [];
+    }
+  }
+
+  // ========== Jt28 实际派工缺失接口 ==========
+
+  // 角色列表 GET /jcjxsystem/role/selectAll
+  Future<dynamic> listAllRole({Map<String, dynamic>? queryParametrs}) async {
+    try {
+      final r = await AppApi.dio.get(
+        '/jcjxsystem/role/selectAll',
+        queryParameters: queryParametrs ?? {'pageNum': 0, 'pageSize': 0},
+      );
+      final outer = r.data;
+      if (outer is Map) {
+        final inner = outer['data'];
+        if (inner is Map && inner['rows'] is List) return inner['rows'];
+        if (inner is List) return inner;
+      }
+      return [];
+    } catch (e) {
+      logger.e('listAllRole 失败: $e');
+      return [];
+    }
+  }
+
+  // 按角色取人 POST /jcjxsystem/sysUser/getUserListByRoleIdList
+  Future<Map<String, dynamic>> getUserListByRoleIdList(List<dynamic> roleIds) async {
+    try {
+      final r = await AppApi.dio.post(
+        '/jcjxsystem/sysUser/getUserListByRoleIdList',
+        data: roleIds,
+      );
+      final outer = r.data;
+      if (outer is Map) {
+        final inner = outer['data'];
+        if (inner is Map) return Map<String, dynamic>.from(inner);
+        return Map<String, dynamic>.from(outer);
+      }
+      return {};
+    } catch (e) {
+      logger.e('getUserListByRoleIdList 失败: $e');
+      return {};
+    }
+  }
+
+  // 施修人模板 GET /tasks/jt28PreDispatchTemplate/selectAll
+  Future<dynamic> selectPreDispatchTemplate({Map<String, dynamic>? queryParametrs}) async {
+    try {
+      final r = await AppApi.dio.get(
+        '/tasks/jt28PreDispatchTemplate/selectAll',
+        queryParameters: queryParametrs,
+      );
+      final outer = r.data;
+      if (outer is Map) {
+        final inner = outer['data'];
+        if (inner is Map && inner['rows'] is List) return inner['rows'];
+        if (inner is List) return inner;
+        if (outer['rows'] is List) return outer['rows'];
+      }
+      return [];
+    } catch (e) {
+      logger.e('selectPreDispatchTemplate 失败: $e');
+      return [];
+    }
+  }
+
+  // 批量更新派工 POST /tasks/locomotiveMaintenanceLogDO/updateBatch
+  Future<dynamic> updateBatchJt28(List<dynamic> list) async {
+    try {
+      final r = await AppApi.dio.post(
+        '/tasks/locomotiveMaintenanceLogDO/updateBatch',
+        data: list,
+      );
+      final outer = r.data;
+      if (outer is Map && outer['data'] != null) return outer['data'];
+      return outer;
+    } catch (e) {
+      logger.e('updateBatchJt28 失败: $e');
+      return null;
     }
   }
 }
