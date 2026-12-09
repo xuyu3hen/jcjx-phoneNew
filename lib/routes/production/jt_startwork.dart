@@ -14,6 +14,7 @@ class FaultDisposalPage extends StatefulWidget {
   final String code;
   final String repairPicture;
   final String processMainNode;
+  final String maintenanceNotice;
 
   const FaultDisposalPage(
       {super.key,
@@ -26,7 +27,8 @@ class FaultDisposalPage extends StatefulWidget {
       required this.typeCode,
       required this.code,
       required this.repairPicture,
-      required this.processMainNode});
+      required this.processMainNode,
+      this.maintenanceNotice = ''});
 
   @override
   State<FaultDisposalPage> createState() => _FaultDisposalPageState();
@@ -154,6 +156,29 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
     super.dispose();
   }
 
+  /// 信息行：左标签固定宽度 + 右值自适应换行
+  Widget _infoRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 96,
+            child: Text('$label：',
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+          ),
+          Expanded(
+            child: Text(
+              value.isEmpty ? '-' : value,
+              style: const TextStyle(fontSize: 14, height: 1.4),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
@@ -181,71 +206,58 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // 1. 机型 + 机车号 行
-                Row(
-                  children: [
-                    Expanded(
-                      child: ZjcFormInputCell(
-                        title: '机型',
-                        text: _model,
-                        enabled: false,
-                        showRedStar: false,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: ZjcFormInputCell(
-                        title: '机车号',
-                        text: _trainNum,
-                        enabled: false,
-                        showRedStar: false,
-                      ),
-                    ),
-                  ],
+                // 1. 基础信息卡片（机型/机车号/工序节点/故障现象/方案）
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.grey.shade200),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _infoRow('机型', _model),
+                      Divider(height: 1, color: Colors.grey.shade200),
+                      _infoRow('机车号', _trainNum),
+                      Divider(height: 1, color: Colors.grey.shade200),
+                      _infoRow('工序节点', _processMainNode),
+                      Divider(height: 1, color: Colors.grey.shade200),
+                      _infoRow('故障现象', _faultPhenomenon),
+                      Divider(height: 1, color: Colors.grey.shade200),
+                      _infoRow('建议施修方案', _repairPlan),
+                      if (widget.maintenanceNotice.isNotEmpty &&
+                          widget.maintenanceNotice != _repairPlan) ...[
+                        Divider(height: 1, color: Colors.grey.shade200),
+                        _infoRow('施修方案', widget.maintenanceNotice),
+                      ],
+                    ],
+                  ),
                 ),
-                // 2. 工序节点
-                ZjcFormInputCell(
-                  title: '工序节点',
-                  text: _processMainNode,
-                  enabled: false,
-                  showRedStar: false,
-                ),
-                // 2. 故障现象 文本域
-                ZjcFormInputCell(
-                  title: '故障现象',
-                  text: _faultPhenomenon,
-                  maxLines: 3,
-                  enabled: false,
-                  showRedStar: false,
-                ),
-                
-                
-                ZjcFormInputCell(
-                  title: '建议施修方案',
-                  text: _repairPlan,
-                  maxLines: 3,
-                  enabled: false,
-                  showRedStar: false,
-                ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
 
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: () async {
-                          // 修复：直接调用PhotoPreviewDialog.show方法来展示图片
-                          PhotoPreviewDialog.show(context, widget.repairPicture,
-                              ProductApi().getFaultVideoAndImage);
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.green,
-                        ),
-                        child: const Text('查看故障视频及图片'),
-                      ),
+                SizedBox(
+                  width: double.infinity,
+                  height: 44,
+                  child: ElevatedButton.icon(
+                    onPressed: () async {
+                      // 修复：直接调用PhotoPreviewDialog.show方法来展示图片
+                      PhotoPreviewDialog.show(context, widget.repairPicture,
+                          ProductApi().getFaultVideoAndImage);
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.green.shade600,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8)),
                     ),
-                  ],
+                    icon: const Icon(Icons.photo_library, size: 18),
+                    label: const Text('查看故障视频及图片'),
+                  ),
                 ),
+                const SizedBox(height: 8),
 
                 // 4. 加工方法 输入框
                 ZjcFormSelectCell(
@@ -357,11 +369,18 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
                 const SizedBox(height: 32),
 
                 // 7. 申请专互检 按钮
-                Center(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      ElevatedButton(
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 48,
+                        child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.orange.shade700,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                        ),
                         onPressed: () async {
                           if (dynamicMethodSelected['dictName'] == null ||
                               dynamicMethodSelected['dictName']
@@ -495,9 +514,23 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
                             }
                           }
                         },
-                        child: const Text('销活申请'),
+                        child: const Text('销活申请',
+                            style: TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.bold)),
+                        ),
                       ),
-                      ElevatedButton(
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: SizedBox(
+                        height: 48,
+                        child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.green.shade600,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                        ),
                         onPressed: () {
                           //点击申请放行进行弹窗
                           SmartDialog.show(
@@ -528,10 +561,13 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
                                 );
                               });
                         },
-                        child: const Text('申请放行'),
+                        child: const Text('申请放行',
+                            style: TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.bold)),
+                        ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ],
             ),

@@ -116,13 +116,19 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
     if (_deptTree.isNotEmpty) return;
     try {
       final res = await ProductApi().getDeptTreeByParentIdList(
-        queryParametrs: {'parentIdList': 227},
+        queryParametrs: {
+          // 与 Web 端 deptList 一致：227,229~237 共 10 个车间
+          'parentIdList': '227,229,230,231,232,233,234,235,236,237'
+        },
       );
       if (res is List) {
         for (final e in res) {
           if (e is Map) _deptTree.add(Map<String, dynamic>.from(e));
         }
       }
+      _logger.i('[EditNotice] deptTree 加载根节点数=${_deptTree.length} '
+          '首个keys=${_deptTree.isNotEmpty ? _deptTree.first.keys.toList() : []} '
+          '首个子节点数=${_deptTree.isNotEmpty && _deptTree.first['children'] is List ? (_deptTree.first['children'] as List).length : 0}');
     } catch (e) {
       debugPrint('_loadDeptTree fail: $e');
     }
@@ -254,11 +260,16 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
     final ends = item['ends']?.toString() ?? '';
     final faultDesc = item['faultDescription']?.toString() ?? '';
     final jcNodeName = item['jcNodeName']?.toString() ?? '';
+    final maintenanceNotice = item['maintenanceNotice']?.toString() ?? '';
     final deptName = item['deptName']?.toString() ?? '';
     final teamName = item['teamName']?.toString() ?? '';
     final riskLevel = item['riskLevel']?.toString() ?? '';
     final processMainNode = item['processMainNode']?.toString() ?? '';
     final scheduleNodeName = item['scheduleNodeName']?.toString() ?? '';
+    final candidateUserNameList =
+        item['candidateUserNameList']?.toString() ?? '';
+    final mutualName = item['mutualName']?.toString() ?? '';
+    final specialName = item['specialName']?.toString() ?? '';
 
     // 状态
     final dispatchStatusName = item['dispatchStatusName']?.toString() ?? '';
@@ -288,7 +299,8 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
         ? dispatchModeName
         : _dispatchModeMap[dispatchMode] ?? '';
 
-    final canDispatch = dispatchStatus == 40 || dispatchStatus == 50;
+    // 派工只在 40 待车间派工 时可操作；已到 50 待领活 不允许再派工
+    final canDispatch = dispatchStatus == 40;
     // 编辑施修方案只在 30 待技术员修程 时显示
     final canEditNotice = dispatchStatus == 30;
 
@@ -374,6 +386,24 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
                   ],
                 ),
               ),
+            if (maintenanceNotice.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 70,
+                      child: Text('施修方案:',
+                          style: TextStyle(
+                              fontSize: 13, color: Colors.grey.shade600)),
+                    ),
+                    Expanded(
+                        child: Text(maintenanceNotice,
+                            style: const TextStyle(fontSize: 13))),
+                  ],
+                ),
+              ),
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
@@ -384,6 +414,10 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
                 _tag('责任车间', deptName),
                 if (teamName.isNotEmpty) _tag('班组', teamName),
                 if (riskLevel.isNotEmpty) _tag('风险等级', riskLevel),
+                if (candidateUserNameList.isNotEmpty)
+                  _tag('施修人参考', candidateUserNameList),
+                if (mutualName.isNotEmpty) _tag('互检', mutualName),
+                if (specialName.isNotEmpty) _tag('专检', specialName),
               ],
             ),
             const SizedBox(height: 10),
@@ -466,7 +500,6 @@ class _DispatchDialogState extends State<_DispatchDialog> {
   // 只读基础信息
   late final String _deptName = widget.row['deptName']?.toString() ?? '';
   late final int? _deptId = int.tryParse(widget.row['deptId']?.toString() ?? '');
-  late final String _repairProcCode = widget.row['repairProcCode']?.toString() ?? '';
   late final String _trainNum = widget.row['trainNum']?.toString() ?? '';
   late final String _ends = widget.row['ends']?.toString() ?? '';
   late final dynamic _dispatchMode = widget.row['dispatchMode'];
@@ -479,10 +512,6 @@ class _DispatchDialogState extends State<_DispatchDialog> {
   final List<Map<String, dynamic>> _mutualCandidates = [];
   Map<String, dynamic>? _specialPerson;      // 专检 { userId, nickName }
   final List<Map<String, dynamic>> _specialCandidates = [];
-  Map<String, dynamic>? _selectedNode;        // 完成工序节点 { code, name }
-  final List<Map<String, dynamic>> _nodeOptions = [];
-  Map<String, dynamic>? _selectedScheduleNode;// 完成排程节点 { scheduleNodeCode, scheduleNodeName }
-  final List<Map<String, dynamic>> _scheduleNodeOptions = [];
 
   // 签收人多行：每行为 { roleId, roleName, peopleList, peopleSelected }
   final List<Map<String, dynamic>> _auditRows = [];
@@ -541,27 +570,11 @@ class _DispatchDialogState extends State<_DispatchDialog> {
       if (idNum != null) _specialPerson = {'userId': idNum, 'nickName': sName};
     }
 
-    // 5. 回填完成工序节点
-    final mainPoint = widget.row['mainProcessPoint']?.toString() ?? '';
-    final pName = widget.row['processMainNode']?.toString() ?? '';
-    if (mainPoint.isNotEmpty || pName.isNotEmpty) {
-      _selectedNode = {'code': mainPoint, 'name': pName};
-    }
-
-    // 6. 回填完成排程节点
-    final schedCode = widget.row['scheduleNodeCode']?.toString() ?? '';
-    final schedName = widget.row['scheduleNodeName']?.toString() ?? '';
-    if (schedCode.isNotEmpty || schedName.isNotEmpty) {
-      _selectedScheduleNode = {'scheduleNodeCode': schedCode, 'scheduleNodeName': schedName};
-    }
-
-    // 7. 并发加载候选
+    // 5. 并发加载候选
     await Future.wait([
       _loadTeamCandidates(),       // 班组下拉
       if (_selectedTeam != null) _loadWorkerCandidates(), // 班组成员
       _loadMutualCandidates(),     // 互检专检候选
-      _loadNodeOptions(),          // 工序节点
-      _loadScheduleNodeOptions(),  // 排程节点
       _loadAuditRows(),            // 签收人
     ]);
 
@@ -681,60 +694,6 @@ class _DispatchDialogState extends State<_DispatchDialog> {
     }
   }
 
-  Future<void> _loadNodeOptions() async {
-    if (_dispatchMode == 1 || _dispatchMode == '1') return;
-    if (_deptId == null) return;
-    try {
-      final res = await ProductApi().getRepairMainNodeAll(
-        queryParametrs: {
-          'deptIds': _deptId,
-          'repairProcCode': _repairProcCode,
-          'pageNum': 0,
-          'pageSize': 0,
-        },
-      );
-      _nodeOptions.clear();
-      final rows = res.rows ?? [];
-      for (final e in rows) {
-        _nodeOptions.add({
-          'code': e.code ?? '',
-          'name': e.name ?? '',
-        });
-      }
-      if (mounted) setState(() {});
-    } catch (e) {
-      _logger.e('_loadNodeOptions fail: $e');
-    }
-  }
-
-  Future<void> _loadScheduleNodeOptions() async {
-    if (_dispatchMode == 1 || _dispatchMode == '1') return;
-    final code = _selectedNode?['code'];
-    if (code == null || code.toString().isEmpty) return;
-    try {
-      final res = await ProductApi().getMainNodeSchedleNodeAll(
-        queryParametrs: {
-          'repairMainNodeCode': code,
-          'pageNum': 0,
-          'pageSize': 0,
-        },
-      );
-      _scheduleNodeOptions.clear();
-      final list = res is Map && res['rows'] is List ? res['rows'] : (res is List ? res : []);
-      for (final e in list) {
-        if (e is Map) {
-          _scheduleNodeOptions.add({
-            'scheduleNodeCode': e['scheduleNodeCode']?.toString() ?? '',
-            'scheduleNodeName': e['scheduleNodeName']?.toString() ?? '',
-          });
-        }
-      }
-      if (mounted) setState(() {});
-    } catch (e) {
-      _logger.e('_loadScheduleNodeOptions fail: $e');
-    }
-  }
-
   Future<void> _loadAuditRows() async {
     try {
       final roles = await ProductApi().listAllRole();
@@ -774,24 +733,36 @@ class _DispatchDialogState extends State<_DispatchDialog> {
         : int.tryParse(roleIdObj?.toString() ?? '') ?? -1;
     if (roleIdInt <= 0) return;
     try {
-      // POST /jcjxsystem/sysUser/getUserListByRoleIdList 要求 List<int>
+      // 签收人(工长)范围：优先所选班组，其次责任车间（对齐 Web 端 getDeptScope(teamId)）
+      final teamId = int.tryParse(_selectedTeam?['deptId']?.toString() ?? '');
+      final targetDeptId = teamId ?? _deptId;
+      _logger.i('[派工签收人] roleId=$roleIdInt 班组=$teamId 目标deptId=$targetDeptId');
       final result =
           await ProductApi().getUserListByRoleIdList(<int>[roleIdInt]);
       // 返回 Map 的 key 可能是 "123"(String) 或 123(int)，两边都查
       final list = result['$roleIdInt'] ?? result[roleIdInt] ?? [];
-      final people = <Map<String, dynamic>>[];
+      final all = <Map<String, dynamic>>[];
       for (final e in list) {
         if (e is Map) {
           final uid = e['userId'] is num
               ? (e['userId'] as num).toInt()
               : int.tryParse(e['userId']?.toString() ?? '') ?? e['userId'];
-          people.add({
+          all.add({
             'userId': uid,
             'nickName': e['nickName']?.toString() ?? '',
-            'deptId': e['deptId'],
+            'deptId': int.tryParse(e['deptId']?.toString() ?? ''),
           });
         }
       }
+      // 过滤优先级：所选班组 → 责任车间 → 全部（对齐 Web 端按班组取工长）
+      List<Map<String, dynamic>> byDept(int? deptId) =>
+          all.where((p) => p['deptId'] == deptId).toList();
+      var people = <Map<String, dynamic>>[];
+      if (teamId != null) people = byDept(teamId);
+      if (people.isEmpty && _deptId != null) people = byDept(_deptId);
+      if (people.isEmpty) people = all;
+      _logger.i('[派工签收人] 最终人数=${people.length} '
+          '名单=${people.map((p) => '${p['userId']}/${p['nickName']}').toList()}');
       row['peopleList'] = people;
       row['peopleSelected'] = List<Map<String, dynamic>>.from(people);
       if (mounted) setState(() {});
@@ -803,6 +774,7 @@ class _DispatchDialogState extends State<_DispatchDialog> {
   // ---------- 联动 ----------
 
   Future<void> _onTeamChanged(Map<String, dynamic>? team) async {
+    _logger.i('[派工联动] 班组变更: ${team?['deptName']}(${team?['deptId']})');
     setState(() {
       _selectedTeam = team;
       _selectedCandidates.clear();
@@ -822,47 +794,64 @@ class _DispatchDialogState extends State<_DispatchDialog> {
   }
 
   Future<void> _loadTeamTemplate() async {
-    if (_selectedTeam == null || _deptId == null) return;
+    _logger.i('[派工模板] 进入 _loadTeamTemplate: 班组=${_selectedTeam?['deptName']}'
+        '(${_selectedTeam?['deptId']}) 责任车间deptId=$_deptId '
+        '工序节点=${widget.row['processMainNode']}');
+    if (_selectedTeam == null || _deptId == null) {
+      _logger.i('[派工模板] 提前返回: _selectedTeam=${_selectedTeam != null} _deptId=$_deptId');
+      return;
+    }
     try {
+      final params = <String, dynamic>{
+        'deptId': _deptId,
+        'teamId': _selectedTeam!['deptId'],
+        'pageNum': 0,
+        'pageSize': 0,
+      };
+      // 工序节点为空时不要传该参数（对齐 Web 端，空串会被后端当作过滤条件导致查不到）
+      final nodeName = widget.row['processMainNode']?.toString() ?? '';
+      if (nodeName.isNotEmpty) {
+        params['repairMainNodeName'] = nodeName;
+      }
+      _logger.i('[派工模板] 请求参数=$params');
       final list = await ProductApi().selectPreDispatchTemplate(
-        queryParametrs: {
-          'deptId': _deptId,
-          'teamId': _selectedTeam!['deptId'],
-          'repairMainNodeName': _selectedNode?['name'] ?? '',
-          'pageNum': 0,
-          'pageSize': 0,
-        },
+        queryParametrs: params,
       );
+      _logger.i('[派工模板] 返回条数=${list is List ? list.length : list.runtimeType} '
+          '首条=${list is List && list.isNotEmpty ? list.first : null}');
       if (list is List && list.isNotEmpty) {
         final tpl = list.first;
         if (tpl is Map) {
           final eids = tpl['executorIdList']?.toString() ?? '';
           final enames = tpl['executorNameList']?.toString() ?? '';
+          _selectedCandidates.clear();
           if (eids.isNotEmpty && enames.isNotEmpty) {
             final ids = eids.split(',');
             final names = enames.split(',');
-            _selectedCandidates.clear();
             for (var i = 0; i < ids.length && i < names.length; i++) {
               final uid = int.tryParse(ids[i].trim()) ?? ids[i].trim();
               _selectedCandidates.add({'userId': uid, 'nickName': names[i].trim()});
             }
-            if (mounted) setState(() {});
           }
+          _logger.i('[派工模板] 施修人=${_selectedCandidates.map((e) => '${e['userId']}/${e['nickName']}').toList()}');
+          // 模板施修人若不在班组候选里，补进候选，保证下拉可选、标签可见
+          for (final s in _selectedCandidates) {
+            if (!_candidateUsers
+                .any((c) => '${c['userId']}' == '${s['userId']}')) {
+              _candidateUsers.add(s);
+            }
+          }
+          _logger.i('[派工模板] 候选人数=${_candidateUsers.length} '
+              '已选人数=${_selectedCandidates.length}');
+          if (mounted) setState(() {});
         }
+      } else {
+        // 无模板：清空施修人（对齐 Web 端）
+        _selectedCandidates.clear();
+        if (mounted) setState(() {});
       }
     } catch (e) {
       _logger.e('_loadTeamTemplate fail: $e');
-    }
-  }
-
-  Future<void> _onNodeChanged(Map<String, dynamic>? node) async {
-    setState(() {
-      _selectedNode = node;
-      _selectedScheduleNode = null;
-      _scheduleNodeOptions.clear();
-    });
-    if (node != null && node['code']?.toString().isNotEmpty == true) {
-      await _loadScheduleNodeOptions();
     }
   }
 
@@ -909,10 +898,11 @@ class _DispatchDialogState extends State<_DispatchDialog> {
       'shuntingNoticeList': shuntingNoticeList,
     };
     if (!_isAnZhi) {
-      body['mainProcessPoint'] = _selectedNode?['code'];
-      body['processMainNode'] = _selectedNode?['name'];
-      body['scheduleNodeCode'] = _selectedScheduleNode?['scheduleNodeCode'];
-      body['scheduleNodeName'] = _selectedScheduleNode?['scheduleNodeName'];
+      // 完成工序/排程节点不再在派工页编辑，沿用该行已有值，避免被置空
+      body['mainProcessPoint'] = widget.row['mainProcessPoint'];
+      body['processMainNode'] = widget.row['processMainNode'];
+      body['scheduleNodeCode'] = widget.row['scheduleNodeCode'];
+      body['scheduleNodeName'] = widget.row['scheduleNodeName'];
     }
 
     _logger.i('[派工保存] body: $body');
@@ -950,7 +940,7 @@ class _DispatchDialogState extends State<_DispatchDialog> {
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                     child: Row(
                       children: [
-                        const Text('编辑派工',
+                        const Text('车间派工（派工至班组）',
                             style: TextStyle(
                                 fontSize: 18, fontWeight: FontWeight.bold)),
                         const Spacer(),
@@ -987,12 +977,6 @@ class _DispatchDialogState extends State<_DispatchDialog> {
                             onChanged: (v) => setState(() => _specialPerson = v),
                           ),
                           const SizedBox(height: 16),
-                          if (!_isAnZhi) ...[
-                            _nodePicker(),
-                            const SizedBox(height: 12),
-                            _scheduleNodePicker(),
-                            const SizedBox(height: 16),
-                          ],
                           _auditSection(),
                         ],
                       ),
@@ -1068,7 +1052,7 @@ class _DispatchDialogState extends State<_DispatchDialog> {
 
   Widget _candidatePicker() {
     return _multiPickerField(
-      label: '施修人',
+      label: '施修人列表',
       selected: _selectedCandidates,
       candidates: _candidateUsers,
       labelKey: 'nickName',
@@ -1104,44 +1088,6 @@ class _DispatchDialogState extends State<_DispatchDialog> {
     );
   }
 
-  Widget _nodePicker() {
-    return _pickerField(
-      label: '完成工序节点',
-      canClear: _selectedNode != null,
-      displayText: _selectedNode?['name']?.toString() ?? '',
-      onTap: () async {
-        final v = await _pickSingle(
-          title: '选择完成工序节点',
-          items: _nodeOptions,
-          labelKey: 'name',
-        );
-        if (mounted) _onNodeChanged(v);
-      },
-      onClear: _selectedNode != null ? () => _onNodeChanged(null) : null,
-    );
-  }
-
-  Widget _scheduleNodePicker() {
-    return _pickerField(
-      label: '完成排程节点',
-      canClear: _selectedScheduleNode != null,
-      displayText: _selectedScheduleNode?['scheduleNodeName']?.toString() ?? '',
-      onTap: () async {
-        final v = await _pickSingle(
-          title: '选择完成排程节点',
-          items: _scheduleNodeOptions,
-          labelKey: 'scheduleNodeName',
-        );
-        setState(() {
-          _selectedScheduleNode = v;
-        });
-      },
-      onClear: _selectedScheduleNode != null
-          ? () => setState(() => _selectedScheduleNode = null)
-          : null,
-    );
-  }
-
   Widget _auditSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1157,24 +1103,6 @@ class _DispatchDialogState extends State<_DispatchDialog> {
           _auditRow(i),
           const SizedBox(height: 6),
         ],
-        if (_auditRows.isNotEmpty)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () {
-                setState(() {
-                  _auditRows.add({
-                    'roleId': '',
-                    'roleName': '',
-                    'peopleList': <Map<String, dynamic>>[],
-                    'peopleSelected': <Map<String, dynamic>>[],
-                  });
-                });
-              },
-              icon: const Icon(Icons.add, size: 16),
-              label: const Text('新增签收人'),
-            ),
-          ),
       ],
     );
   }
@@ -1182,81 +1110,170 @@ class _DispatchDialogState extends State<_DispatchDialog> {
   Widget _auditRow(int index) {
     final row = _auditRows[index];
     final isLast = index == _auditRows.length - 1;
-    return Container(
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: Colors.grey.shade200!),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Text('角色: ',
-                  style: TextStyle(fontSize: 13, color: Colors.grey)),
-              Expanded(
-                child: InkWell(
-                  onTap: () async {
-                    final v = await _pickSingle(
-                      title: '选择角色',
-                      items: _allRoles,
-                      labelKey: 'roleName',
-                    );
-                    if (v != null && mounted) {
-                      row['roleId'] = v['roleId'];
-                      row['roleName'] = v['roleName'];
-                      row['peopleSelected'] = <Map<String, dynamic>>[];
-                      await _loadAuditRowPeople(row);
-                    }
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 6),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: Colors.grey.shade300!),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
+    final roleName = row['roleName']?.toString() ?? '';
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 角色下拉
+        SizedBox(
+          width: 96,
+          child: InkWell(
+            onTap: () async {
+              final v = await _pickSingle(
+                title: '选择角色',
+                items: _allRoles,
+                labelKey: 'roleName',
+              );
+              if (v != null && mounted) {
+                setState(() {
+                  row['roleId'] = v['roleId'];
+                  row['roleName'] = v['roleName'];
+                  row['peopleSelected'] = <Map<String, dynamic>>[];
+                });
+                await _loadAuditRowPeople(row);
+              }
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+              decoration: BoxDecoration(
+                border: Border.all(color: Colors.grey.shade300!),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
                     child: Text(
-                      row['roleName']?.toString().isEmpty == true
-                          ? '请选择'
-                          : row['roleName']?.toString() ?? '请选择',
+                      roleName.isEmpty ? '请选择' : roleName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 13,
-                        color: row['roleName']?.toString().isEmpty == true
-                            ? Colors.grey
-                            : Colors.black,
+                        color: roleName.isEmpty ? Colors.grey : Colors.black,
                       ),
                     ),
                   ),
-                ),
+                  const Icon(Icons.arrow_drop_down,
+                      size: 18, color: Colors.grey),
+                ],
               ),
-              IconButton(
-                iconSize: 18,
-                color: Colors.red,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-                onPressed: _auditRows.length > 1
-                    ? () => setState(() => _auditRows.removeAt(index))
-                    : null,
-                icon: const Icon(Icons.delete_outline),
-              ),
-            ],
+            ),
           ),
-          const SizedBox(height: 4),
-          _multiPickerField(
-            label: '人员',
-            selected: row['peopleSelected'] as List<Map<String, dynamic>>,
-            candidates: row['peopleList'] as List<Map<String, dynamic>>,
-            labelKey: 'nickName',
-            onChanged: (v) {
+        ),
+        const SizedBox(width: 8),
+        // 已选人员标签框
+        Expanded(child: _auditPeopleBox(row)),
+        if (isLast) ...[
+          const SizedBox(width: 2),
+          IconButton(
+            icon: const Icon(Icons.add_circle_outline, size: 20),
+            color: Colors.blue,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            onPressed: () {
               setState(() {
-                row['peopleSelected'] = v;
+                _auditRows.add({
+                  'roleId': '',
+                  'roleName': '',
+                  'peopleList': <Map<String, dynamic>>[],
+                  'peopleSelected': <Map<String, dynamic>>[],
+                });
               });
             },
           ),
         ],
+        if (_auditRows.length > 1) ...[
+          const SizedBox(width: 2),
+          IconButton(
+            iconSize: 18,
+            color: Colors.red,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            onPressed: () => setState(() => _auditRows.removeAt(index)),
+            icon: const Icon(Icons.remove_circle_outline),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// 已选人员标签框（标签带 ×，点击框体打开多选）
+  Widget _auditPeopleBox(Map<String, dynamic> row) {
+    final selected = (row['peopleSelected'] as List).whereType<Map>().toList();
+    final candidates =
+        (row['peopleList'] as List).whereType<Map>().toList();
+    return InkWell(
+      onTap: () async {
+        final v = await _pickMulti(
+          title: '选择人员',
+          items: candidates.map((e) => Map<String, dynamic>.from(e)).toList(),
+          selectedIds: selected.map((e) => '${e['userId']}').toSet(),
+          labelKey: 'nickName',
+        );
+        if (mounted) {
+          setState(() {
+            row['peopleSelected'] = v;
+          });
+        }
+      },
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 40),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          border: Border.all(color: Colors.grey.shade300!),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: selected.isEmpty
+                  ? const Text('请选择',
+                      style: TextStyle(color: Colors.grey, fontSize: 13))
+                  : Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: selected.map((e) {
+                        return Container(
+                          padding: const EdgeInsets.only(
+                              left: 8, right: 4, top: 2, bottom: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.shade50,
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: Colors.blue.shade200),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                e['nickName']?.toString() ?? '',
+                                style: const TextStyle(
+                                    fontSize: 12, color: Colors.blue),
+                              ),
+                              const SizedBox(width: 2),
+                              InkWell(
+                                onTap: () {
+                                  setState(() {
+                                    row['peopleSelected'] =
+                                        <Map<String, dynamic>>[
+                                      for (final p in (row['peopleSelected']
+                                              as List)
+                                          .whereType<Map>())
+                                        if ('${p['userId']}' != '${e['userId']}')
+                                          Map<String, dynamic>.from(p)
+                                    ];
+                                  });
+                                },
+                                child: const Icon(Icons.close,
+                                    size: 13, color: Colors.blue),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
+            ),
+            const Icon(Icons.arrow_drop_down, size: 18, color: Colors.grey),
+          ],
+        ),
       ),
     );
   }
@@ -1575,6 +1592,9 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
 
   Future<void> _init() async {
     try {
+      _logger.i('[EditNotice] row摘要: deptId=${widget.row['deptId']} '
+          'deptName=${widget.row['deptName']} team=${widget.row['team']} '
+          'teamName=${widget.row['teamName']} code=${widget.row['code']}');
       final roles = await ProductApi().listAllRole();
       _logger.i('[EditNotice] listAllRole 原始返回条数=${roles.length}, '
           '角色名列表=${roles.map((r) => r is Map ? r['roleName'] : r).toList()}');
@@ -1615,6 +1635,67 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
     }
   }
 
+  /// 取部门范围：车间自身 + 直接下级(班组)，对齐 Web 端 getDeptScope
+  Set<int> _getDeptScope(int? deptId) {
+    final ids = <int>{};
+    if (deptId == null) return ids;
+    ids.add(deptId);
+    bool walk(List<Map<String, dynamic>> nodes) {
+      for (final node in nodes) {
+        final nid = int.tryParse(node['deptId']?.toString() ?? '');
+        if (nid == deptId) {
+          final children = node['children'];
+          if (children is List) {
+            for (final c in children) {
+              if (c is Map) {
+                final cid = int.tryParse(c['deptId']?.toString() ?? '');
+                if (cid != null) ids.add(cid);
+              }
+            }
+          }
+          return true;
+        }
+        final children = node['children'];
+        if (children is List) {
+          final childMaps = children
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+          if (walk(childMaps)) return true;
+        }
+      }
+      return false;
+    }
+    walk(widget.deptTree);
+    return ids;
+  }
+
+  /// 在部门树中查找部门名称
+  String _findDeptName(int? deptId) {
+    if (deptId == null) return '';
+    String? found;
+    bool walk(List<Map<String, dynamic>> nodes) {
+      for (final node in nodes) {
+        final nid = int.tryParse(node['deptId']?.toString() ?? '');
+        if (nid == deptId) {
+          found = node['deptName']?.toString() ?? '';
+          return true;
+        }
+        final children = node['children'];
+        if (children is List) {
+          final childMaps = children
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+          if (walk(childMaps)) return true;
+        }
+      }
+      return false;
+    }
+    walk(widget.deptTree);
+    return found ?? '';
+  }
+
   Future<void> _loadAuditRowPeople(Map<String, dynamic> row) async {
     final roleIdObj = row['roleId'];
     final roleIdInt = roleIdObj is int
@@ -1622,69 +1703,85 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
         : int.tryParse(roleIdObj?.toString() ?? '') ?? -1;
     if (roleIdInt <= 0) return;
     try {
-      final targetDeptId = widget.row['deptId'];
-      final targetDeptIdStr = targetDeptId?.toString() ?? '';
+      // 部门范围：车间自身 + 下级班组（对齐 Web 端 getDeptScope）
+      final targetDeptId = int.tryParse(widget.row['deptId']?.toString() ?? '');
+      final scope = _getDeptScope(targetDeptId);
+      // 车间名：优先树里查，查不到用行数据里的 deptName
+      var deptName = _findDeptName(targetDeptId);
+      if (deptName.isEmpty) deptName = widget.row['deptName']?.toString() ?? '';
       _logger.i('[EditNotice] _loadAuditRowPeople 入口: '
-          'role=${row['roleName']} roleIdObj=${row['roleId']} '
-          'roleIdInt=$roleIdInt 目标deptId=$targetDeptIdStr '
-          '目标deptFullName=${widget.row['deptFullName']}');
-      // POST /jcjxsystem/sysUser/getUserListByRoleIdList 要求 List<int>
-      final result =
-          await ProductApi().getUserListByRoleIdList(<int>[roleIdInt]);
-      _logger.i('[EditNotice] getUserListByRoleIdList 原始返回: '
-          'runtimeType=${result.runtimeType} '
-          'keys=${result is Map ? result.keys.toList() : '非Map'} '
-          '各key条数=${result is Map ? result.map((k, v) => MapEntry(k, v is List ? v.length : v.runtimeType)) : result}');
+          'role=${row['roleName']} roleIdInt=$roleIdInt '
+          '目标deptId=$targetDeptId 部门名=$deptName 部门范围=$scope '
+          'deptTree根数=${widget.deptTree.length}');
+      // POST /jcjxsystem/sysUser/getUserListByRoleIdList 要求 List<int>，并带责任车间 deptId
+      final result = await ProductApi()
+          .getUserListByRoleIdList(<int>[roleIdInt], deptId: targetDeptId);
       // 返回 Map 的 key 可能是 "123"(String) 或 123(int)，两边都查
       final list = result['$roleIdInt'] ?? result[roleIdInt] ?? [];
-      _logger.i('[EditNotice] 取到该角色人员数=${list is List ? list.length : '非List'}');
-      // 部门范围过滤：优先按 row.deptId 精确匹配；匹配不到的全部保留（兜底）
+      _logger.i('[EditNotice] 取到该角色人员数=${list is List ? list.length : '非List'}'
+          '${list is List && list.isNotEmpty && list.first is Map ? ' 首个人员keys=${(list.first as Map).keys.toList()}' : ''}'
+          '${list is List && list.isNotEmpty && list.first is Map ? ' 首个人员=${list.first}' : ''}');
+      // 部门过滤：对齐 Web 端 userMatchDept
       final people = <Map<String, dynamic>>[];
       for (final e in list) {
         if (e is Map) {
           final uid = e['userId'] is num
               ? (e['userId'] as num).toInt()
               : int.tryParse(e['userId']?.toString() ?? '') ?? e['userId'];
-          final userDeptId = e['deptId'];
-          final userDeptIdStr = userDeptId?.toString() ?? '';
-          // 部门过滤：目标 deptId 存在时，只保留精确匹配的；匹配不到全部保留
-          final match = targetDeptIdStr.isEmpty ||
-              userDeptIdStr == targetDeptIdStr;
+          final userDeptId = int.tryParse(e['deptId']?.toString() ?? '');
+          // 兼容不同字段名：deptFullName / deptName / dept.deptName
+          final deptObj = e['dept'];
+          String userDeptFull = e['deptFullName']?.toString() ?? '';
+          if (userDeptFull.isEmpty) userDeptFull = e['deptName']?.toString() ?? '';
+          if (userDeptFull.isEmpty && deptObj is Map) {
+            userDeptFull = deptObj['deptName']?.toString() ??
+                deptObj['fullName']?.toString() ??
+                '';
+          }
+          // 无法判断部门时不排除；否则 deptId 在范围内 / deptFullName 包含车间名
+          final bool match;
+          if (userDeptId == null && userDeptFull.isEmpty) {
+            match = true;
+          } else if (userDeptId != null &&
+              scope.isNotEmpty &&
+              scope.contains(userDeptId)) {
+            match = true;
+          } else {
+            match = userDeptFull.isNotEmpty &&
+                deptName.isNotEmpty &&
+                userDeptFull.contains(deptName);
+          }
           _logger.i('[EditNotice]   人员 userId=$uid nick=${e['nickName']} '
-              'userDeptId=$userDeptIdStr userDeptFull=${e['deptFullName']} '
-              '→ 保留=$match');
+              'deptId=$userDeptId deptFull=$userDeptFull → 保留=$match');
           if (match) {
             people.add({
               'userId': uid,
               'nickName': e['nickName']?.toString() ?? '',
               'deptId': userDeptId,
-              'deptFullName': e['deptFullName']?.toString() ?? '',
+              'deptFullName': userDeptFull,
             });
-          }
-        }
-      }
-      // 如果过滤后为空，再做一次 deptFullName 模糊匹配兜底
-      if (people.isEmpty && targetDeptIdStr.isNotEmpty) {
-        for (final e in list) {
-          if (e is Map) {
-            final deptFull = e['deptFullName']?.toString() ?? '';
-            if (deptFull.isNotEmpty) {
-              final uid = e['userId'] is num
-                  ? (e['userId'] as num).toInt()
-                  : int.tryParse(e['userId']?.toString() ?? '') ??
-                      e['userId'];
-              people.add({
-                'userId': uid,
-                'nickName': e['nickName']?.toString() ?? '',
-                'deptId': e['deptId'],
-                'deptFullName': deptFull,
-              });
-            }
           }
         }
       }
       _logger.i('[EditNotice] 最终签收人数=${people.length}, '
           '名单=${people.map((p) => '${p['userId']}/${p['nickName']}').toList()}');
+      // 兜底：后端已按 deptId 过滤过，若客户端范围过滤后为空，直接采用后端返回的人
+      if (people.isEmpty && list is List && list.isNotEmpty) {
+        _logger.i('[EditNotice] 客户端范围过滤后为空，采用后端 deptId 过滤结果 ${list.length} 人');
+        for (final e in list) {
+          if (e is Map) {
+            final uid = e['userId'] is num
+                ? (e['userId'] as num).toInt()
+                : int.tryParse(e['userId']?.toString() ?? '') ?? e['userId'];
+            people.add({
+              'userId': uid,
+              'nickName': e['nickName']?.toString() ?? '',
+              'deptId': int.tryParse(e['deptId']?.toString() ?? ''),
+              'deptFullName': e['deptFullName']?.toString() ?? '',
+            });
+          }
+        }
+      }
       row['peopleList'] = people;
       row['peopleSelected'] = List<Map<String, dynamic>>.from(people);
       if (mounted) setState(() {});
@@ -2168,21 +2265,38 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
                   : Wrap(
                       spacing: 4,
                       runSpacing: 4,
-                      children: selected
-                          .map((e) => Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: Colors.blue.shade100,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  e[labelKey]?.toString() ?? '',
-                                  style: const TextStyle(
-                                      fontSize: 12, color: Colors.blue),
-                                ),
-                              ))
-                          .toList(),
+                      children: selected.map((e) {
+                        return Container(
+                          padding: const EdgeInsets.only(
+                              left: 8, right: 4, top: 2, bottom: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.shade50,
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: Colors.blue.shade200),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                e[labelKey]?.toString() ?? '',
+                                style: const TextStyle(
+                                    fontSize: 12, color: Colors.blue),
+                              ),
+                              const SizedBox(width: 2),
+                              InkWell(
+                                onTap: () {
+                                  onChanged(selected
+                                      .where((p) =>
+                                          '${p['userId']}' != '${e['userId']}')
+                                      .toList());
+                                },
+                                child: const Icon(Icons.close,
+                                    size: 13, color: Colors.blue),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
                     ),
             ),
             const Icon(Icons.chevron_right, size: 18, color: Colors.grey),

@@ -86,6 +86,28 @@ class _JtShowPageState extends State<SpecialWorkList> {
   bool isLoading = false;
 
   //获取机统28信息
+  //故障零部件（供处置页搜索使用，与互检作业保持一致）
+  Future<void> loadFaultPartTree() async {
+    try {
+      Map<String, dynamic> queryParameters = {
+        'typeCode': widget.typeCode,
+        'pageNum': 0,
+        'pageSize': 0,
+      };
+      var r = await ProductApi().getFaultPart(queryParameters);
+      if (mounted) {
+        setState(() {
+          Global.faultPartList = (r as List)
+              .map((item) => Map<String, dynamic>.from(item as Map))
+              .toList();
+          logger.i('getFaultPart parsed count: ${Global.faultPartList.length}');
+        });
+      }
+    } catch (e, stackTrace) {
+      logger.e('getFaultPart 方法中发生异常: $e\n堆栈信息: $stackTrace');
+    }
+  }
+
   void getInfo() async {
     setState(() {
       isLoading = true;
@@ -131,6 +153,9 @@ class _JtShowPageState extends State<SpecialWorkList> {
   void initState() {
     //初始化动力类型
     getDynamicType();
+
+    // 加载故障零部件树（处置页搜索用）
+    loadFaultPartTree();
 
     // ✅ 初始化施修情况控制器
     repairDetailsController = TextEditingController();
@@ -263,7 +288,38 @@ class _JtShowPageState extends State<SpecialWorkList> {
     Color bgColor = Colors.grey;
     Color textColor = Colors.white;
 
-    if (statusCode != null && status[statusCode] != null) {
+    // 优先匹配派工状态(10-95)，与机统28实际派工界面一致
+    const dispatchText = <int, String>{
+      10: '待技术科修程',
+      20: '待安指派工',
+      30: '待技术员修程',
+      40: '待车间派工',
+      50: '待领活',
+      60: '待开工',
+      65: '已开工',
+      70: '待互检',
+      80: '待专检',
+      90: '已完成',
+      95: '已放行',
+    };
+    const dispatchColor = <int, Color>{
+      10: Color(0xFFD97706),
+      20: Color(0xFFB45309),
+      30: Color(0xFFEA580C),
+      40: Color(0xFF0D9488),
+      50: Color(0xFF14B8A6),
+      60: Color(0xFFC2410C),
+      65: Color(0xFF2563EB),
+      70: Color(0xFF7C3AED),
+      80: Color(0xFFDB2777),
+      90: Color(0xFF16A34A),
+      95: Color(0xFF059669),
+    };
+
+    if (statusCode != null && dispatchText.containsKey(statusCode)) {
+      statusText = dispatchText[statusCode]!;
+      bgColor = dispatchColor[statusCode]!;
+    } else if (statusCode != null && status[statusCode] != null) {
       statusText = status[statusCode]!;
 
       // 根据状态设置不同颜色
@@ -359,28 +415,29 @@ class _JtShowPageState extends State<SpecialWorkList> {
               //     }
               //   },
               // ),
-              Row(
-                children: [
-                  Expanded(
-                    child: ZjcFormSelectCell(
-                      title: '机型',
-                      text: widget.typeName,
-                      hintText: '请选择',
-                      showRedStar: true,
-                      clickCallBack: null,
-                    ),
-                  ),
-                  Expanded(
-                    child: ZjcFormSelectCell(
-                      title: '车号',
-                      text: widget.trainNum,
-                      hintText: '请选择',
-                      showRedStar: true,
-                      clickCallBack: null,
-                    ),
-                  ),
-                ],
-              ),
+              // 机型/车号选择暂不展示
+              // Row(
+              //   children: [
+              //     Expanded(
+              //       child: ZjcFormSelectCell(
+              //         title: '机型',
+              //         text: widget.typeName,
+              //         hintText: '请选择',
+              //         showRedStar: true,
+              //         clickCallBack: null,
+              //       ),
+              //     ),
+              //     Expanded(
+              //       child: ZjcFormSelectCell(
+              //         title: '车号',
+              //         text: widget.trainNum,
+              //         hintText: '请选择',
+              //         showRedStar: true,
+              //         clickCallBack: null,
+              //       ),
+              //     ),
+              //   ],
+              // ),
               // 添加分页信息显示和控制
               if (total > 0)
                 Padding(
@@ -410,6 +467,7 @@ class _JtShowPageState extends State<SpecialWorkList> {
                           statusMap: status,
                           buildStatusBadge: _buildStatusBadge,
                           allowedStatusCode: 3,
+                          startWorkButtonText: '专检',
                           onViewMedia: item['repairPicture'] != null &&
                                   item['repairPicture'].toString().isNotEmpty
                               ? () {

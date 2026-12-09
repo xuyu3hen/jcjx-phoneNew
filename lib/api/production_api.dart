@@ -4269,20 +4269,52 @@ class ProductApi extends AppApi {
   }
 
   // 按角色取人 POST /jcjxsystem/sysUser/getUserListByRoleIdList
-  Future<Map<String, dynamic>> getUserListByRoleIdList(List<dynamic> roleIds) async {
+  // deptId: 可选，传机统28行的责任车间 id，让后端只返回该车间范围内的人
+  Future<Map<String, dynamic>> getUserListByRoleIdList(
+    List<dynamic> roleIds, {
+    int? deptId,
+  }) async {
     try {
       logger.i('[EditNotice] POST /jcjxsystem/sysUser/getUserListByRoleIdList  '
-          'body=$roleIds (runtimeType=${roleIds.runtimeType})');
+          'body=$roleIds (runtimeType=${roleIds.runtimeType}) deptId=$deptId');
       final r = await AppApi.dio.post(
         '/jcjxsystem/sysUser/getUserListByRoleIdList',
         data: roleIds,
+        queryParameters: deptId != null ? {'deptId': deptId} : null,
+        options: Options(contentType: Headers.jsonContentType),
       );
+      logger.i('[EditNotice] getUserListByRoleIdList 请求信息: '
+          'uri=${r.requestOptions.uri} '
+          'method=${r.requestOptions.method} '
+          'contentType=${r.requestOptions.contentType} '
+          'sentData=${r.requestOptions.data}');
       final outer = r.data;
-      // 循环解包外层 data 嵌套，拿到真正的业务数据 {roleId:[...]}
-      final inner = _unwrapData(outer is Map ? outer['data'] : outer);
-      logger.i('[EditNotice] getUserListByRoleIdList 解包后类型=${inner.runtimeType} '
-          'keys=${inner is Map ? inner.keys.toList() : ''}');
-      if (inner is Map) return Map<String, dynamic>.from(inner);
+      // 打印完整响应体
+      try {
+        logger.i('[EditNotice] getUserListByRoleIdList 完整响应:\n'
+            '${const JsonEncoder.withIndent('  ').convert(outer)}');
+      } catch (_) {
+        logger.i('[EditNotice] getUserListByRoleIdList outer=$outer');
+      }
+      logger.i('[EditNotice] getUserListByRoleIdList 原始outer '
+          'keys=${outer is Map ? outer.keys.toList() : outer.runtimeType}');
+      // 循环解包外层 data 嵌套，拿到真正的业务数据
+      // 后端可能多层嵌套：{code,data:{code,data:{rows:{484:[...]}}}}
+      dynamic realData = outer;
+      int step = 0;
+      while (realData is Map && realData.containsKey('data') && realData['data'] != null) {
+        step++;
+        realData = realData['data'];
+        logger.i('[EditNotice]   解包第$step层后 keys=${(realData as Map).keys.toList()}');
+      }
+      // 再取 rows（结构可能是 {rows:{484:[...]}} 或直接 {484:[...]}）
+      if (realData is Map && realData['rows'] != null) {
+        realData = realData['rows'];
+        logger.i('[EditNotice]   取rows后 keys=${realData is Map ? realData.keys.toList() : realData.runtimeType}');
+      }
+      logger.i('[EditNotice] getUserListByRoleIdList 最终类型=${realData.runtimeType} '
+          'keys=${realData is Map ? realData.keys.toList() : ''}');
+      if (realData is Map) return Map<String, dynamic>.from(realData);
       return {};
     } catch (e) {
       logger.e('getUserListByRoleIdList 失败: $e');
@@ -4297,13 +4329,12 @@ class ProductApi extends AppApi {
         '/tasks/jt28PreDispatchTemplate/selectAll',
         queryParameters: queryParametrs,
       );
-      final outer = r.data;
-      if (outer is Map) {
-        final inner = outer['data'];
-        if (inner is Map && inner['rows'] is List) return inner['rows'];
-        if (inner is List) return inner;
-        if (outer['rows'] is List) return outer['rows'];
-      }
+      // 响应可能多层 data 嵌套：{code, data:{code, data:{total, rows}}}
+      final inner = _unwrapData(r.data);
+      logger.i('[EditNotice] selectPreDispatchTemplate 解包后 keys='
+          '${inner is Map ? inner.keys.toList() : inner.runtimeType}');
+      if (inner is Map && inner['rows'] is List) return inner['rows'];
+      if (inner is List) return inner;
       return [];
     } catch (e) {
       logger.e('selectPreDispatchTemplate 失败: $e');

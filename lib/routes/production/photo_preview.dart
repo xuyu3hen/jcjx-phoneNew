@@ -11,6 +11,11 @@ class PhotoPreviewDialog {
     String groupId,
     Future<dynamic> Function({Map<String, dynamic>? queryParametrs}) api,
   ) async {
+    // 无媒体组ID时直接提示，避免打开空白弹窗
+    if (groupId.trim().isEmpty) {
+      SmartDialog.showToast('该记录暂无故障图片或视频');
+      return;
+    }
     final nav = Navigator.of(context);
     SmartDialog.showLoading(msg: '加载中...');
     try {

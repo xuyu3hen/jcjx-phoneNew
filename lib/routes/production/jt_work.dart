@@ -262,11 +262,41 @@ class _JtShowPageState extends State<JtWorkList> {
   Widget _buildStatusBadge(int? statusCode) {
     String statusText = '';
     Color bgColor = Colors.grey;
-    Color textColor = Colors.white;
+    const textColor = Colors.white;
 
-    if (statusCode != null && status[statusCode] != null) {
+    // 优先匹配派工状态(10-95)，与机统28实际派工界面一致
+    const dispatchText = <int, String>{
+      10: '待技术科修程',
+      20: '待安指派工',
+      30: '待技术员修程',
+      40: '待车间派工',
+      50: '待领活',
+      60: '待开工',
+      65: '已开工',
+      70: '待互检',
+      80: '待专检',
+      90: '已完成',
+      95: '已放行',
+    };
+    const dispatchColor = <int, Color>{
+      10: Color(0xFFD97706),
+      20: Color(0xFFB45309),
+      30: Color(0xFFEA580C),
+      40: Color(0xFF0D9488),
+      50: Color(0xFF14B8A6),
+      60: Color(0xFFC2410C),
+      65: Color(0xFF2563EB),
+      70: Color(0xFF7C3AED),
+      80: Color(0xFFDB2777),
+      90: Color(0xFF16A34A),
+      95: Color(0xFF059669),
+    };
+
+    if (statusCode != null && dispatchText.containsKey(statusCode)) {
+      statusText = dispatchText[statusCode]!;
+      bgColor = dispatchColor[statusCode]!;
+    } else if (statusCode != null && status[statusCode] != null) {
       statusText = status[statusCode]!;
-
       // 根据状态设置不同颜色
       switch (statusCode) {
         case 0: // 待施修
@@ -433,6 +463,9 @@ class _JtShowPageState extends State<JtWorkList> {
                                     repairScheme: item['maintenanceNotice'] ??
                                         item['repairScheme'] ??
                                         '',
+                                    maintenanceNotice:
+                                        item['maintenanceNotice']?.toString() ??
+                                            '',
                                     trainNumCode: widget.trainNumCode,
                                     typeCode: widget.typeCode,
                                     code: item['code'] ?? '',

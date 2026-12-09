@@ -850,6 +850,29 @@ class Jt28StartWorkListItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 展示状态：优先派工状态(10-95)，其次完成状态/旧状态
+    int? displayCode;
+    final ds = item['dispatchStatus'];
+    if (ds is num) displayCode = ds.toInt();
+    if (displayCode == null && ds is String) displayCode = int.tryParse(ds);
+    displayCode ??= _getStatusCode();
+
+    final trainType = _getSafeText('trainType');
+    final trainNum = _getSafeText('trainNum');
+    final ends = _getSafeText('ends');
+    final faultDesc = _getSafeText('faultDescription');
+    final maintenanceNotice =
+        _getSafeText('maintenanceNotice', defaultValue: _getSafeText('repairScheme'));
+    final processMainNode = _getSafeText('processMainNode');
+    final scheduleNodeName = _getSafeText('scheduleNodeName');
+    final deptName = _getSafeText('deptName');
+    final teamName = _getSafeText('teamName');
+    final riskLevel = _getSafeText('riskLevel');
+    final dispatchMode = _getSafeText('dispatchMode');
+    final candidateNames = _getSafeText('candidateUserNameList');
+    final mutualName = _getSafeText('mutualName');
+    final specialName = _getSafeText('specialName');
+
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: Colors.blue.shade300),
@@ -858,114 +881,117 @@ class Jt28StartWorkListItem extends StatelessWidget {
       ),
       margin: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
       padding: const EdgeInsets.all(12.0),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // 故障现象 + 建议施修方案 + 施修方案
-                _buildInfoRow(
-                  [
-                    _buildInfoItem('故障现象', _getSafeText('faultDescription')),
-                    _buildInfoItem(
-                      '建议施修方案',
-                      _getSafeText('repairScheme'),
-                    ),
-                  ],
+          // 标题：机型 车号 + 状态（对齐机统28实际派工界面）
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$trainType $trainNum${ends.isNotEmpty ? ends : ''}'.trim(),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.bold),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 8),
-                _buildInfoRow(
-                  [
-                    _buildInfoItem(
-                      '施修方案',
-                      _getSafeText('maintenanceNotice'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                // 查看媒体按钮
-                if (onViewMedia != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8.0),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed: onViewMedia,
-                        icon: const Icon(Icons.photo_library, size: 18),
-                        label: const Text('查看故障视频及图片'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.green,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                      ),
-                    ),
-                  ),
-                // 提报信息
-                _buildInfoRow(
-                  [
-                    _buildInfoItem('提报人', _getSafeText('reporterName')),
-                    _buildInfoItem('提报时间', _getSafeText('reportDate')),
-                    _buildInfoItem('部门', _getSafeText('deptName')),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                // 班组信息
-                _buildInfoRow(
-                  [
-                    _buildInfoItem('班组', _getSafeText('teamName')),
-                    _buildInfoItem('主修', _getSafeText('repairName')),
-                    _buildInfoItem('辅修', _getSafeText('assistantName')),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                // 专检、互检和状态
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildInfoItem('专检', _getSafeText('specialName')),
-                    ),
-                    Expanded(
-                      child: _buildInfoItem('互检', _getSafeText('mutualName')),
-                    ),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: buildStatusBadge(_getStatusCode()),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 6),
+              buildStatusBadge(displayCode),
+            ],
           ),
-          // 开工按钮
-          if (onStartWork != null)
-            Padding(
-              padding: const EdgeInsets.only(left: 8.0),
-              child: SizedBox(
-                width: 80,
-                height: 120,
-                child: ElevatedButton(
-                  onPressed: _canStartWork() ? onStartWork : null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.red,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.all(10),
-                  ),
-                  child: Text(
-                    startWorkButtonText,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+          const SizedBox(height: 8),
+          if (faultDesc.isNotEmpty) ...[
+            _buildInfoItem('故障现象', faultDesc),
+            const SizedBox(height: 6),
+          ],
+          if (maintenanceNotice.isNotEmpty) ...[
+            _buildInfoItem('施修方案', maintenanceNotice),
+            const SizedBox(height: 6),
+          ],
+          // 标签信息
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (processMainNode.isNotEmpty) _tag('工序节点', processMainNode),
+              if (scheduleNodeName.isNotEmpty) _tag('排程节点', scheduleNodeName),
+              if (deptName.isNotEmpty) _tag('责任车间', deptName),
+              if (teamName.isNotEmpty) _tag('班组', teamName),
+              if (dispatchMode.isNotEmpty)
+                _tag('派工方式', _dispatchModeLabel(dispatchMode)),
+              if (riskLevel.isNotEmpty) _tag('风险等级', riskLevel),
+              if (candidateNames.isNotEmpty) _tag('施修人参考', candidateNames),
+              if (mutualName.isNotEmpty) _tag('互检', mutualName),
+              if (specialName.isNotEmpty) _tag('专检', specialName),
+            ],
+          ),
+          if (onViewMedia != null) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: onViewMedia,
+                icon: const Icon(Icons.photo_library, size: 18),
+                label: const Text('查看故障视频及图片'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.green,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+              ),
+            ),
+          ],
+          if (onStartWork != null) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              height: 40,
+              child: ElevatedButton(
+                onPressed: _canStartWork() ? onStartWork : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.red,
+                  foregroundColor: Colors.white,
+                ),
+                child: Text(
+                  startWorkButtonText,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
                   ),
                 ),
               ),
             ),
+          ],
         ],
+      ),
+    );
+  }
+
+  String _dispatchModeLabel(String v) {
+    switch (v) {
+      case '1':
+        return '安指派工';
+      case '2':
+        return '自检自修';
+      case '3':
+        return '车间派工';
+      default:
+        return v;
+    }
+  }
+
+  Widget _tag(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.blue.shade50,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: Colors.blue.shade100),
+      ),
+      child: Text(
+        '$label: $value',
+        style: TextStyle(fontSize: 12, color: Colors.blue.shade800),
       ),
     );
   }

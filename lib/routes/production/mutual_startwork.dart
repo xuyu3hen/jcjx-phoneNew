@@ -1,4 +1,7 @@
 
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:wechat_assets_picker/wechat_assets_picker.dart';
 
 import '../../index.dart';
@@ -37,6 +40,7 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
   String _trainNum = '';
   String _faultPhenomenon = '';
   String _repairPlan = '';
+  String _processMethod = '';
 
   // 故障图片
   List<AssetEntity> assestPics = [];
@@ -56,14 +60,12 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
   // List<Map<String, dynamic>> _processMethodList = [];
   Map<String, dynamic> dynamicMethodSelected = {};
   Map<String, dynamic> faultPartListInfo = {};
-  Map<String, dynamic>? _selectedFaultPart;
   // bool _faultPartConfirmed = false;
 
-  // 添加用于零部件搜索的控制器
-  final TextEditingController _searchController = TextEditingController();
-  List<Map<String, dynamic>> _filteredFaultPartList = [];
-  bool _isSearching = false;
+  // 已确认的故障零部件（确认后展示在列表最前面）
+  final List<Map<String, dynamic>> _confirmedFaultParts = [];
 
+  // 添加用于零部件搜索的控制器
   var logger = AppLogger.logger;
 
   // 获取加工方法
@@ -86,25 +88,22 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
     }
   }
 
-  // 筛选故障零部件列表
-  void _filterParts(String query) {
-    if (query.isEmpty) {
-      // 如果查询为空，清空列表
+  // 打开故障零部件选择弹层（支持搜索、多选、随时更换）
+  Future<void> _openFaultPartPicker() async {
+    final result = await showModalBottomSheet<List<Map<String, dynamic>>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      builder: (_) => _FaultPartPickerSheet(
+        allParts: Global.faultPartList,
+        initialSelected: _confirmedFaultParts,
+      ),
+    );
+    if (result != null) {
       setState(() {
-        _filteredFaultPartList = [];
-        _isSearching = false;
-      });
-    } else {
-      // 根据查询关键词筛选零部件
-      setState(() {
-        _filteredFaultPartList = Global.faultPartList.where((part) {
-          // 确保part是Map类型并且name字段存在
-          final partName = part['nodeName']?.toString() ?? '';
-          return partName.toLowerCase().contains(query.toLowerCase());
-          // return false;
-        }).toList();
-        logger.i(_filteredFaultPartList);
-        _isSearching = true;
+        _confirmedFaultParts
+          ..clear()
+          ..addAll(result);
       });
     }
   }
@@ -113,12 +112,6 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
   void initState() {
     super.initState();
     _loadJt28Data();
-    // 初始化筛选列表为空
-    _filteredFaultPartList = [];
-    // 添加搜索监听器
-    _searchController.addListener(() {
-      _filterParts(_searchController.text);
-    });
     logger.i(Global.faultPartList.length);
   }
 
@@ -152,6 +145,11 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
               data['repairProgram'] ??
               widget.repairScheme;
 
+          // 加工方法：兼容 processMethod / processMethodName
+          _processMethod = data['processMethodName'] ??
+              data['processMethod'] ??
+              '';
+
           _isLoading = false;
         });
       } else {
@@ -161,6 +159,10 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
           _trainNum = widget.trainNum;
           _faultPhenomenon = widget.faultDescription;
           _repairPlan = widget.repairScheme;
+          _processMethod =
+              widget.trainInfo['processMethodName']?.toString() ??
+                  widget.trainInfo['processMethod']?.toString() ??
+                  '';
           _isLoading = false;
         });
       }
@@ -172,6 +174,9 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
         _trainNum = widget.trainNum;
         _faultPhenomenon = widget.faultDescription;
         _repairPlan = widget.repairScheme;
+        _processMethod = widget.trainInfo['processMethodName']?.toString() ??
+            widget.trainInfo['processMethod']?.toString() ??
+            '';
         _isLoading = false;
       });
     }
@@ -182,7 +187,6 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
     // 页面销毁时释放控制器资源
     _processingMethodController.dispose();
     _repairSituationController.dispose();
-    _searchController.dispose();
     super.dispose();
   }
 
@@ -207,68 +211,86 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 1. 机型 + 机车号 行
-            Row(
-              children: [
-                Expanded(
-                  child: _buildLabeledText(
-                    label: '机型',
-                    text: _model,
+            _sectionTitle('基本信息'),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.grey.shade200),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.04),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
                   ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: _buildLabeledText(
-                    label: '机车号',
-                    text: _trainNum,
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 1. 机型 + 机车号 行
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildLabeledText(
+                          label: '机型',
+                          text: _model,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _buildLabeledText(
+                          label: '机车号',
+                          text: _trainNum,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
+                  const SizedBox(height: 12),
+                  // 2. 故障现象 + 建议施修方案
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: _buildLabeledTextBlock(
+                          label: '故障现象',
+                          text: _faultPhenomenon,
+                          height: 60,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _buildLabeledTextBlock(
+                          label: '建议施修方案',
+                          text: _repairPlan,
+                          height: 60,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
 
-            // 2. 故障现象 文本域
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: _buildLabeledTextBlock(
-                    label: '故障现象',
-                    text: _faultPhenomenon,
-                    height: 60,
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: _buildLabeledTextBlock(
-                    label: '建议施修方案',
-                    text: _repairPlan,
-                    height: 60,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            //  展示 加工方法 trainInfo['processMethondName'] 施修人  trainInfo['repairName'] 申请时间 trainInfo['repairCompletionDate']
-
-            const SizedBox(height: 16),
+            //  展示 加工方法 施修人 申请时间
+            const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
                   child: _buildLabeledText(
                     label: '加工方法',
-                    text: widget.trainInfo['processMethodName'] ?? '',
+                    text: widget.trainInfo['processMethodName']?.toString() ??
+                        widget.trainInfo['processMethod']?.toString() ??
+                        _processMethod,
                   ),
                 ),
-                const SizedBox(width: 16),
+                const SizedBox(width: 12),
                 Expanded(
                   child: _buildLabeledText(
                     label: '施修人',
                     text: widget.trainInfo['repairName'] ?? '',
                   ),
                 ),
-                const SizedBox(width: 16),
+                const SizedBox(width: 12),
                 Expanded(
                   child: _buildLabeledText(
                     label: '申请时间',
@@ -277,138 +299,122 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
                 ),
               ],
             ),
-
-            const SizedBox(height: 16),
-
-            // 展示施修情况trainInfo['repairStatus']
+            const SizedBox(height: 12),
+            // 展示施修情况
             _buildLabeledTextBlock(
               label: '施修情况',
               text: widget.trainInfo['repairStatus'] ?? '',
               height: 60,
             ),
-           _buildLabeledTextBlock(
+            const SizedBox(height: 12),
+            _buildLabeledTextBlock(
               label: '故障零部件',
               text: widget.trainInfo['jcNodeName'] ?? '',
             ),
-            // 展示修复视频及图片（占位区域）
-            const SizedBox(height: 16),
-
-            // 6. 修复视频及图片（占位区域）
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () {
-                      PhotoPreviewDialog.show(
-                          context,
-                          widget.trainInfo['repairEndPicture'],
-                          ProductApi().getFaultVideoAndImage);
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.green,
-                    ),
-                    child: const Text('修复视频及图片'),
-                  ),
+            // 展示修复视频及图片
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: ElevatedButton.icon(
+                onPressed: () {
+                  PhotoPreviewDialog.show(
+                      context,
+                      widget.trainInfo['repairEndPicture'],
+                      ProductApi().getFaultVideoAndImage);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.green.shade600,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8)),
                 ),
-              ],
+                icon: const Icon(Icons.photo_library, size: 18),
+                label: const Text('修复视频及图片'),
+              ),
+            ),
+                ],
+              ),
             ),
             //故障零部件构型确认在faultPartListInfo1中进行筛选
-            const SizedBox(height: 16),
+            _sectionTitle('故障零部件构型确认'),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  '故障零部件构型确认',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 8),
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    border: Border.all(color: Colors.grey),
-                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: Colors.grey.shade200),
+                    borderRadius: BorderRadius.circular(10),
                   ),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const SizedBox(height: 10),
-                      // 添加搜索框
-                      TextField(
-                        controller: _searchController,
-                        decoration: const InputDecoration(
-                          labelText: '搜索故障零部件',
-                          hintText: '输入零部件名称进行搜索',
-                          prefixIcon: Icon(Icons.search),
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      // 下拉选择框用于选择故障零部件
-                      DropdownButtonFormField<Map<String, dynamic>>(
-                        hint: Text(_isSearching
-                            ? _filteredFaultPartList.isEmpty
-                                ? '未找到匹配项'
-                                : '请选择故障零部件'
-                            : ''),
-                        value: _selectedFaultPart,
-                        onChanged: (Map<String, dynamic>? newValue) {
-                          setState(() {
-                            _selectedFaultPart = newValue;
-                            // _faultPartConfirmed = false;
-                          });
-                        },
-                        items: _filteredFaultPartList
-                            .map<DropdownMenuItem<Map<String, dynamic>>>(
-                                (part) {
-                          return DropdownMenuItem<Map<String, dynamic>>(
-                            value: part,
-                            child: SizedBox(
-                              width: MediaQuery.of(context).size.width * 0.7,
-                              child: SizedBox(
-                                width: MediaQuery.of(context).size.width * 0.7,
-                                child: Text(
-                                  part['nodeName']?.toString() ??
-                                      part['name']?.toString() ??
-                                      '未知部件',
-                                  softWrap: true,
-                                ),
-                              ),
-                            ),
-                          );
-                        }).toList(),
-                        decoration: const InputDecoration(
-                          labelText: '故障零部件',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      if (_selectedFaultPart != null)
+                      // 已确认零部件：全部展示在最前面并打勾（名称完整换行展示）
+                      if (_confirmedFaultParts.isNotEmpty) ...[
                         Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _buildLabeledTextBlock(
-                              label: '已选零部件',
-                              text: (_selectedFaultPart?['nodeName']?.toString() ??
-                                  _selectedFaultPart?['name']?.toString() ?? ''),
-                              height: 120,
-                            ),
-                            const SizedBox(height: 8),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: ElevatedButton(
-                                onPressed: () {
-                                  setState(() {
-                                    // _faultPartConfirmed = true;
-                                  });
-                                  showToast('已确认零部件');
-                                },
-                                child: const Text('确认选择'),
+                          children: _confirmedFaultParts.map((part) {
+                            final partName =
+                                part['nodeName']?.toString() ??
+                                    part['name']?.toString() ??
+                                    '';
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 6),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: Colors.green.shade50,
+                                borderRadius: BorderRadius.circular(6),
+                                border:
+                                    Border.all(color: Colors.green.shade200),
                               ),
-                            ),
-                          ],
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 2),
+                                    child: Icon(Icons.check,
+                                        size: 16, color: Colors.green),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      partName,
+                                      style: const TextStyle(
+                                          fontSize: 13, height: 1.35),
+                                    ),
+                                  ),
+                                  InkWell(
+                                    onTap: () {
+                                      setState(() {
+                                        _confirmedFaultParts.remove(part);
+                                      });
+                                    },
+                                    child: const Padding(
+                                      padding: EdgeInsets.only(top: 2, left: 4),
+                                      child: Icon(Icons.close,
+                                          size: 16, color: Colors.grey),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }).toList(),
                         ),
+                        const SizedBox(height: 10),
+                      ],
+                      // 打开零部件选择弹层（可搜索、可勾选、可随时更换）
+                      SizedBox(
+                        width: double.infinity,
+                        height: 44,
+                        child: OutlinedButton.icon(
+                          onPressed: _openFaultPartPicker,
+                          icon: const Icon(Icons.add_circle_outline, size: 18),
+                          label: Text(_confirmedFaultParts.isEmpty
+                              ? '选择故障零部件'
+                              : '修改故障零部件（已选${_confirmedFaultParts.length}项）'),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -438,6 +444,18 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
                 Expanded(
                   child: TextField(
                     controller: _processingMethodController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true),
+                    inputFormatters: [
+                      TextInputFormatter.withFunction((oldValue, newValue) {
+                        // 只允许数字和一个小数点
+                        if (newValue.text.isEmpty ||
+                            RegExp(r'^\d*\.?\d*$').hasMatch(newValue.text)) {
+                          return newValue;
+                        }
+                        return oldValue;
+                      }),
+                    ],
                     decoration: const InputDecoration(
                       hintText: '请填写工时系数填写数字',
                     ),
@@ -445,68 +463,63 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
                 ),
               ],
             ),
-            // 6.
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(10, 10, 0, 5),
-                  child: Text(
-                    '专互检视频及图片',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  margin: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: const BorderRadius.all(Radius.circular(20)),
-                      border: Border.all(color: Colors.brown)),
-                  child: ZjcAssetPicker(
-                    assetType: APC.AssetType.imageAndVideo,
-                    maxAssets: 9,
-                    selectedAssets: assestPics,
-                    // bgColor: Colors.grey,
-                    callBack: (assetEntityList) async {
-                      logger.i('assetEntityList-------------');
-                      logger.i(assetEntityList);
-                      if (assetEntityList.isNotEmpty) {
-                        // 清空之前的文件列表
-                        List<File> files = [];
+            // 6. 互检作业视频及图片
+            _sectionTitle('互检作业视频及图片'),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF5F6F8),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFE8EDF5)),
+              ),
+              child: ZjcAssetPicker(
+                assetType: APC.AssetType.imageAndVideo,
+                maxAssets: 9,
+                selectedAssets: assestPics,
+                bgColor: Colors.transparent,
+                callBack: (assetEntityList) async {
+                  logger.i('assetEntityList-------------');
+                  logger.i(assetEntityList);
+                  if (assetEntityList.isNotEmpty) {
+                    // 清空之前的文件列表
+                    List<File> files = [];
 
-                        // 处理所有选定的资源（图片和视频）
-                        for (var asset in assetEntityList) {
-                          var file = await asset.file;
-                          if (file != null) {
-                            files.add(file);
-                          }
-                        }
-
-                        setState(() {
-                          assestPics = assetEntityList;
-                          faultPics = files;
-                        });
-                      } else {
-                        setState(() {
-                          faultPics = [];
-                          assestPics = [];
-                        });
+                    // 处理所有选定的资源（图片和视频）
+                    for (var asset in assetEntityList) {
+                      var file = await asset.file;
+                      if (file != null) {
+                        files.add(file);
                       }
-                      logger.i('assetEntityList-------------');
-                    },
-                  ),
-                ),
-              ],
+                    }
+
+                    setState(() {
+                      assestPics = assetEntityList;
+                      faultPics = files;
+                    });
+                  } else {
+                    setState(() {
+                      faultPics = [];
+                      assestPics = [];
+                    });
+                  }
+                  logger.i('assetEntityList-------------');
+                },
+              ),
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 24),
 
             // 7. 申请专互检 按钮
-            Center(
+            SizedBox(
+              width: double.infinity,
+              height: 48,
               child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.blue.shade600,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                ),
                 onPressed: () async {
                   final c = await showDialog<bool>(
                     context: context,
@@ -514,7 +527,7 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
                     builder: (ctx) {
                       return AlertDialog(
                         title: const Text('确认'),
-                        content: const Text('是否提交专互检确认？'),
+                        content: const Text('是否提交互检确认？'),
                         actions: [
                           TextButton(
                             onPressed: () => Navigator.pop(ctx, false),
@@ -540,7 +553,13 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
                       'workHourFactor': _processingMethodController.text,
                       'completeStatus': 3,
                       'status': widget.trainInfo['status'],
-                      'faultyComponent': _selectedFaultPart?['code'],
+                      // 故障零部件（单选，提交 configCode）
+                      'faultyComponent': _confirmedFaultParts.isNotEmpty
+                          ? (_confirmedFaultParts.first['configCode'] ??
+                                  _confirmedFaultParts.first['code'] ??
+                                  '')
+                              .toString()
+                          : '',
                     };
                     logger.i(queryParameters);
                     if (faultPics.isNotEmpty) {
@@ -624,7 +643,9 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
                     }
                   }
                 },
-                child: const Text('专互检确认'),
+                child: const Text('互检确认',
+                    style: TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.bold)),
               ),
             ),
           ],
@@ -640,11 +661,20 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label),
+        Text(label,
+            style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
         const SizedBox(height: 4),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-          child: Text(text),
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: Colors.grey.shade50,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            text.isEmpty ? '-' : text,
+            style: const TextStyle(fontSize: 14, height: 1.4),
+          ),
         ),
       ],
     );
@@ -659,14 +689,48 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label),
+        Text(label,
+            style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
         const SizedBox(height: 4),
         Container(
-          padding: const EdgeInsets.all(8),
+          width: double.infinity,
+          padding: const EdgeInsets.all(10),
           height: height,
-          child: height != null ? SingleChildScrollView(child: Text(text)) : Text(text),
+          decoration: BoxDecoration(
+            color: Colors.grey.shade50,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: height != null
+              ? SingleChildScrollView(
+                  child: Text(text.isEmpty ? '-' : text,
+                      style: const TextStyle(fontSize: 14, height: 1.4)))
+              : Text(text.isEmpty ? '-' : text,
+                  style: const TextStyle(fontSize: 14, height: 1.4)),
         ),
       ],
+    );
+  }
+
+  /// 分区标题：左侧竖条 + 标题
+  Widget _sectionTitle(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 16, bottom: 8),
+      child: Row(
+        children: [
+          Container(
+            width: 3,
+            height: 16,
+            decoration: BoxDecoration(
+              color: Colors.blue.shade600,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(title,
+              style: const TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.bold)),
+        ],
+      ),
     );
   }
 // ... existing code ...
@@ -689,6 +753,171 @@ class _MutualDisposalPageState extends State<MutualDisposalPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 故障零部件选择弹层：支持搜索、单选（可更换），名称完整换行展示
+class _FaultPartPickerSheet extends StatefulWidget {
+  final List<Map<String, dynamic>> allParts;
+  final List<Map<String, dynamic>> initialSelected;
+
+  const _FaultPartPickerSheet({
+    required this.allParts,
+    required this.initialSelected,
+  });
+
+  @override
+  State<_FaultPartPickerSheet> createState() => _FaultPartPickerSheetState();
+}
+
+class _FaultPartPickerSheetState extends State<_FaultPartPickerSheet> {
+  late final TextEditingController _controller;
+  Map<String, dynamic>? _selected;
+  String _keyword = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController();
+    _selected =
+        widget.initialSelected.isNotEmpty ? widget.initialSelected.first : null;
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  /// 零部件唯一标识：接口节点使用 configCode，兼容 code
+  String _partKey(Map<String, dynamic> part) =>
+      (part['configCode'] ?? part['code'] ?? part['id'] ?? '').toString();
+
+  bool _isSelected(Map<String, dynamic> part) =>
+      _selected != null && _partKey(_selected!) == _partKey(part);
+
+  List<Map<String, dynamic>> get _filtered {
+    if (_keyword.trim().isEmpty) return widget.allParts;
+    final q = _keyword.trim().toLowerCase();
+    return widget.allParts.where((part) {
+      final name = part['nodeName']?.toString() ??
+          part['name']?.toString() ??
+          '';
+      return name.toLowerCase().contains(q);
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = _filtered;
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.8,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text('选择故障零部件',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.bold)),
+                  ),
+                  Text('已选 ${_selected == null ? 0 : 1}',
+                      style: TextStyle(
+                          fontSize: 13, color: Colors.grey.shade600)),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextField(
+                controller: _controller,
+                onChanged: (v) => setState(() => _keyword = v),
+                decoration: const InputDecoration(
+                  hintText: '输入零部件名称搜索',
+                  prefixIcon: Icon(Icons.search),
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: list.isEmpty
+                  ? const Center(child: Text('未找到匹配项'))
+                  : ListView.builder(
+                      itemCount: list.length,
+                      itemBuilder: (context, index) {
+                        final part = list[index];
+                        final name = part['nodeName']?.toString() ??
+                            part['name']?.toString() ??
+                            '未知部件';
+                        final checked = _isSelected(part);
+                        return CheckboxListTile(
+                          dense: true,
+                          value: checked,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: Text(name,
+                              style: const TextStyle(fontSize: 13)),
+                          onChanged: (v) {
+                            setState(() {
+                              // 单选：选中当前项即替换之前的选择，再次点击可取消
+                              if (v == true) {
+                                _selected = part;
+                              } else if (checked) {
+                                _selected = null;
+                              }
+                            });
+                          },
+                        );
+                      },
+                    ),
+            ),
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 44,
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('取消'),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: SizedBox(
+                        height: 44,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.blue.shade600,
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed: () => Navigator.pop(
+                              context,
+                              _selected == null
+                                  ? <Map<String, dynamic>>[]
+                                  : <Map<String, dynamic>>[_selected!]),
+                          child: const Text('确定'),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
