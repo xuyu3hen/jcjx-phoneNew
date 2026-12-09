@@ -4242,8 +4242,17 @@ class ProductApi extends AppApi {
       final outer = r.data;
       logger.i('[EditNotice] GET /jcjxsystem/role/selectAll  respUri=${r.requestOptions.uri}  '
           'rawKeys=${outer is Map ? outer.keys.toList() : outer.runtimeType}');
+      // 打印完整返回体，确认 data 结构
+      try {
+        final full = const JsonEncoder.withIndent('  ').convert(outer);
+        logger.i('[EditNotice] listAllRole 完整返回体:\n$full');
+      } catch (_) {
+        logger.i('[EditNotice] listAllRole outer.toString=${outer.toString()}');
+      }
       if (outer is Map) {
         final inner = outer['data'];
+        logger.i('[EditNotice] data字段类型=${inner.runtimeType} '
+            'dataKeys=${inner is Map ? inner.keys.toList() : ''}');
         if (inner is Map && inner['rows'] is List) return inner['rows'];
         if (inner is List) return inner;
       }
