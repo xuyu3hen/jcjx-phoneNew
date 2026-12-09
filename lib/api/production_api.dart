@@ -4230,6 +4230,15 @@ class ProductApi extends AppApi {
 
   // ========== Jt28 实际派工缺失接口 ==========
 
+  // 后端响应双层嵌套：{code, data:{code, data:{真正数据}}}
+  // 循环解包 data，直到不再是带 data 字段的 Map（对齐 Web 端 request.js 响应拦截器）
+  dynamic _unwrapData(dynamic v) {
+    while (v is Map && v.containsKey('data') && v['data'] != null) {
+      v = v['data'];
+    }
+    return v;
+  }
+
   // 角色列表 GET /jcjxsystem/role/selectAll
   Future<dynamic> listAllRole({Map<String, dynamic>? queryParametrs}) async {
     try {
@@ -4240,21 +4249,17 @@ class ProductApi extends AppApi {
         queryParameters: params,
       );
       final outer = r.data;
-      logger.i('[EditNotice] GET /jcjxsystem/role/selectAll  respUri=${r.requestOptions.uri}  '
-          'rawKeys=${outer is Map ? outer.keys.toList() : outer.runtimeType}');
-      // 打印完整返回体，确认 data 结构
-      try {
-        final full = const JsonEncoder.withIndent('  ').convert(outer);
-        logger.i('[EditNotice] listAllRole 完整返回体:\n$full');
-      } catch (_) {
-        logger.i('[EditNotice] listAllRole outer.toString=${outer.toString()}');
-      }
-      if (outer is Map) {
-        final inner = outer['data'];
-        logger.i('[EditNotice] data字段类型=${inner.runtimeType} '
-            'dataKeys=${inner is Map ? inner.keys.toList() : ''}');
-        if (inner is Map && inner['rows'] is List) return inner['rows'];
-        if (inner is List) return inner;
+      // 循环解包外层 data 嵌套，拿到真正的业务数据
+      final inner = _unwrapData(outer is Map ? outer['data'] : outer);
+      logger.i('[EditNotice] listAllRole 解包后类型=${inner.runtimeType} '
+          'keys=${inner is Map ? inner.keys.toList() : (inner is List ? 'len=${inner.length}' : '')}');
+      if (inner is Map && inner['rows'] is List) return inner['rows'];
+      if (inner is List) return inner;
+      if (inner is Map) {
+        // 兜底：Map 但没 rows，取第一个 List 类型的 value
+        for (final v in inner.values) {
+          if (v is List) return v;
+        }
       }
       return [];
     } catch (e) {
@@ -4273,14 +4278,11 @@ class ProductApi extends AppApi {
         data: roleIds,
       );
       final outer = r.data;
-      logger.i('[EditNotice] POST /jcjxsystem/sysUser/getUserListByRoleIdList  '
-          'respUri=${r.requestOptions.uri}  '
-          'raw=$outer');
-      if (outer is Map) {
-        final inner = outer['data'];
-        if (inner is Map) return Map<String, dynamic>.from(inner);
-        return Map<String, dynamic>.from(outer);
-      }
+      // 循环解包外层 data 嵌套，拿到真正的业务数据 {roleId:[...]}
+      final inner = _unwrapData(outer is Map ? outer['data'] : outer);
+      logger.i('[EditNotice] getUserListByRoleIdList 解包后类型=${inner.runtimeType} '
+          'keys=${inner is Map ? inner.keys.toList() : ''}');
+      if (inner is Map) return Map<String, dynamic>.from(inner);
       return {};
     } catch (e) {
       logger.e('getUserListByRoleIdList 失败: $e');
