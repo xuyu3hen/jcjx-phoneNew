@@ -1576,6 +1576,8 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
   Future<void> _init() async {
     try {
       final roles = await ProductApi().listAllRole();
+      _logger.d('[EditNotice] listAllRole 原始返回条数=${roles.length}, '
+          '角色名列表=${roles.map((r) => r is Map ? r['roleName'] : r).toList()}');
       _allRoles.clear();
       for (final r in roles) {
         if (r is Map) {
@@ -1585,12 +1587,15 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
           });
         }
       }
+      _logger.d('[EditNotice] 归一化后角色数=${_allRoles.length}');
       // 筛选"车间调度"
       final matched = _allRoles.where(
           (r) => (r['roleName'] ?? '').contains('车间调度')).toList();
+      _logger.d('[EditNotice] 匹配"车间调度"的角色数=${matched.length}, '
+          '明细=${matched.map((r) => '${r['roleId']}/${r['roleName']}').toList()}');
       if (matched.isEmpty) {
         // 兜底：显示所有角色让用户自己选
-        debugPrint('未找到"车间调度"角色');
+        debugPrint('[EditNotice] 未找到"车间调度"角色');
       }
       for (final role in matched) {
         _auditRows.add({
@@ -1617,14 +1622,23 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
         : int.tryParse(roleIdObj?.toString() ?? '') ?? -1;
     if (roleIdInt <= 0) return;
     try {
+      final targetDeptId = widget.row['deptId'];
+      final targetDeptIdStr = targetDeptId?.toString() ?? '';
+      _logger.d('[EditNotice] _loadAuditRowPeople 入口: '
+          'role=${row['roleName']} roleIdObj=${row['roleId']} '
+          'roleIdInt=$roleIdInt 目标deptId=$targetDeptIdStr '
+          '目标deptFullName=${widget.row['deptFullName']}');
       // POST /jcjxsystem/sysUser/getUserListByRoleIdList 要求 List<int>
       final result =
           await ProductApi().getUserListByRoleIdList(<int>[roleIdInt]);
+      _logger.d('[EditNotice] getUserListByRoleIdList 原始返回: '
+          'runtimeType=${result.runtimeType} '
+          'keys=${result is Map ? result.keys.toList() : '非Map'} '
+          '各key条数=${result is Map ? result.map((k, v) => MapEntry(k, v is List ? v.length : v.runtimeType)) : result}');
       // 返回 Map 的 key 可能是 "123"(String) 或 123(int)，两边都查
       final list = result['$roleIdInt'] ?? result[roleIdInt] ?? [];
+      _logger.d('[EditNotice] 取到该角色人员数=${list is List ? list.length : '非List'}');
       // 部门范围过滤：优先按 row.deptId 精确匹配；匹配不到的全部保留（兜底）
-      final targetDeptId = widget.row['deptId'];
-      final targetDeptIdStr = targetDeptId?.toString() ?? '';
       final people = <Map<String, dynamic>>[];
       for (final e in list) {
         if (e is Map) {
@@ -1636,6 +1650,9 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
           // 部门过滤：目标 deptId 存在时，只保留精确匹配的；匹配不到全部保留
           final match = targetDeptIdStr.isEmpty ||
               userDeptIdStr == targetDeptIdStr;
+          _logger.d('[EditNotice]   人员 userId=$uid nick=${e['nickName']} '
+              'userDeptId=$userDeptIdStr userDeptFull=${e['deptFullName']} '
+              '→ 保留=$match');
           if (match) {
             people.add({
               'userId': uid,
@@ -1666,6 +1683,8 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
           }
         }
       }
+      _logger.d('[EditNotice] 最终签收人数=${people.length}, '
+          '名单=${people.map((p) => '${p['userId']}/${p['nickName']}').toList()}');
       row['peopleList'] = people;
       row['peopleSelected'] = List<Map<String, dynamic>>.from(people);
       if (mounted) setState(() {});
