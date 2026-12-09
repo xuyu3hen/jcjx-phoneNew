@@ -28,7 +28,42 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
   // 车间树（用于弹窗里找班组）
   final List<Map<String, dynamic>> _deptTree = [];
 
-  // completeStatus 兜底映射
+  // ===== 细化状态 dispatchStatus（10-95，新口径）=====
+  static const Map<int, String> _dispatchStatusMap = {
+    10: '待技术科修程',
+    20: '待安指派工',
+    30: '待技术员修程',
+    40: '待车间派工',
+    50: '待领活',
+    60: '待开工',
+    65: '已开工',
+    70: '待互检',
+    80: '待专检',
+    90: '已完成',
+    95: '已放行',
+  };
+
+  // 配色：深饱和色 + 白字（避开亮黄 Accent，保证对比度）
+  static const Map<int, Color> _dispatchStatusColor = {
+    // 待处理（还没进车间）
+    10: Color(0xFFD97706), // 琥珀深
+    20: Color(0xFFB45309), // 琥珀更深
+    30: Color(0xFFEA580C), // 橘红
+    // 待派工/待领活（替代原亮黄）
+    40: Color(0xFF0D9488), // 青绿
+    50: Color(0xFF14B8A6), // 青绿稍浅
+    // 待开工
+    60: Color(0xFFC2410C), // 深橘
+    // 执行中
+    65: Color(0xFF2563EB), // 蓝
+    70: Color(0xFF7C3AED), // 紫
+    80: Color(0xFFDB2777), // 玫红
+    // 终态
+    90: Color(0xFF16A34A), // 深绿
+    95: Color(0xFF059669), // 翠绿
+  };
+
+  // completeStatus 兜底映射（历史数据/作业包提报回落用）
   static const Map<int, String> _completeStatusMap = {
     0: '待施修',
     1: '待派工',
@@ -40,13 +75,13 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
   };
 
   static const Map<int, Color> _completeStatusColor = {
-    0: Colors.orangeAccent,
-    1: Colors.yellowAccent,
-    2: Colors.blueAccent,
-    3: Colors.purpleAccent,
-    4: Colors.green,
-    5: Colors.teal,
-    6: Colors.lightBlueAccent,
+    0: Color(0xFFD97706), // 琥珀
+    1: Color(0xFF0D9488), // 青绿（替代原亮黄）
+    2: Color(0xFF2563EB), // 蓝
+    3: Color(0xFF7C3AED), // 紫
+    4: Color(0xFF16A34A), // 深绿
+    5: Color(0xFF059669), // 翠绿
+    6: Color(0xFFDB2777), // 玫红
   };
 
   static const Map<int, String> _dispatchModeMap = {
@@ -236,8 +271,12 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
         : int.tryParse(item['completeStatus']?.toString() ?? '') ?? -1;
     final statusLabel = dispatchStatusName.isNotEmpty
         ? dispatchStatusName
-        : _completeStatusMap[completeStatus] ?? '未知';
-    final statusColor = _completeStatusColor[completeStatus] ?? Colors.grey;
+        : (_dispatchStatusMap[dispatchStatus] ??
+            _completeStatusMap[completeStatus] ??
+            '未知');
+    final statusColor = _dispatchStatusColor[dispatchStatus] ??
+        _completeStatusColor[completeStatus] ??
+        Colors.grey;
 
     // 派工方式
     final dm = item['dispatchMode'];
@@ -250,6 +289,8 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
         : _dispatchModeMap[dispatchMode] ?? '';
 
     final canDispatch = dispatchStatus == 40 || dispatchStatus == 50;
+    // 编辑施修方案只在 30 待技术员修程 时显示
+    final canEditNotice = dispatchStatus == 30;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -349,7 +390,7 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                if (canDispatch && _hasPerm('jt28Dispatch:edit2')) ...[
+                if (canEditNotice && _hasPerm('jt28Dispatch:edit2')) ...[
                   SizedBox(
                     height: 34,
                     child: ElevatedButton.icon(
@@ -1569,17 +1610,48 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
     try {
       final result = await ProductApi().getUserListByRoleIdList([roleId]);
       final list = result[roleId] ?? [];
+      // 部门范围过滤：优先按 row.deptId 精确匹配；匹配不到的全部保留（兜底）
+      final targetDeptId = widget.row['deptId'];
+      final targetDeptIdStr = targetDeptId?.toString() ?? '';
       final people = <Map<String, dynamic>>[];
       for (final e in list) {
         if (e is Map) {
           final uid = e['userId'] is num
               ? (e['userId'] as num).toInt()
               : int.tryParse(e['userId']?.toString() ?? '') ?? e['userId'];
-          people.add({
-            'userId': uid,
-            'nickName': e['nickName']?.toString() ?? '',
-            'deptId': e['deptId'],
-          });
+          final userDeptId = e['deptId'];
+          final userDeptIdStr = userDeptId?.toString() ?? '';
+          // 部门过滤：目标 deptId 存在时，只保留精确匹配的；匹配不到全部保留
+          final match = targetDeptIdStr.isEmpty ||
+              userDeptIdStr == targetDeptIdStr;
+          if (match) {
+            people.add({
+              'userId': uid,
+              'nickName': e['nickName']?.toString() ?? '',
+              'deptId': userDeptId,
+              'deptFullName': e['deptFullName']?.toString() ?? '',
+            });
+          }
+        }
+      }
+      // 如果过滤后为空，再做一次 deptFullName 模糊匹配兜底
+      if (people.isEmpty && targetDeptIdStr.isNotEmpty) {
+        for (final e in list) {
+          if (e is Map) {
+            final deptFull = e['deptFullName']?.toString() ?? '';
+            if (deptFull.isNotEmpty) {
+              final uid = e['userId'] is num
+                  ? (e['userId'] as num).toInt()
+                  : int.tryParse(e['userId']?.toString() ?? '') ??
+                      e['userId'];
+              people.add({
+                'userId': uid,
+                'nickName': e['nickName']?.toString() ?? '',
+                'deptId': e['deptId'],
+                'deptFullName': deptFull,
+              });
+            }
+          }
         }
       }
       row['peopleList'] = people;
@@ -1595,6 +1667,26 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
       showToast('施修方案不能为空');
       return;
     }
+
+    // 二次确认（对齐 Web 端 ElMessageBox.confirm）
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('确认保存'),
+        content: const Text('确认保存该条施修方案？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('确认'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
 
     final shuntingNoticeList = <Map<String, dynamic>>[];
     for (final row in _auditRows) {
@@ -1623,14 +1715,34 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
     setState(() => _submitting = true);
     SmartDialog.showLoading(msg: '保存中');
     try {
-      await ProductApi().updateUserId(body);
+      final result = await ProductApi().updateUserId(body);
       SmartDialog.dismiss(status: SmartStatus.loading);
       if (!mounted) return;
-      Navigator.pop(context);
-      widget.onSaved();
+      // 对齐 Web 端：后端返回 {code: "S_xxx"/"E_xxx", message: "...", data: ...}
+      String? resCode;
+      String? resMsg;
+      if (result is Map) {
+        resCode = result['code']?.toString();
+        resMsg = result['message']?.toString();
+      }
+      final ok = resCode == null ||
+          resCode.isEmpty ||
+          resCode.toLowerCase().startsWith('s_') ||
+          resCode == '200';
+      if (ok) {
+        Navigator.pop(context);
+        widget.onSaved();
+      } else {
+        final msg = (resMsg != null && resMsg.isNotEmpty)
+            ? resMsg
+            : (resCode != null && resCode.isNotEmpty)
+                ? resCode
+                : '未知错误';
+        showToast('保存失败: $msg');
+      }
     } catch (e) {
       SmartDialog.dismiss(status: SmartStatus.loading);
-      showToast('保存失败: $e');
+      if (mounted) showToast('保存失败: $e');
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
