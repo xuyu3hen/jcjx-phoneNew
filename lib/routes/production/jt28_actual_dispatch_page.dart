@@ -768,11 +768,17 @@ class _DispatchDialogState extends State<_DispatchDialog> {
   }
 
   Future<void> _loadAuditRowPeople(Map<String, dynamic> row) async {
-    final roleId = row['roleId']?.toString() ?? '';
-    if (roleId.isEmpty) return;
+    final roleIdObj = row['roleId'];
+    final roleIdInt = roleIdObj is int
+        ? roleIdObj
+        : int.tryParse(roleIdObj?.toString() ?? '') ?? -1;
+    if (roleIdInt <= 0) return;
     try {
-      final result = await ProductApi().getUserListByRoleIdList([roleId]);
-      final list = result[roleId] ?? [];
+      // POST /jcjxsystem/sysUser/getUserListByRoleIdList 要求 List<int>
+      final result =
+          await ProductApi().getUserListByRoleIdList(<int>[roleIdInt]);
+      // 返回 Map 的 key 可能是 "123"(String) 或 123(int)，两边都查
+      final list = result['$roleIdInt'] ?? result[roleIdInt] ?? [];
       final people = <Map<String, dynamic>>[];
       for (final e in list) {
         if (e is Map) {
@@ -1605,11 +1611,17 @@ class _EditNoticeDialogState extends State<_EditNoticeDialog> {
   }
 
   Future<void> _loadAuditRowPeople(Map<String, dynamic> row) async {
-    final roleId = row['roleId']?.toString() ?? '';
-    if (roleId.isEmpty) return;
+    final roleIdObj = row['roleId'];
+    final roleIdInt = roleIdObj is int
+        ? roleIdObj
+        : int.tryParse(roleIdObj?.toString() ?? '') ?? -1;
+    if (roleIdInt <= 0) return;
     try {
-      final result = await ProductApi().getUserListByRoleIdList([roleId]);
-      final list = result[roleId] ?? [];
+      // POST /jcjxsystem/sysUser/getUserListByRoleIdList 要求 List<int>
+      final result =
+          await ProductApi().getUserListByRoleIdList(<int>[roleIdInt]);
+      // 返回 Map 的 key 可能是 "123"(String) 或 123(int)，两边都查
+      final list = result['$roleIdInt'] ?? result[roleIdInt] ?? [];
       // 部门范围过滤：优先按 row.deptId 精确匹配；匹配不到的全部保留（兜底）
       final targetDeptId = widget.row['deptId'];
       final targetDeptIdStr = targetDeptId?.toString() ?? '';
