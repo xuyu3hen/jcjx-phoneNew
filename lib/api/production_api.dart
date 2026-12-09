@@ -4234,13 +4234,13 @@ class ProductApi extends AppApi {
   Future<dynamic> listAllRole({Map<String, dynamic>? queryParametrs}) async {
     try {
       final params = queryParametrs ?? {'pageNum': 0, 'pageSize': 0};
-      logger.d('[EditNotice] GET /jcjxsystem/role/selectAll  query=$params');
+      logger.i('[EditNotice] GET /jcjxsystem/role/selectAll  query=$params');
       final r = await AppApi.dio.get(
         '/jcjxsystem/role/selectAll',
         queryParameters: params,
       );
       final outer = r.data;
-      logger.d('[EditNotice] GET /jcjxsystem/role/selectAll  respUri=${r.requestOptions.uri}  '
+      logger.i('[EditNotice] GET /jcjxsystem/role/selectAll  respUri=${r.requestOptions.uri}  '
           'rawKeys=${outer is Map ? outer.keys.toList() : outer.runtimeType}');
       if (outer is Map) {
         final inner = outer['data'];
@@ -4257,14 +4257,14 @@ class ProductApi extends AppApi {
   // 按角色取人 POST /jcjxsystem/sysUser/getUserListByRoleIdList
   Future<Map<String, dynamic>> getUserListByRoleIdList(List<dynamic> roleIds) async {
     try {
-      logger.d('[EditNotice] POST /jcjxsystem/sysUser/getUserListByRoleIdList  '
+      logger.i('[EditNotice] POST /jcjxsystem/sysUser/getUserListByRoleIdList  '
           'body=$roleIds (runtimeType=${roleIds.runtimeType})');
       final r = await AppApi.dio.post(
         '/jcjxsystem/sysUser/getUserListByRoleIdList',
         data: roleIds,
       );
       final outer = r.data;
-      logger.d('[EditNotice] POST /jcjxsystem/sysUser/getUserListByRoleIdList  '
+      logger.i('[EditNotice] POST /jcjxsystem/sysUser/getUserListByRoleIdList  '
           'respUri=${r.requestOptions.uri}  '
           'raw=$outer');
       if (outer is Map) {
