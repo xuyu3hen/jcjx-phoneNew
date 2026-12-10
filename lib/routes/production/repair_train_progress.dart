@@ -7273,6 +7273,8 @@ class _RepairProcessNoticePageState extends State<RepairProcessNoticePage>
         'displayText',
       ]);
       final code = findByKeys(const [
+        // 排程节点统一取 nodeCode 上传，字段名仍是 scheduleNodeCode
+        'nodeCode',
         'scheduleNodeCode',
         'mainNodeSchedleNodeCode',
         'mainNodeScheduleNodeCode',

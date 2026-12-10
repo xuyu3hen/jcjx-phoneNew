@@ -319,6 +319,11 @@ class _JtShowPageState extends State<JtWorkAssign> {
     if (statusCode != null && _dispatchStatusMap.containsKey(statusCode)) {
       statusText = _dispatchStatusMap[statusCode]!;
       bgColor = _dispatchStatusColor[statusCode] ?? Colors.grey;
+    } else if (statusCode != null &&
+        kJt28LegacyStatusText.containsKey(statusCode)) {
+      // 历史数据没有 dispatchStatus，按旧 completeStatus 口径展示
+      statusText = kJt28LegacyStatusText[statusCode]!;
+      bgColor = kJt28LegacyStatusColor[statusCode] ?? Colors.grey;
     } else {
       statusText = '未知状态';
       bgColor = Colors.grey;

@@ -138,10 +138,15 @@ class _JtShowPageState extends State<JtWorkList> {
         : int.tryParse('${completeStatus ?? ''}');
     if (complete == 4) return '已完成';
     if (complete == 5 || complete == 7) return '已放行';
+    // 已提交互检/专检：施修作业已结束，不允许再继续作业
+    if (complete == 2) return '待互检';
+    if (complete == 3) return '待专检';
     final dispatchStatus = item['dispatchStatus'];
     final dispatch = dispatchStatus is num
         ? dispatchStatus.toInt()
         : int.tryParse('${dispatchStatus ?? ''}');
+    if (dispatch == 70) return '待互检';
+    if (dispatch == 80) return '待专检';
     if (dispatch == 90) return '已完成';
     if (dispatch == 95) return '已放行';
     return null;
@@ -174,11 +179,11 @@ class _JtShowPageState extends State<JtWorkList> {
     try {
       final result = await ProductApi().claimJt28([code]);
       SmartDialog.dismiss(status: SmartStatus.loading);
-      showToast(_claimResultText(result, code));
+      if (mounted) showToast(_claimResultText(result, code));
     } catch (e) {
       SmartDialog.dismiss(status: SmartStatus.loading);
       logger.e('[机统28领活] 失败: $e');
-      showToast('领活失败，请稍后重试');
+      if (mounted) showToast('领活失败，请稍后重试');
     } finally {
       _actionBusy = false;
       // 领活结果落库后立即刷新列表，界面同步为“待开工”
@@ -213,16 +218,17 @@ class _JtShowPageState extends State<JtWorkList> {
       ),
     );
     if (confirm != true) return;
+    if (!mounted) return;
     _actionBusy = true;
     SmartDialog.showLoading(msg: '取消中');
     try {
       final result = await ProductApi().cancelClaimJt28([code]);
       SmartDialog.dismiss(status: SmartStatus.loading);
-      showToast(_claimResultText(result, code, fallback: '取消成功'));
+      if (mounted) showToast(_claimResultText(result, code, fallback: '取消成功'));
     } catch (e) {
       SmartDialog.dismiss(status: SmartStatus.loading);
       logger.e('[机统28取消领活] 失败: $e');
-      showToast('取消领活失败，请稍后重试');
+      if (mounted) showToast('取消领活失败，请稍后重试');
     } finally {
       _actionBusy = false;
       if (mounted) getInfo();
@@ -242,36 +248,43 @@ class _JtShowPageState extends State<JtWorkList> {
     }
     _actionBusy = true;
     SmartDialog.showLoading(msg: '开工中');
+    BizResult result;
     try {
-      final result = await ProductApi().startJt28Work(code);
-      SmartDialog.dismiss(status: SmartStatus.loading);
-      if (!result.ok) {
-        // 后端开工偶发返回 E_T_S007 且 message 为空，但记录实际已开工；
-        // 以刷新后的真实状态为准，避免误判失败。
-        await getInfo();
-        if (!mounted) return;
-        final latest = _findItemByCode(code);
-        if (latest != null && _isStarted(latest)) {
-          showToast('开工成功');
-          await _openDisposal(latest);
-          return;
-        }
-        // 已被他人领取 / 已完成放行等，按后端原因提示
-        showToast(result.message.trim().isNotEmpty
-            ? result.message
-            : '开工失败，请刷新后确认状态');
-        return;
-      }
-      showToast(result.message.isNotEmpty ? result.message : '开工成功');
-      if (mounted) getInfo();
-      await _openDisposal(item);
+      result = await ProductApi().startJt28Work(code);
     } catch (e) {
       SmartDialog.dismiss(status: SmartStatus.loading);
-      logger.e('[机统28开工] 失败: $e');
-      showToast('开工失败，请稍后重试');
-    } finally {
       _actionBusy = false;
+      logger.e('[机统28开工] 失败: $e');
+      if (mounted) showToast('开工失败，请稍后重试');
+      return;
     }
+    // 先关闭 loading 再判断，避免页面已销毁时重复操作 Overlay
+    SmartDialog.dismiss(status: SmartStatus.loading);
+    _actionBusy = false;
+    if (!mounted) return;
+
+    if (!result.ok) {
+      // 后端开工偶发返回 E_T_S007 且 message 为空，但记录实际已开工；
+      // 以刷新后的真实状态为准，避免误判失败。
+      await getInfo();
+      if (!mounted) return;
+      final latest = _findItemByCode(code);
+      if (latest != null && _isStarted(latest)) {
+        showToast('开工成功');
+        await _openDisposal(latest);
+        return;
+      }
+      // 已被他人领取 / 已完成放行等，按后端原因提示
+      showToast(result.message.trim().isNotEmpty
+          ? result.message
+          : '开工失败，请刷新后确认状态');
+      return;
+    }
+    showToast(result.message.isNotEmpty ? result.message : '开工成功');
+    // 刷新后重新取这条记录，保证进入处置页的数据与列表最新状态一致
+    await getInfo();
+    if (!mounted) return;
+    await _openDisposal(_findItemByCode(code) ?? item);
   }
 
   /// 按编码取刷新后列表中的最新记录
@@ -285,6 +298,7 @@ class _JtShowPageState extends State<JtWorkList> {
   }
 
   Future<void> _openDisposal(Map<String, dynamic> item) async {
+    if (!mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -300,7 +314,17 @@ class _JtShowPageState extends State<JtWorkList> {
             typeCode: widget.typeCode,
             code: item['code'] ?? '',
             repairPicture: item['repairPicture'] ?? '',
-            processMainNode: item['processMainNode'] ?? ''),
+            processMainNode: (item['processMainNode'] ??
+                    item['processMainNodeName'] ??
+                    item['repairMainNodeName'] ??
+                    '')
+                .toString(),
+            scheduleNodeName: (item['scheduleNodeName'] ??
+                    item['schedleNodeName'] ??
+                    '')
+                .toString(),
+            mutualName: item['mutualName']?.toString() ?? '',
+            specialName: item['specialName']?.toString() ?? ''),
       ),
     );
     if (mounted) getInfo();
@@ -326,6 +350,9 @@ class _JtShowPageState extends State<JtWorkList> {
           await ProductApi().getNeedToWorkJt28(queryParametrs: queryParameters);
       logger.i(
           '[机统28作业] 返回 ${r is List ? r.length : r.runtimeType} 条');
+      if (r is List && r.isNotEmpty && r.first is Map) {
+        logger.i('[机统28作业][RAW_FIRST_ITEM] ${jsonEncode(r.first)}');
+      }
       setState(() {
         // info = r;
         sys28List = r;

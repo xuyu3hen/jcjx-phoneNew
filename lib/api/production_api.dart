@@ -2598,10 +2598,13 @@ class ProductApi extends AppApi {
       final networkMs = sw.elapsedMilliseconds;
       dynamic decoded = raw;
       if (raw is String) {
+        final text = raw.trim();
+        // 网关偶发返回 200 空响应，按空列表处理，避免误弹“未知错误”
+        if (text.isEmpty) return <dynamic>[];
         // 小响应直接解析，大响应（>64KB）交给后台 isolate，避免阻塞首帧
-        decoded = raw.length > 64 * 1024
-            ? await Isolate.run<dynamic>(() => jsonDecode(raw))
-            : jsonDecode(raw);
+        decoded = text.length > 64 * 1024
+            ? await Isolate.run<dynamic>(() => jsonDecode(text))
+            : jsonDecode(text);
       }
       final dynamic body = decoded is Map ? decoded['data'] : null;
       final dynamic list = body is Map ? body['data'] : body;

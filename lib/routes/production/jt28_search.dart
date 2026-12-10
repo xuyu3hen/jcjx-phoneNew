@@ -917,8 +917,28 @@ class Jt28StartWorkListItem extends StatelessWidget {
     return value.toString().isEmpty ? defaultValue : value.toString();
   }
 
-  bool _canStartWork() {
-    if (showAction != null) return showAction!;
+  /// 排程节点名称：兼容不同接口返回的字段名及嵌套对象
+  String _scheduleNodeText() {
+    for (final key in const [
+      'scheduleNodeName',
+      'schedleNodeName',
+      'mainNodeScheduleNodeName',
+      'mainNodeSchedleNodeName',
+    ]) {
+      final v = _getSafeText(key);
+      if (v.isNotEmpty) return v;
+    }
+    final obj = item['scheduleNode'];
+    if (obj is Map) {
+      for (final key in const ['scheduleNodeName', 'name', 'nodeName']) {
+        final v = obj[key]?.toString().trim() ?? '';
+        if (v.isNotEmpty) return v;
+      }
+    }
+    return '';
+  }
+
+  bool _canStartWork() {    if (showAction != null) return showAction!;
     final statusCode = _getStatusCode();
     if (allowedStatusCodes != null) {
       return statusCode != null && allowedStatusCodes!.contains(statusCode);
@@ -937,8 +957,10 @@ class Jt28StartWorkListItem extends StatelessWidget {
     final faultDesc = _getSafeText('faultDescription');
     final maintenanceNotice =
         _getSafeText('maintenanceNotice', defaultValue: _getSafeText('repairScheme'));
-    final processMainNode = _getSafeText('processMainNode');
-    final scheduleNodeName = _getSafeText('scheduleNodeName');
+    final processMainNode = _getSafeText('processMainNode',
+        defaultValue: _getSafeText('processMainNodeName',
+            defaultValue: _getSafeText('repairMainNodeName')));
+    final scheduleNodeName = _scheduleNodeText();
     final deptName = _getSafeText('deptName');
     final teamName = _getSafeText('teamName');
     final riskLevel = _getSafeText('riskLevel');
@@ -1007,8 +1029,10 @@ class Jt28StartWorkListItem extends StatelessWidget {
             spacing: 8,
             runSpacing: 6,
             children: [
-              if (processMainNode.isNotEmpty) _tag('工序节点', processMainNode),
-              if (scheduleNodeName.isNotEmpty) _tag('排程节点', scheduleNodeName),
+              if (processMainNode.isNotEmpty)
+                _tag('完成工序节点', processMainNode),
+              if (scheduleNodeName.isNotEmpty)
+                _tag('排程节点', scheduleNodeName),
               if (deptName.isNotEmpty) _tag('责任车间', deptName),
               if (teamName.isNotEmpty) _tag('班组', teamName),
               if (dispatchMode.isNotEmpty)

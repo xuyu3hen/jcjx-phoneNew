@@ -522,6 +522,12 @@ class _DispatchDialogState extends State<_DispatchDialog> {
   final List<Map<String, dynamic>> _auditRows = [];
   final List<Map<String, dynamic>> _allRoles = [];
 
+  // 完成工序节点 / 排程节点
+  final List<Map<String, dynamic>> _mainNodeList = [];
+  Map<String, dynamic>? _selectedMainNode;
+  final List<Map<String, dynamic>> _scheduleNodeList = [];
+  Map<String, dynamic>? _selectedScheduleNode;
+
   bool _loading = true;
   bool _submitting = false;
 
@@ -575,12 +581,27 @@ class _DispatchDialogState extends State<_DispatchDialog> {
       if (idNum != null) _specialPerson = {'userId': idNum, 'nickName': sName};
     }
 
-    // 5. 并发加载候选
+    // 5. 回填完成工序节点 / 排程节点
+    final mainCode = widget.row['mainProcessPoint']?.toString() ?? '';
+    final mainName = widget.row['processMainNode']?.toString() ?? '';
+    if (mainName.isNotEmpty || mainCode.isNotEmpty) {
+      _selectedMainNode = {'code': mainCode, 'name': mainName};
+    }
+    final schedCode = widget.row['scheduleNodeCode']?.toString() ?? '';
+    final schedName = widget.row['scheduleNodeName']?.toString() ?? '';
+    if (schedName.isNotEmpty || schedCode.isNotEmpty) {
+      _selectedScheduleNode = {'code': schedCode, 'name': schedName};
+    }
+
+    // 6. 并发加载候选
     await Future.wait([
       _loadTeamCandidates(),       // 班组下拉
       if (_selectedTeam != null) _loadWorkerCandidates(), // 班组成员
       _loadMutualCandidates(),     // 互检专检候选
       _loadAuditRows(),            // 签收人
+      _loadMainNodes(),            // 完成工序节点
+      _loadScheduleNodes(
+          mainNodeCode: _selectedMainNode?['code']?.toString() ?? ''),
     ]);
 
     if (!mounted) return;
@@ -900,7 +921,9 @@ class _DispatchDialogState extends State<_DispatchDialog> {
         'pageSize': 0,
       };
       // 工序节点为空时不要传该参数（对齐 Web 端，空串会被后端当作过滤条件导致查不到）
-      final nodeName = widget.row['processMainNode']?.toString() ?? '';
+      final nodeName = _selectedMainNode?['name']?.toString() ??
+          widget.row['processMainNode']?.toString() ??
+          '';
       if (nodeName.isNotEmpty) {
         params['repairMainNodeName'] = nodeName;
       }
@@ -949,6 +972,32 @@ class _DispatchDialogState extends State<_DispatchDialog> {
   // ---------- 校验 & 保存 ----------
 
   bool get _isAnZhi => _dispatchMode == 1 || _dispatchMode == '1';
+
+  /// 派工保存请求体逐字段打印，便于核对节点等关键参数
+  void _logDispatchBody(Map<String, dynamic> body) {
+    final buf = StringBuffer();
+    buf.writeln('[派工保存][REQ] ===== BEGIN =====');
+    buf.writeln('[派工保存][REQ] 接口: POST /tasks/locomotiveMaintenanceLogDO/update');
+    buf.writeln('[派工保存][REQ] baseUrl: ${AppApi.dio.options.baseUrl}');
+    buf.writeln('[派工保存][REQ] 派工方式=${_isAnZhi ? '安指派工' : '非安指派工'} '
+        'dispatchMode=$_dispatchMode');
+    buf.writeln('[派工保存][REQ] 完成工序节点='
+        '${body['processMainNode'] ?? '缺失'}(编码:${body['mainProcessPoint'] ?? '缺失'})');
+    buf.writeln('[派工保存][REQ] 排程节点='
+        '${body['scheduleNodeName'] ?? '缺失'}(编码:${body['scheduleNodeCode'] ?? '缺失'})');
+    body.forEach((key, value) {
+      if (value is List) {
+        buf.writeln('[派工保存][REQ] $key: 共 ${value.length} 条');
+        for (var i = 0; i < value.length; i++) {
+          buf.writeln('[派工保存][REQ]   [$i] ${value[i]}');
+        }
+      } else {
+        buf.writeln('[派工保存][REQ] $key: $value');
+      }
+    });
+    buf.writeln('[派工保存][REQ] ===== END =====');
+    _logger.i(buf.toString());
+  }
 
   Future<void> _submit() async {
     if (_selectedTeam == null) {
@@ -1011,18 +1060,27 @@ class _DispatchDialogState extends State<_DispatchDialog> {
       'shuntingNoticeList': shuntingNoticeList,
     };
     if (!_isAnZhi) {
-      // 完成工序/排程节点不再在派工页编辑，沿用该行已有值，避免被置空
-      body['mainProcessPoint'] = widget.row['mainProcessPoint'];
-      body['processMainNode'] = widget.row['processMainNode'];
-      body['scheduleNodeCode'] = widget.row['scheduleNodeCode'];
-      body['scheduleNodeName'] = widget.row['scheduleNodeName'];
+      // 派工页可填报完成工序节点/排程节点；未重新选择时沿用该行已有值
+      final mainCode = _selectedMainNode?['code']?.toString() ?? '';
+      final mainName = _selectedMainNode?['name']?.toString() ?? '';
+      final schedCode = _selectedScheduleNode?['code']?.toString() ?? '';
+      final schedName = _selectedScheduleNode?['name']?.toString() ?? '';
+      body['mainProcessPoint'] =
+          mainCode.isNotEmpty ? mainCode : widget.row['mainProcessPoint'];
+      body['processMainNode'] =
+          mainName.isNotEmpty ? mainName : widget.row['processMainNode'];
+      body['scheduleNodeCode'] =
+          schedCode.isNotEmpty ? schedCode : widget.row['scheduleNodeCode'];
+      body['scheduleNodeName'] =
+          schedName.isNotEmpty ? schedName : widget.row['scheduleNodeName'];
     }
 
-    _logger.i('[派工保存] body: $body');
+    _logDispatchBody(body);
     setState(() => _submitting = true);
     SmartDialog.showLoading(msg: '保存中');
     try {
       final res = await ProductApi().updateUserId(body);
+      _logger.i('[派工保存][RESP] $res');
       SmartDialog.dismiss(status: SmartStatus.loading);
       if (!mounted) return;
       // 校验返回：code 为空 / S_ 前缀 / 200 视为成功
@@ -1107,6 +1165,10 @@ class _DispatchDialogState extends State<_DispatchDialog> {
                             value: _specialPerson,
                             onChanged: (v) => setState(() => _specialPerson = v),
                           ),
+                          const SizedBox(height: 12),
+                          _mainNodePicker(),
+                          const SizedBox(height: 12),
+                          _scheduleNodePicker(),
                           const SizedBox(height: 16),
                           _auditSection(),
                         ],
@@ -1219,6 +1281,150 @@ class _DispatchDialogState extends State<_DispatchDialog> {
     );
   }
 
+  // ---------- 完成工序节点 / 排程节点 ----------
+
+  String get _procCode =>
+      (widget.row['repairProcCode'] ?? widget.row['procCode'] ?? '').toString();
+
+  Future<void> _loadMainNodes() async {
+    if (_mainNodeList.isNotEmpty) return;
+    try {
+      final procCode = _procCode;
+      final query = <String, dynamic>{'pageNum': 0, 'pageSize': 0};
+      if (procCode.isNotEmpty) query['repairProcCode'] = procCode;
+      _logger.i('[派工节点][REQ] GET /subparts/repairMainNode/selectAll '
+          'params=$query');
+      final r = await ProductApi().getRepairMainNodeAll(queryParametrs: query);
+      var rows = r.toMapList();
+      if (procCode.isNotEmpty) {
+        rows = rows.where((e) {
+          final v = (e['repairProcCode'] ?? '').toString().trim();
+          return v.isEmpty || v == procCode;
+        }).toList();
+      }
+      _mainNodeList
+        ..clear()
+        ..addAll(rows.map((e) => {
+              'code': (e['code'] ?? e['nodeCode'] ?? '').toString(),
+              'name': (e['name'] ?? e['nodeName'] ?? '').toString(),
+            }));
+      _logger.i('[派工节点][RES] 完成工序节点 ${_mainNodeList.length} 个: '
+          '${_mainNodeList.map((e) => "${e['code']}/${e['name']}").toList()}');
+      if (mounted) setState(() {});
+    } catch (e) {
+      _logger.e('[派工节点] 加载完成工序节点失败: $e');
+    }
+  }
+
+  Future<void> _loadScheduleNodes({String mainNodeCode = ''}) async {
+    try {
+      final procCode = _procCode;
+      final query = <String, dynamic>{'pageNum': 0, 'pageSize': 0};
+      if (procCode.isNotEmpty) {
+        query['procCode'] = procCode;
+        query['repairProcCode'] = procCode;
+      }
+      if (mainNodeCode.isNotEmpty) query['repairMainNodeCode'] = mainNodeCode;
+      _logger.i('[派工节点][REQ] GET '
+          '/dispatch/trainScheduleTemplate/getTemplateNodeByProcCodeAndMainNodeCode '
+          'params=$query');
+      final list = await ProductApi()
+          .getTemplateNodeByProcCodeAndMainNodeCode(queryParametrs: query);
+      _logger.i('[派工节点][排程节点原始返回] 共 ${list.length} 条 ===== BEGIN =====');
+      for (var i = 0; i < list.length; i++) {
+        _logger.i('[派工节点][排程节点原始返回] [$i] ${list[i]}');
+      }
+      _logger.i('[派工节点][排程节点原始返回] ===== END =====');
+      final mapped = list
+          .map(_mapScheduleNode)
+          .where((e) => (e['name'] ?? '').toString().isNotEmpty)
+          .toList();
+      _scheduleNodeList
+        ..clear()
+        ..addAll(mapped);
+      _logger.i('[派工节点][RES] 排程节点 ${_scheduleNodeList.length} 个: '
+          '${_scheduleNodeList.map((e) => "${e['code']}/${e['name']}").toList()}');
+      if (mounted) setState(() {});
+    } catch (e) {
+      _logger.e('[派工节点] 加载排程节点失败: $e');
+    }
+  }
+
+  Map<String, dynamic> _mapScheduleNode(Map<String, dynamic> e) {
+    String pick(List<String> keys) {
+      for (final k in keys) {
+        final v = e[k]?.toString().trim() ?? '';
+        if (v.isNotEmpty) return v;
+      }
+      return '';
+    }
+
+    return {
+      // 排程节点统一上传 nodeCode（字段名仍用 scheduleNodeCode）
+      'code': pick(['nodeCode', 'scheduleNodeCode', 'code', 'id']),
+      'name': pick(['scheduleNodeName', 'name', 'displayText', 'nodeName']),
+    };
+  }
+
+  Widget _mainNodePicker() {
+    return _pickerField(
+      label: '完成工序节点',
+      canClear: _selectedMainNode != null,
+      displayText: _selectedMainNode?['name']?.toString() ?? '',
+      onTap: () async {
+        if (_mainNodeList.isEmpty) await _loadMainNodes();
+        if (!mounted) return;
+        final v = await _pickSingle(
+          title: '选择完成工序节点',
+          items: _mainNodeList,
+          labelKey: 'name',
+        );
+        if (v == null || !mounted) return;
+        setState(() {
+          _selectedMainNode = v;
+          _selectedScheduleNode = null;
+          _scheduleNodeList.clear();
+        });
+        await _loadScheduleNodes(mainNodeCode: v['code']?.toString() ?? '');
+      },
+      onClear: _selectedMainNode != null
+          ? () => setState(() {
+                _selectedMainNode = null;
+                _selectedScheduleNode = null;
+                _scheduleNodeList.clear();
+              })
+          : null,
+    );
+  }
+
+  Widget _scheduleNodePicker() {
+    return _pickerField(
+      label: '排程节点',
+      canClear: _selectedScheduleNode != null,
+      displayText: _selectedScheduleNode?['name']?.toString() ?? '',
+      onTap: () async {
+        _logger.i('[派工节点] 打开排程节点选择: '
+            '工序节点=${_selectedMainNode?['name'] ?? '未选'}'
+            '(编码:${_selectedMainNode?['code'] ?? '无'}) '
+            '已加载排程节点=${_scheduleNodeList.length} 个');
+        if (_scheduleNodeList.isEmpty) {
+          await _loadScheduleNodes(
+              mainNodeCode: _selectedMainNode?['code']?.toString() ?? '');
+        }
+        if (!mounted) return;
+        final v = await _pickSingle(
+          title: '选择排程节点',
+          items: _scheduleNodeList,
+          labelKey: 'name',
+        );
+        if (v != null && mounted) setState(() => _selectedScheduleNode = v);
+      },
+      onClear: _selectedScheduleNode != null
+          ? () => setState(() => _selectedScheduleNode = null)
+          : null,
+    );
+  }
+
   Widget _auditSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1230,10 +1436,37 @@ class _DispatchDialogState extends State<_DispatchDialog> {
           ],
         ),
         const SizedBox(height: 8),
-        for (var i = 0; i < _auditRows.length; i++)
-          _auditRow(i),
+        for (var i = 0; i < _auditRows.length; i++) _auditRow(i),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _addAuditRow,
+            icon: const Icon(Icons.add, size: 16),
+            label: const Text('新增签收人'),
+          ),
+        ),
       ],
     );
+  }
+
+  Future<void> _addAuditRow() async {
+    final role = await _pickSingle(
+      title: '选择签收角色',
+      items: _allRoles,
+      labelKey: 'roleName',
+    );
+    if (role == null || !mounted) return;
+    final roleName = role['roleName']?.toString() ?? '';
+    final row = <String, dynamic>{
+      'roleId': role['roleId'] ?? '',
+      'roleName': roleName,
+      'scope': roleName.contains('工长') ? 'team' : 'dept',
+      'targetDeptId': null,
+      'peopleList': <Map<String, dynamic>>[],
+      'peopleSelected': <Map<String, dynamic>>[],
+    };
+    setState(() => _auditRows.add(row));
+    await _loadAuditRowPeople(row);
   }
 
   Widget _auditRow(int index) {
@@ -1275,6 +1508,13 @@ class _DispatchDialogState extends State<_DispatchDialog> {
           const SizedBox(width: 8),
           // 已选人员标签框
           Expanded(child: _auditPeopleBox(row)),
+          if (_auditRows.length > 1)
+            IconButton(
+              tooltip: '移除该签收人',
+              icon: const Icon(Icons.delete_outline,
+                  size: 18, color: Colors.redAccent),
+              onPressed: () => setState(() => _auditRows.removeAt(index)),
+            ),
         ],
       ),
     );

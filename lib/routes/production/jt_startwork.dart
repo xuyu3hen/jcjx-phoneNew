@@ -15,6 +15,12 @@ class FaultDisposalPage extends StatefulWidget {
   final String repairPicture;
   final String processMainNode;
   final String maintenanceNotice;
+  /// 排程节点
+  final String scheduleNodeName;
+  /// 互检人
+  final String mutualName;
+  /// 专检人
+  final String specialName;
 
   const FaultDisposalPage(
       {super.key,
@@ -28,7 +34,10 @@ class FaultDisposalPage extends StatefulWidget {
       required this.code,
       required this.repairPicture,
       required this.processMainNode,
-      this.maintenanceNotice = ''});
+      this.maintenanceNotice = '',
+      this.scheduleNodeName = '',
+      this.mutualName = '',
+      this.specialName = ''});
 
   @override
   State<FaultDisposalPage> createState() => _FaultDisposalPageState();
@@ -41,6 +50,9 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
   String _faultPhenomenon = '';
   String _repairPlan = '';
   String _processMainNode = '';
+  String _scheduleNodeName = '';
+  String _mutualName = '';
+  String _specialName = '';
 
   // 故障图片
   List<AssetEntity> assestPics = [];
@@ -135,6 +147,9 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
             : widget.repairScheme;
         _isLoading = false;
         _processMainNode = widget.processMainNode;
+        _scheduleNodeName = widget.scheduleNodeName;
+        _mutualName = widget.mutualName;
+        _specialName = widget.specialName;
       });
       //
     } catch (e) {
@@ -227,7 +242,13 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
                       Divider(height: 1, color: Colors.grey.shade200),
                       _infoRow('机车号', _trainNum),
                       Divider(height: 1, color: Colors.grey.shade200),
-                      _infoRow('工序节点', _processMainNode),
+                      _infoRow('完成工序节点', _processMainNode),
+                      Divider(height: 1, color: Colors.grey.shade200),
+                      _infoRow('排程节点', _scheduleNodeName),
+                      Divider(height: 1, color: Colors.grey.shade200),
+                      _infoRow('互检', _mutualName),
+                      Divider(height: 1, color: Colors.grey.shade200),
+                      _infoRow('专检', _specialName),
                       Divider(height: 1, color: Colors.grey.shade200),
                       _infoRow('故障现象', _faultPhenomenon),
                       Divider(height: 1, color: Colors.grey.shade200),
