@@ -85,28 +85,247 @@ class _JtShowPageState extends State<JtWorkList> {
   int total = 0;
   bool isLoading = false;
 
+  // 领活/开工动作进行中，防止连点
+  bool _actionBusy = false;
+
+  String get _currentUserId =>
+      (Global.profile.permissions?.user.userId ?? '').toString();
+
+  bool _isMe(dynamic id) {
+    if (id == null) return false;
+    final value = id.toString().trim();
+    return value.isNotEmpty && value == _currentUserId;
+  }
+
+  /// 是否已有施修人（含配属段处置 -1）
+  bool _hasRepairPersonnel(Map<String, dynamic> item) =>
+      (item['repairPersonnel'] ?? '').toString().trim().isNotEmpty;
+
+  /// 是否已开工：实际开工时间非空，或细化状态为 65 已开工 / completeStatus=6
+  bool _isStarted(Map<String, dynamic> item) {
+    final startTime = item['actualRepairStartDate'];
+    if (startTime != null) {
+      final text = startTime.toString().trim();
+      if (text.isNotEmpty && text != 'null') return true;
+    }
+    final dispatchStatus = item['dispatchStatus'];
+    final dispatch = dispatchStatus is num
+        ? dispatchStatus.toInt()
+        : int.tryParse('${dispatchStatus ?? ''}');
+    if (dispatch == 65) return true;
+    final completeStatus = item['completeStatus'];
+    final complete = completeStatus is num
+        ? completeStatus.toInt()
+        : int.tryParse('${completeStatus ?? ''}');
+    return complete == 6;
+  }
+
+  String _repairPersonName(Map<String, dynamic> item) {
+    final name = (item['repairPersonnelName'] ??
+            item['repairName'] ??
+            item['repairUserName'] ??
+            '')
+        .toString()
+        .trim();
+    return name;
+  }
+
+  /// 已完成/已放行等终态：只读，不再展示领活/开工/取消
+  String? _finishedLabel(Map<String, dynamic> item) {
+    final completeStatus = item['completeStatus'];
+    final complete = completeStatus is num
+        ? completeStatus.toInt()
+        : int.tryParse('${completeStatus ?? ''}');
+    if (complete == 4) return '已完成';
+    if (complete == 5 || complete == 7) return '已放行';
+    final dispatchStatus = item['dispatchStatus'];
+    final dispatch = dispatchStatus is num
+        ? dispatchStatus.toInt()
+        : int.tryParse('${dispatchStatus ?? ''}');
+    if (dispatch == 90) return '已完成';
+    if (dispatch == 95) return '已放行';
+    return null;
+  }
+
+  /// 领活/取消领活接口逐条返回，优先取本条结果的 message
+  String _claimResultText(BizResult result, String code,
+      {String fallback = '领取成功'}) {
+    if (result.ok) {
+      final data = result.data;
+      if (data is List) {
+        for (final row in data) {
+          if (row is Map && row['code']?.toString() == code) {
+            final message = (row['message'] ?? '').toString().trim();
+            if (message.isNotEmpty) return message;
+            return row['success'] == true ? fallback : '操作失败';
+          }
+        }
+      }
+      return result.message.isNotEmpty ? result.message : fallback;
+    }
+    return result.toastText;
+  }
+
+  Future<void> _claimJt28(Map<String, dynamic> item) async {
+    final code = item['code']?.toString() ?? '';
+    if (code.isEmpty || _actionBusy) return;
+    _actionBusy = true;
+    SmartDialog.showLoading(msg: '领活中');
+    try {
+      final result = await ProductApi().claimJt28([code]);
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      showToast(_claimResultText(result, code));
+    } catch (e) {
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      logger.e('[机统28领活] 失败: $e');
+      showToast('领活失败，请稍后重试');
+    } finally {
+      _actionBusy = false;
+      // 领活结果落库后立即刷新列表，界面同步为“待开工”
+      if (mounted) await getInfo();
+    }
+  }
+
+  Future<void> _cancelClaimJt28(Map<String, dynamic> item) async {
+    if (_actionBusy) return;
+    final code = item['code']?.toString() ?? '';
+    if (code.isEmpty) return;
+    // 已开工不允许取消（按钮本身不展示，这里再兜底一次）
+    if (_isStarted(item)) {
+      showToast('机统28已开工，无法取消领取');
+      return;
+    }
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('提示'),
+        content: const Text('确认取消领取该机统28？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('确认'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    _actionBusy = true;
+    SmartDialog.showLoading(msg: '取消中');
+    try {
+      final result = await ProductApi().cancelClaimJt28([code]);
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      showToast(_claimResultText(result, code, fallback: '取消成功'));
+    } catch (e) {
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      logger.e('[机统28取消领活] 失败: $e');
+      showToast('取消领活失败，请稍后重试');
+    } finally {
+      _actionBusy = false;
+      if (mounted) getInfo();
+    }
+  }
+
+  /// 开工：未开工先调用 saveOrUpdate(completeStatus=6)，成功后进入处置页；
+  /// 已由本人开工直接进入“继续作业”，不重复写开工时间。
+  Future<void> _startJt28(Map<String, dynamic> item) async {
+    final code = item['code']?.toString() ?? '';
+    if (code.isEmpty || _actionBusy) return;
+    // 施修人已是本人且已开工：直接继续作业；
+    // 施修人为空的历史数据仍走一次开工接口，由后端完成自动认领
+    if (_isStarted(item) && _isMe(item['repairPersonnel'])) {
+      await _openDisposal(item);
+      return;
+    }
+    _actionBusy = true;
+    SmartDialog.showLoading(msg: '开工中');
+    try {
+      final result = await ProductApi().startJt28Work(code);
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      if (!result.ok) {
+        // 后端开工偶发返回 E_T_S007 且 message 为空，但记录实际已开工；
+        // 以刷新后的真实状态为准，避免误判失败。
+        await getInfo();
+        if (!mounted) return;
+        final latest = _findItemByCode(code);
+        if (latest != null && _isStarted(latest)) {
+          showToast('开工成功');
+          await _openDisposal(latest);
+          return;
+        }
+        // 已被他人领取 / 已完成放行等，按后端原因提示
+        showToast(result.message.trim().isNotEmpty
+            ? result.message
+            : '开工失败，请刷新后确认状态');
+        return;
+      }
+      showToast(result.message.isNotEmpty ? result.message : '开工成功');
+      if (mounted) getInfo();
+      await _openDisposal(item);
+    } catch (e) {
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      logger.e('[机统28开工] 失败: $e');
+      showToast('开工失败，请稍后重试');
+    } finally {
+      _actionBusy = false;
+    }
+  }
+
+  /// 按编码取刷新后列表中的最新记录
+  Map<String, dynamic>? _findItemByCode(String code) {
+    for (final e in sys28List) {
+      if (e is Map && e['code']?.toString() == code) {
+        return Map<String, dynamic>.from(e);
+      }
+    }
+    return null;
+  }
+
+  Future<void> _openDisposal(Map<String, dynamic> item) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => FaultDisposalPage(
+            faultDescription: item['faultDescription'] ?? '',
+            typeName: widget.typeName,
+            trainEntryCode: widget.trainEntryCode,
+            trainNum: widget.trainNum,
+            repairScheme:
+                item['maintenanceNotice'] ?? item['repairScheme'] ?? '',
+            maintenanceNotice: item['maintenanceNotice']?.toString() ?? '',
+            trainNumCode: widget.trainNumCode,
+            typeCode: widget.typeCode,
+            code: item['code'] ?? '',
+            repairPicture: item['repairPicture'] ?? '',
+            processMainNode: item['processMainNode'] ?? ''),
+      ),
+    );
+    if (mounted) getInfo();
+  }
+
   //获取机统28信息
-  void getInfo() async {
+  Future<void> getInfo() async {
     setState(() {
       isLoading = true;
     });
 
     Map<String, dynamic> queryParameters = {
-      // 'pageNum': pageNum,
-      // 'pageSize': pageSize,
-      // 'completeStatus': 0,
       'trainEntryCode': widget.trainEntryCode,
-      // 'repairName': Global.profile.permissions?.user.nickName,
-      // 'status': 0,
+      // 机统28可见范围由后端按当前登录人计算：本人持有 / 本班组未结束 / 候选人含本人
+      // userId 仅用于标识登录人，不再作为“只看本人”的过滤条件
+      'userId': Global.profile.permissions?.user.userId,
     };
-    // logger.i(widget.trainNumCode);
-    // logger.i(widget.trainNum);
-    // logger.i(widget.typeName);
-    // logger.i(widget.typeCode);
+    logger.i(
+        '[机统28作业] GET /tasks/locomotiveMaintenanceLogDO/getNeedToWorkJt28 params=$queryParameters');
 
     try {
       var r =
           await ProductApi().getNeedToWorkJt28(queryParametrs: queryParameters);
+      logger.i(
+          '[机统28作业] 返回 ${r is List ? r.length : r.runtimeType} 条');
       setState(() {
         // info = r;
         sys28List = r;
@@ -390,28 +609,7 @@ class _JtShowPageState extends State<JtWorkList> {
               //     }
               //   },
               // ),
-              Row(
-                children: [
-                  Expanded(
-                    child: ZjcFormSelectCell(
-                      title: '机型',
-                      text: widget.typeName,
-                      hintText: '请选择',
-                      showRedStar: true,
-                      clickCallBack: null,
-                    ),
-                  ),
-                  Expanded(
-                    child: ZjcFormSelectCell(
-                      title: '车号',
-                      text: widget.trainNum,
-                      hintText: '请选择',
-                      showRedStar: true,
-                      clickCallBack: null,
-                    ),
-                  ),
-                ],
-              ),
+              // 顶部机型/车号不再展示（由检修作业页面带入的机车确定）
               // 添加分页信息显示和控制
               // if (total > 0)
               //   Padding(
@@ -436,11 +634,28 @@ class _JtShowPageState extends State<JtWorkList> {
                       itemCount: sys28List.length,
                       itemBuilder: (context, index) {
                         Map<String, dynamic> item = sys28List[index];
+                        final hasRepairPersonnel = _hasRepairPersonnel(item);
+                        final mine = _isMe(item['repairPersonnel']);
+                        final started = _isStarted(item);
+                        final holderName = _repairPersonName(item);
+                        final finishedLabel = _finishedLabel(item);
+                        // repairPersonnel 为空：只能领活，领活后本人才可开工
+                        // repairPersonnel = 本人：开工/继续作业 + 未开工时取消领活
+                        // repairPersonnel 为他人：仅查看；已完成/已放行只读
+                        final canOperate =
+                            finishedLabel == null && (!hasRepairPersonnel || mine);
+                        // 必须先领活（施修人为本人）才允许开工
+                        final canStartWork = canOperate && mine;
                         return Jt28StartWorkListItem(
                           item: item,
                           statusMap: status,
                           buildStatusBadge: _buildStatusBadge,
-                          allowedStatusCodes: const [0, 1],
+                          showAction: canOperate,
+                          startWorkButtonText: started ? '继续作业' : '开工',
+                          disabledActionText: canOperate
+                              ? null
+                              : (finishedLabel ??
+                                  '已被${holderName.isNotEmpty ? holderName : '他人'}领取'),
                           onViewMedia: item['repairPicture'] != null &&
                                   item['repairPicture'].toString().isNotEmpty
                               ? () {
@@ -450,34 +665,17 @@ class _JtShowPageState extends State<JtWorkList> {
                                       ProductApi().getFaultVideoAndImage);
                                 }
                               : null,
-                          onStartWork: () async {
-                            await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => FaultDisposalPage(
-                                    faultDescription:
-                                        item['faultDescription'] ?? '',
-                                    typeName: widget.typeName,
-                                    trainEntryCode: widget.trainEntryCode,
-                                    trainNum: widget.trainNum,
-                                    repairScheme: item['maintenanceNotice'] ??
-                                        item['repairScheme'] ??
-                                        '',
-                                    maintenanceNotice:
-                                        item['maintenanceNotice']?.toString() ??
-                                            '',
-                                    trainNumCode: widget.trainNumCode,
-                                    typeCode: widget.typeCode,
-                                    code: item['code'] ?? '',
-                                    repairPicture: item['repairPicture'] ?? '',
-                                    processMainNode:
-                                        item['processMainNode'] ?? ''),
-                              ),
-                            );
-                            if (mounted) {
-                              getInfo();
-                            }
-                          },
+                          onClaim: canOperate && !hasRepairPersonnel
+                              ? () => _claimJt28(item)
+                              : null,
+                          onCancelClaim: canOperate && mine && !started
+                              ? () => _cancelClaimJt28(item)
+                              : null,
+                          onStartWork: canStartWork
+                              ? () async {
+                                  await _startJt28(item);
+                                }
+                              : null,
                         );
                       },
                     ),

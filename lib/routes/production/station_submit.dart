@@ -126,6 +126,23 @@ List<String> _mediaList(dynamic raw) {
   return const <String>[];
 }
 
+/// 需记录数据名称：优先取数组 dataItemNameList，回退英文/中文逗号分隔文本
+List<String> _dataItemNames(Map<String, dynamic> item) {
+  final raw = _pickValue(item, const ['dataItemNameList', 'dataItemNames']);
+  final Iterable<dynamic> list;
+  if (raw is List) {
+    list = raw;
+  } else {
+    final text = _str(raw).trim();
+    if (text.isEmpty) return const <String>[];
+    list = text.split(RegExp(r'[,，]'));
+  }
+  return list
+      .map((e) => _str(e).trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+}
+
 String _fmtTime(dynamic v) {
   if (v == null) return '';
   if (v is num) {
@@ -496,7 +513,10 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
     for (var i = 0; i < _items.length; i++) {
       final draft = _items[i];
       final name = draft.nameController.text.trim();
-      final hasOther = draft.itemType != null || draft.imagePaths.isNotEmpty;
+      final dataName = draft.dataNameController.text.trim();
+      final hasOther = draft.itemType != null ||
+          draft.imagePaths.isNotEmpty ||
+          dataName.isNotEmpty;
       if (name.isEmpty && !hasOther) continue;
       if (name.isEmpty) {
         showToast('第 ${i + 1} 条：请填写零部件名称');
@@ -514,11 +534,14 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
         'partName': name,
         'itemType': draft.itemType,
         'imageUrlList': List<String>.from(draft.imagePaths),
+        // 按对接文档提交 dataItemNames：现场缺失的数据项名称，多个用逗号分隔
+        if (dataName.isNotEmpty) 'dataItemNames': dataName,
       });
       confirmRows.add({
         'partName': name,
         'itemTypeName': _itemTypeLabel(draft.itemType),
         'images': List<String>.from(draft.imagePaths),
+        'dataName': dataName,
       });
     }
     if (rows.isEmpty) {
@@ -824,6 +847,8 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                     builder: (_) => _WorkstationLedgerPage(
                       workstation: ws,
                       itemTypeLabels: _itemTypeLabels,
+                      jcTypes: _jcTypes,
+                      itemTypes: _itemTypes,
                     ),
                   ),
                 ),
@@ -940,6 +965,22 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
       filled: true,
       fillColor: const Color(0xFFF4F6F9),
       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: BorderSide.none,
+      ),
+    );
+  }
+
+  /// 需记录数据名称输入框，样式与机型修程下拉保持一致
+  InputDecoration _dataFieldDecoration(String hint) {
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: const TextStyle(fontSize: 12, color: Colors.black38),
+      isDense: true,
+      filled: true,
+      fillColor: const Color(0xFFF4F6F9),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(8),
         borderSide: BorderSide.none,
@@ -1360,6 +1401,15 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                         _photoArea(draft),
                       ],
                     ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: draft.dataNameController,
+                      style: const TextStyle(fontSize: 13),
+                      textInputAction: TextInputAction.done,
+                      decoration: _dataFieldDecoration(
+                        '需记录数据名称（选填，如：质量，高度）',
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1506,6 +1556,9 @@ class _WorkstationPickerSheetState extends State<_WorkstationPickerSheet> {
 class _MissingItemDraft {
   final TextEditingController nameController = TextEditingController();
   final FocusNode nameFocus = FocusNode();
+
+  /// 需记录数据名称，多个名称用逗号分隔（如：质量，高度）
+  final TextEditingController dataNameController = TextEditingController();
   final GlobalKey key = GlobalKey();
   int? itemType;
   final List<String> imagePaths = [];
@@ -1514,6 +1567,7 @@ class _MissingItemDraft {
   void dispose() {
     nameController.dispose();
     nameFocus.dispose();
+    dataNameController.dispose();
   }
 }
 
@@ -1629,6 +1683,7 @@ class _ReportConfirmPage extends StatelessWidget {
   ) {
     final partName = _str(row['partName']);
     final itemTypeName = _str(row['itemTypeName']);
+    final dataName = _str(row['dataName']).trim();
     final images = (row['images'] is List)
         ? (row['images'] as List)
             .map((e) => _str(e))
@@ -1654,86 +1709,102 @@ class _ReportConfirmPage extends StatelessWidget {
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(10, 12, 10, 12),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(
-                      width: 16,
-                      child: Text(
-                        '${index + 1}',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        partName.isEmpty ? '（未填写零部件）' : partName,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      constraints: const BoxConstraints(maxWidth: 110),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF2F4F7),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Text(
-                        itemTypeName.isEmpty ? '未选类型' : itemTypeName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.black87,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    const Text(
-                      '照片',
-                      style: TextStyle(fontSize: 11, color: Colors.black45),
-                    ),
-                    const SizedBox(width: 6),
-                    if (images.isEmpty)
-                      Container(
-                        width: 34,
-                        height: 34,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE9EDF2),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Text(
-                          '0张',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Colors.black54,
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 16,
+                          child: Text(
+                            '${index + 1}',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
-                      )
-                    else
-                      // 与填报页一致：只展示第一张，点击翻看全部
-                      _RemoteThumb(
-                        path: images.first,
-                        size: 34,
-                        isVideo: ZjcCommonUtils.isVideoMedia(
-                          downloadUrl: images.first,
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            partName.isEmpty ? '（未填写零部件）' : partName,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
                         ),
-                        count: images.length,
-                        onTap: () => ZjcCommonUtils.previewNetworkImages(
-                          context,
-                          images,
+                        const SizedBox(width: 8),
+                        Container(
+                          constraints: const BoxConstraints(maxWidth: 110),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF2F4F7),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            itemTypeName.isEmpty ? '未选类型' : itemTypeName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.black87,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        const Text(
+                          '照片',
+                          style: TextStyle(fontSize: 11, color: Colors.black45),
+                        ),
+                        const SizedBox(width: 6),
+                        if (images.isEmpty)
+                          Container(
+                            width: 34,
+                            height: 34,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE9EDF2),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              '0张',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.black54,
+                              ),
+                            ),
+                          )
+                        else
+                          // 与填报页一致：只展示第一张，点击翻看全部
+                          _RemoteThumb(
+                            path: images.first,
+                            size: 34,
+                            isVideo: ZjcCommonUtils.isVideoMedia(
+                              downloadUrl: images.first,
+                            ),
+                            count: images.length,
+                            onTap: () => ZjcCommonUtils.previewNetworkImages(
+                              context,
+                              images,
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (dataName.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6, left: 24),
+                        child: Text(
+                          '需记录数据名称：$dataName',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.black54,
+                          ),
                         ),
                       ),
                   ],
@@ -1751,10 +1822,14 @@ class _ReportConfirmPage extends StatelessWidget {
 class _WorkstationLedgerPage extends StatefulWidget {
   final Map<String, dynamic> workstation;
   final Map<int, String> itemTypeLabels;
+  final List<Map<String, dynamic>> jcTypes;
+  final List<Map<String, dynamic>> itemTypes;
 
   const _WorkstationLedgerPage({
     required this.workstation,
     required this.itemTypeLabels,
+    required this.jcTypes,
+    required this.itemTypes,
   });
 
   @override
@@ -1767,7 +1842,49 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
   bool _loading = true;
   String? _error;
 
+  /// 查询条件：机型编码、作业内容（检修作业项）字典编码
+  String _filterTypeCode = '';
+  int _filterItemType = 0;
+
+  bool get _hasFilter =>
+      _filterTypeCode.isNotEmpty || _filterItemType != 0;
+
   String get _workstationCode => _wsCode(widget.workstation);
+
+  String _typeNameOfCode(String code) {
+    for (final e in widget.jcTypes) {
+      if (_str(e['code']) == code) return _str(e['name']);
+    }
+    return '';
+  }
+
+  /// 按机型、作业内容过滤后的提报记录
+  List<Map<String, dynamic>> get _visibleLedgers {
+    final typeName = _typeNameOfCode(_filterTypeCode);
+    final itemLabel = widget.itemTypeLabels[_filterItemType] ?? '';
+    return _ledgers.where((e) {
+      if (_filterTypeCode.isNotEmpty) {
+        final code = _str(_pickValue(e, const ['typeCode', 'trainTypeCode'])).trim();
+        final name = _str(_pickValue(e, const ['typeName', 'trainTypeName'])).trim();
+        final matched = (code.isNotEmpty && code == _filterTypeCode) ||
+            (typeName.isNotEmpty && name == typeName);
+        if (!matched) return false;
+      }
+      if (_filterItemType != 0) {
+        final matched = _ledgerItems(e).any((item) {
+          final type = _toInt(
+              _pickValue(item, const ['itemType', 'itemTypeCode', 'type']));
+          if (type == _filterItemType) return true;
+          final label = _str(
+                  _pickValue(item, const ['itemTypeName', 'typeName']))
+              .trim();
+          return itemLabel.isNotEmpty && label == itemLabel;
+        });
+        if (!matched) return false;
+      }
+      return true;
+    }).toList();
+  }
 
   @override
   void initState() {
@@ -1827,8 +1944,97 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
               style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
           ),
+          _buildFilterBar(),
           Expanded(child: _buildBody()),
         ],
+      ),
+    );
+  }
+
+  /// 机型 / 作业内容查询条件
+  Widget _buildFilterBar() {
+    return Container(
+      width: double.infinity,
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: DropdownButtonFormField<String>(
+              value: _filterTypeCode,
+              isExpanded: true,
+              isDense: true,
+              style: const TextStyle(fontSize: 13, color: Colors.black87),
+              decoration: _filterDecoration(),
+              items: [
+                const DropdownMenuItem<String>(
+                  value: '',
+                  child: Text('全部机型', overflow: TextOverflow.ellipsis),
+                ),
+                ...widget.jcTypes.map(
+                  (e) => DropdownMenuItem<String>(
+                    value: _str(e['code']),
+                    child: Text(_str(e['name']),
+                        overflow: TextOverflow.ellipsis),
+                  ),
+                ),
+              ],
+              onChanged: (v) =>
+                  setState(() => _filterTypeCode = v ?? ''),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: DropdownButtonFormField<int>(
+              value: _filterItemType,
+              isExpanded: true,
+              isDense: true,
+              style: const TextStyle(fontSize: 13, color: Colors.black87),
+              decoration: _filterDecoration(),
+              items: [
+                const DropdownMenuItem<int>(
+                  value: 0,
+                  child: Text('全部作业内容', overflow: TextOverflow.ellipsis),
+                ),
+                ...widget.itemTypes
+                    .where((e) =>
+                        _toInt(e['dictCode']) != null &&
+                        _toInt(e['dictCode']) != 0)
+                    .map(
+                      (e) => DropdownMenuItem<int>(
+                        value: _toInt(e['dictCode']),
+                        child: Text(_str(e['dictLabel'] ?? e['dictName']),
+                            overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+              ],
+              onChanged: (v) => setState(() => _filterItemType = v ?? 0),
+            ),
+          ),
+          if (_hasFilter)
+            IconButton(
+              tooltip: '重置筛选',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => setState(() {
+                _filterTypeCode = '';
+                _filterItemType = 0;
+              }),
+              icon: const Icon(Icons.restart_alt, size: 20),
+            ),
+        ],
+      ),
+    );
+  }
+
+  InputDecoration _filterDecoration() {
+    return InputDecoration(
+      isDense: true,
+      filled: true,
+      fillColor: const Color(0xFFF5F6F8),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: BorderSide.none,
       ),
     );
   }
@@ -1849,11 +2055,12 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
         ),
       );
     }
-    if (_ledgers.isEmpty) {
-      return const Center(
+    final list = _visibleLedgers;
+    if (list.isEmpty) {
+      return Center(
         child: Text(
-          '暂无提报记录',
-          style: TextStyle(color: Colors.grey, fontSize: 13),
+          _hasFilter ? '暂无匹配记录' : '暂无提报记录',
+          style: const TextStyle(color: Colors.grey, fontSize: 13),
         ),
       );
     }
@@ -1861,19 +2068,19 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
       onRefresh: _load,
       child: ListView.separated(
         padding: const EdgeInsets.all(12),
-        itemCount: _ledgers.length,
+        itemCount: list.length,
         separatorBuilder: (_, __) => const SizedBox(height: 10),
         itemBuilder: (context, index) =>
-            _ledgerCard(_ledgers[index], _itemOffset(index)),
+            _ledgerCard(list[index], _itemOffset(list, index)),
       ),
     );
   }
 
   /// 当前记录之前所有记录的作业项数量，用于跨记录连续编号
-  int _itemOffset(int index) {
+  int _itemOffset(List<Map<String, dynamic>> list, int index) {
     var offset = 0;
-    for (var i = 0; i < index && i < _ledgers.length; i++) {
-      offset += _ledgerItems(_ledgers[i]).length;
+    for (var i = 0; i < index && i < list.length; i++) {
+      offset += _ledgerItems(list[i]).length;
     }
     return offset;
   }
@@ -1888,10 +2095,32 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
       _str(_pickValue(e, const ['typeName', 'trainTypeName', 'typeCode'])),
       _str(_pickValue(e, const ['repairProcName', 'repairProcCode'])),
     ].where((x) => x.isNotEmpty).join(' - ');
-    final reportUser = _str(_pickValue(
-        e, const ['reportUserName', 'reportUser', 'reportByName', 'createByName']));
-    final reportTime =
-        _fmtTime(_pickValue(e, const ['reportTime', 'createTime', 'reportDate']));
+    // 台账查询接口实际返回：createdBy = 提报人，createdTime = 提报时间
+    final reportUser = _str(_pickValue(e, const [
+      'createdBy',
+      'reportUserName',
+      'reportUser',
+      'reportByName',
+      'createByName',
+    ])).trim();
+    // 后端如有独立账号字段再展示；当前台账接口仅返回 createdBy
+    final reportAccount = _str(_pickValue(e, const [
+      'reportUserAccount',
+      'reportAccount',
+      'createUserAccount',
+      'createByAccount',
+      'userAccount',
+      'loginName',
+      'account',
+    ])).trim();
+    final uploadTime = _fmtTime(_pickValue(e, const [
+      'createdTime',
+      'createTime',
+      'uploadTime',
+      'reportTime',
+      'reportDate',
+      'createDate',
+    ]));
     final remark =
         _str(_pickValue(e, const ['remark', 'remarks', 'reportRemark'])).trim();
     final handleTime =
@@ -1928,17 +2157,32 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
                   ),
                 ),
               ),
-              const Spacer(),
-              if (reportTime.isNotEmpty)
-                Text(
-                  reportTime,
-                  style: const TextStyle(fontSize: 11, color: Colors.black38),
-                ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: uploadTime.isEmpty
+                    ? const SizedBox.shrink()
+                    : Text(
+                        '提报时间：$uploadTime',
+                        textAlign: TextAlign.right,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 11, color: Colors.black38),
+                      ),
+              ),
             ],
           ),
-          if (reportUser.isNotEmpty)
+          if (reportAccount.isNotEmpty && reportAccount != reportUser)
             Padding(
               padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '写实人账号：$reportAccount',
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+            ),
+          if (reportUser.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
               child: Text(
                 '提报人：$reportUser',
                 style: const TextStyle(fontSize: 12, color: Colors.black54),
@@ -2001,6 +2245,7 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
       'urlList',
       'mediaList',
     ]));
+    final dataNames = _dataItemNames(item);
 
     var configText = '';
     var configColor = Colors.black38;
@@ -2053,6 +2298,14 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
               child: Text(
                 configText,
                 style: TextStyle(fontSize: 12, color: configColor),
+              ),
+            ),
+          if (dataNames.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                '需记录数据：${dataNames.join('、')}',
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
               ),
             ),
           if (images.isNotEmpty)

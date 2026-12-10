@@ -1,12 +1,5 @@
 import '../../index.dart';
 
-/// 班组模型
-class Team {
-  String name; // 班组名（如“北折一组”）
-  late List<Member> members; // 成员列表
-  Team(this.name, this.members);
-}
-
 /// 成员模型
 class Member {
   final String name; // 姓名（如“曹阳”）
@@ -16,7 +9,23 @@ class Member {
 
 class JtAssignPeople extends StatefulWidget {
   final String jtCode;
-  const JtAssignPeople({super.key, required this.jtCode});
+  /// 施修人参考（来自机统28的 candidateUserIdList / candidateUserNameList）
+  final List<Map<String, dynamic>> candidates;
+  /// 之前已派工保存的施修人（重新点名时默认带出）
+  final String repairPersonnel;
+  final String repairName;
+  /// 之前已派工保存的协助人（逗号拼接的 userId / 姓名）
+  final String assistant;
+  final String assistantName;
+  const JtAssignPeople({
+    super.key,
+    required this.jtCode,
+    this.candidates = const [],
+    this.repairPersonnel = '',
+    this.repairName = '',
+    this.assistant = '',
+    this.assistantName = '',
+  });
 
   @override
   State<JtAssignPeople> createState() => _JtAssignPeopleState();
@@ -25,15 +34,15 @@ class JtAssignPeople extends StatefulWidget {
 class _JtAssignPeopleState extends State<JtAssignPeople> {
   String? deptName = Global.profile.permissions?.user.dept?.deptName;
 
-  // 班组数据（模拟）
-  late Team _team;
+  // 班组人员
+  List<Member> _members = [];
 
-  // 当前选中的成员（默认选第一个）
-  late Member _selectedMember;
+  // 当前高亮的成员
+  Member? _selectedMember;
 
-  // 主修和辅修人员
-  Member? _mainRepairMember;
-  Member? _assistantMember;
+  // 施修人（单选）与协助人（多选）
+  Member? _repairMember;
+  final Set<Member> _assistants = {};
 
   // 添加搜索控制器和过滤后的成员列表
   final TextEditingController _searchController = TextEditingController();
@@ -51,14 +60,11 @@ class _JtAssignPeopleState extends State<JtAssignPeople> {
       var response = await ProductApi().getTeamUser(queryParametrs: params);
 
       if (response is List) {
-        // 将List<dynamic>转换为List<Map<String, dynamic>>
         List<Map<String, dynamic>> userList = response
             .map((item) => item is Map<String, dynamic>
                 ? item
                 : Map<String, dynamic>.from(item as Map))
             .toList();
-        print(userList);
-        // 根据获取的用户列表更新_team.members
         if (userList.isNotEmpty) {
           List<Member> members = userList.map((user) {
             return Member(
@@ -68,17 +74,92 @@ class _JtAssignPeopleState extends State<JtAssignPeople> {
           }).toList();
 
           setState(() {
-            _team.members = members;
-            _filteredMembers = members; // 同时更新过滤列表
-            if (members.isNotEmpty) {
-              _selectedMember = members[0]; // 更新选中的成员为第一个
-            }
+            _members = members;
+            _filteredMembers = members;
+            _applyDefaults();
           });
         }
       }
     } catch (e) {
-      // 错误处理
       print('获取用户列表失败: $e');
+    }
+  }
+
+  /// 在班组人员中按 userId / 姓名匹配成员
+  Member? _findMember({String id = '', String name = ''}) {
+    final idStr = id.trim();
+    final nameStr = name.trim();
+    if (idStr.isEmpty && nameStr.isEmpty) return null;
+    for (final m in _members) {
+      if (idStr.isNotEmpty && m.id.toString() == idStr) return m;
+    }
+    for (final m in _members) {
+      if (nameStr.isNotEmpty && m.name == nameStr) return m;
+    }
+    return null;
+  }
+
+  List<String> _splitValues(String raw) => raw
+      .split(RegExp(r'[,，、]'))
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+
+  /// 默认选中：优先带出之前已保存的施修人 / 协助人，
+  /// 没有历史选择时再带出施修人参考
+  void _applyDefaults() {
+    if (_repairMember != null || _members.isEmpty) return;
+
+    // 1) 之前已选择的施修人（兼容逗号拼接的情况，取第一个）
+    final repairIds = _splitValues(widget.repairPersonnel);
+    final repairNames = _splitValues(widget.repairName);
+    final repair = _findMember(
+      id: repairIds.isNotEmpty ? repairIds.first : '',
+      name: repairNames.isNotEmpty ? repairNames.first : '',
+    );
+    if (repair != null) {
+      _repairMember = repair;
+      _selectedMember = repair;
+      // 兼容旧数据：repairName / repairPersonnel 可能是逗号拼接的全部人员
+      final assistantIds = [
+        ...repairIds.skip(1),
+        ..._splitValues(widget.assistant),
+      ];
+      final assistantNames = [
+        ...repairNames.skip(1),
+        ..._splitValues(widget.assistantName),
+      ];
+      if (assistantNames.isNotEmpty) {
+        for (final name in assistantNames) {
+          final m = _findMember(name: name);
+          if (m != null && m.id != repair.id) _assistants.add(m);
+        }
+      } else {
+        for (final id in assistantIds) {
+          final m = _findMember(id: id);
+          if (m != null && m.id != repair.id) _assistants.add(m);
+        }
+      }
+      return;
+    }
+
+    // 2) 没有历史选择：带出施修人参考，第一个为施修人，其余为协助人
+    if (widget.candidates.isEmpty) return;
+    final matched = <Member>[];
+    for (final c in widget.candidates) {
+      final cid = c['userId']?.toString() ?? '';
+      final cname = (c['nickName'] ?? c['name'] ?? '').toString();
+      final hit = _findMember(id: cid, name: cname);
+      if (hit != null && !matched.any((e) => e.id == hit.id)) {
+        matched.add(hit);
+      }
+    }
+    if (matched.isNotEmpty) {
+      _repairMember = matched.first;
+      _assistants
+        ..clear()
+        ..addAll(matched.skip(1));
+      _selectedMember = matched.first;
     }
   }
 
@@ -86,9 +167,9 @@ class _JtAssignPeopleState extends State<JtAssignPeople> {
   void _filterMembers(String query) {
     setState(() {
       if (query.isEmpty) {
-        _filteredMembers = _team.members;
+        _filteredMembers = _members;
       } else {
-        _filteredMembers = _team.members
+        _filteredMembers = _members
             .where((member) =>
                 member.name.toLowerCase().contains(query.toLowerCase()))
             .toList();
@@ -99,8 +180,6 @@ class _JtAssignPeopleState extends State<JtAssignPeople> {
   @override
   void initState() {
     super.initState();
-    // 初始化团队数据
-    _team = Team(deptName ?? '默认班组', []);
     // 监听搜索框输入
     _searchController.addListener(() {
       _filterMembers(_searchController.text);
@@ -116,69 +195,67 @@ class _JtAssignPeopleState extends State<JtAssignPeople> {
 
   void setRepairInfo() async {
     try {
-      // 必须至少选择一个主修或辅修人员
-      if (_mainRepairMember == null && _assistantMember == null) {
-        showToast('请至少选择一名主修或辅修人员');
+      if (_repairMember == null) {
+        showToast('请选择施修人');
         return;
       }
 
-      // 构建参数
+      final assistantIds = _assistants.map((e) => e.id).join(',');
+      final assistantNames = _assistants.map((e) => e.name).join(',');
+
       Map<String, dynamic> params = {
         'code': widget.jtCode,
-        'completeStatus': 0
+        // 派工后仍为待领活（50），不再回退为待施修
+        'dispatchStatus': 50,
+        'repairPersonnel': _repairMember!.id,
+        'repairName': _repairMember!.name,
       };
-
-      // 设置主修人员
-      if (_mainRepairMember != null) {
-        params['repairPersonnel'] = _mainRepairMember!.id;
-        params['repairName'] = _mainRepairMember!.name;
-      }
-
-      // 设置辅修人员
-      if (_assistantMember != null) {
-        params['assistant'] = _assistantMember!.id;
-        params['assistantName'] = _assistantMember!.name;
+      // 协助人可以有多个，逗号拼接
+      if (assistantIds.isNotEmpty) {
+        params['assistant'] = assistantIds;
+        params['assistantName'] = assistantNames;
       }
 
       logger.i(params);
-      
-      // 调用API更新用户信息
+
       var response = await ProductApi().updateUserId(params);
 
       if (response['code'] == 'S_T_S003') {
         showToast('分配成功');
-      } 
+        if (mounted) Navigator.pop(context, true);
+      } else {
+        showToast(response['msg']?.toString() ?? '分配失败');
+      }
     } catch (e) {
       print('分配人员失败: $e');
       showToast('分配失败，请重试');
     }
   }
 
-  // 设置主修人员
-  void _setMainRepair(Member member) {
+  /// 设为施修人（单选，替换之前的选择）
+  void _setRepair(Member member) {
     setState(() {
-      _mainRepairMember = member;
+      if (_repairMember?.id == member.id) {
+        _repairMember = null;
+      } else {
+        _repairMember = member;
+        _assistants.removeWhere((e) => e.id == member.id);
+      }
     });
   }
 
-  // 设置辅修人员
-  void _setAssistant(Member member) {
+  /// 协助人（多选，可加可减）
+  void _toggleAssistant(Member member) {
     setState(() {
-      _assistantMember = member;
-    });
-  }
-
-  // 清除主修人员
-  void _clearMainRepair() {
-    setState(() {
-      _mainRepairMember = null;
-    });
-  }
-
-  // 清除辅修人员
-  void _clearAssistant() {
-    setState(() {
-      _assistantMember = null;
+      if (_assistants.any((e) => e.id == member.id)) {
+        _assistants.removeWhere((e) => e.id == member.id);
+      } else {
+        if (_repairMember?.id == member.id) {
+          showToast('该人员已是施修人，不能同时作为协助人');
+          return;
+        }
+        _assistants.add(member);
+      }
     });
   }
 
@@ -190,10 +267,8 @@ class _JtAssignPeopleState extends State<JtAssignPeople> {
           icon: const Icon(Icons.chevron_left),
           onPressed: () {
             if (Navigator.canPop(context)) {
-              // 返回前刷新界面
-              Navigator.pop(context, true); // 传递true表示需要刷新
+              Navigator.pop(context, true);
             } else {
-              // 如果无法pop，尝试使用maybePop或者给出提示
               Navigator.maybePop(context);
             }
           },
@@ -217,14 +292,14 @@ class _JtAssignPeopleState extends State<JtAssignPeople> {
                     vertical: 12,
                   ),
                   child: Text(
-                    _team.name,
+                    deptName ?? '默认班组',
                     style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
                 ),
-                // 添加搜索框（固定在顶部）
+                // 搜索框（固定在顶部）
                 Padding(
                   padding: const EdgeInsets.all(8.0),
                   child: TextField(
@@ -242,110 +317,96 @@ class _JtAssignPeopleState extends State<JtAssignPeople> {
                 // 成员列表（可滚动部分）
                 Expanded(
                   child: ListView(
-                    children: [
-                      // 成员列表
-                      ..._filteredMembers.map((member) {
-                        final isSelected = member == _selectedMember;
-                        final isMainRepair = member == _mainRepairMember;
-                        final isAssistant = member == _assistantMember;
-                        
-                        return GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              _selectedMember = member;
-                            });
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 10,
-                            ),
-                            color: isSelected ? Colors.blue[100] : Colors.white,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  member.name,
-                                  style: TextStyle(
-                                    color: isSelected ? Colors.blue : Colors.black,
-                                    fontSize: 16,
-                                    fontWeight: isSelected
-                                        ? FontWeight.bold
-                                        : FontWeight.normal,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Row(
-                                  children: [
-                                    // 主修按钮
-                                    ElevatedButton(
-                                      onPressed: () {
-                                        if (_mainRepairMember == member) {
-                                          _clearMainRepair();
-                                        } else {
-                                          _setMainRepair(member);
-                                        }
-                                      },
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: isMainRepair 
-                                            ? Colors.green 
-                                            : Colors.grey[300],
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 2),
-                                        minimumSize: const Size(0, 0),
-                                      ),
-                                      child: Text(
-                                        '主修',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: isMainRepair 
-                                              ? Colors.white 
-                                              : Colors.black,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    // 辅修按钮
-                                    ElevatedButton(
-                                      onPressed: () {
-                                        if (_assistantMember == member) {
-                                          _clearAssistant();
-                                        } else {
-                                          _setAssistant(member);
-                                        }
-                                      },
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: isAssistant 
-                                            ? Colors.orange 
-                                            : Colors.grey[300],
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 2),
-                                        minimumSize: const Size(0, 0),
-                                      ),
-                                      child: Text(
-                                        '辅修',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: isAssistant 
-                                              ? Colors.white 
-                                              : Colors.black,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
+                    children: _filteredMembers.map((member) {
+                      final isSelected = member.id == _selectedMember?.id;
+                      final isRepair = member.id == _repairMember?.id;
+                      final isAssistant =
+                          _assistants.any((e) => e.id == member.id);
+
+                      return GestureDetector(
+                        onTap: () {
+                          setState(() {
+                            _selectedMember = member;
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 10,
                           ),
-                        );
-                      }).toList(),
-                    ],
+                          color: isSelected ? Colors.blue[100] : Colors.white,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                member.name,
+                                style: TextStyle(
+                                  color: isSelected ? Colors.blue : Colors.black,
+                                  fontSize: 16,
+                                  fontWeight: isSelected
+                                      ? FontWeight.bold
+                                      : FontWeight.normal,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  // 施修人按钮（单选）
+                                  ElevatedButton(
+                                    onPressed: () => _setRepair(member),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: isRepair
+                                          ? Colors.green
+                                          : Colors.grey[300],
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 2),
+                                      minimumSize: const Size(0, 0),
+                                    ),
+                                    child: Text(
+                                      '施修人',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: isRepair
+                                            ? Colors.white
+                                            : Colors.black,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  // 协助人按钮（多选）
+                                  ElevatedButton(
+                                    onPressed: () => _toggleAssistant(member),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: isAssistant
+                                          ? Colors.orange
+                                          : Colors.grey[300],
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 2),
+                                      minimumSize: const Size(0, 0),
+                                    ),
+                                    child: Text(
+                                      '协助',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: isAssistant
+                                            ? Colors.white
+                                            : Colors.black,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }).toList(),
                   ),
                 ),
               ],
             ),
           ),
-          // 右侧：详情区域
+          // 右侧：已选区域
           Expanded(
             child: Container(
               padding: const EdgeInsets.all(16),
@@ -362,7 +423,7 @@ class _JtAssignPeopleState extends State<JtAssignPeople> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  // 显示已选择的主修人员
+                  // 施修人
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
@@ -370,24 +431,23 @@ class _JtAssignPeopleState extends State<JtAssignPeople> {
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          '主修：',
+                          '施修人：',
                           style: TextStyle(fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            _mainRepairMember != null
-                                ? _mainRepairMember!.name
-                                : '未选择',
+                            _repairMember?.name ?? '未选择',
                           ),
                         ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 8),
-                  // 显示已选择的辅修人员
+                  // 协助人（多个）
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
@@ -395,29 +455,28 @@ class _JtAssignPeopleState extends State<JtAssignPeople> {
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          '辅修：',
+                          '协助人：',
                           style: TextStyle(fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            _assistantMember != null
-                                ? _assistantMember!.name
-                                : '未选择',
+                            _assistants.isEmpty
+                                ? '未选择'
+                                : _assistants.map((e) => e.name).join('、'),
                           ),
                         ),
                       ],
                     ),
                   ),
                   const Spacer(),
-                  // 底部按钮：固定检修项
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton(
                       onPressed: () {
-                        // 提交检修项逻辑
                         setRepairInfo();
                       },
                       style: ElevatedButton.styleFrom(

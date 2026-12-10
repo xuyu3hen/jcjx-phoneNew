@@ -297,40 +297,49 @@ class _JtShowPageState extends State<JtWorkAssignTeam> {
   }
 
   /// 构建美化状态卡片
+  /// 状态展示只取 dispatchStatus
+  int? _dispatchStatusOf(Map<String, dynamic> item) {
+    final ds = item['dispatchStatus'];
+    if (ds is num) return ds.toInt();
+    return int.tryParse(ds?.toString() ?? '');
+  }
+
   Widget _buildStatusBadge(int? statusCode) {
     String statusText = '';
     Color bgColor = Colors.grey;
     Color textColor = Colors.white;
 
-    if (statusCode != null && status[statusCode] != null) {
-      statusText = status[statusCode]!;
+    // 只按最新的 dispatchStatus（10-95）展示
+    const dispatchText = {
+      10: '待技术科修程',
+      20: '待安指派工',
+      30: '待技术员修程',
+      40: '待车间派工',
+      50: '待领活',
+      60: '待开工',
+      65: '已开工',
+      70: '待互检',
+      80: '待专检',
+      90: '已完成',
+      95: '已放行',
+    };
+    const dispatchColor = {
+      10: Color(0xFFD97706),
+      20: Color(0xFFB45309),
+      30: Color(0xFFEA580C),
+      40: Color(0xFF0D9488),
+      50: Color(0xFF14B8A6),
+      60: Color(0xFFC2410C),
+      65: Color(0xFF2563EB),
+      70: Color(0xFF7C3AED),
+      80: Color(0xFFDB2777),
+      90: Color(0xFF16A34A),
+      95: Color(0xFF059669),
+    };
 
-      // 根据状态设置不同颜色
-      switch (statusCode) {
-        case 0: // 待施修
-          bgColor = Colors.orangeAccent;
-          break;
-        case 1: // 待派工
-          bgColor = Colors.blueAccent;
-          break;
-        case 2: // 待互检
-          bgColor = Colors.purpleAccent;
-          break;
-        case 3: // 待专检
-          bgColor = Colors.indigoAccent;
-          break;
-        case 4: // 已完成
-          bgColor = Colors.green;
-          break;
-        case 5: // 已放行
-          bgColor = Colors.teal;
-          break;
-        case 6: // 已开工
-          bgColor = Colors.lightBlue;
-          break;
-        default:
-          bgColor = Colors.grey;
-      }
+    if (statusCode != null && dispatchText.containsKey(statusCode)) {
+      statusText = dispatchText[statusCode]!;
+      bgColor = dispatchColor[statusCode] ?? Colors.grey;
     } else {
       statusText = '未知状态';
       bgColor = Colors.grey;
@@ -581,7 +590,7 @@ class _JtShowPageState extends State<JtWorkAssignTeam> {
                                             child: Align(
                                               alignment: Alignment.centerRight,
                                               child: _buildStatusBadge(
-                                                  item['status'] as int?),
+                                                  _dispatchStatusOf(item)),
                                             ),
                                           ),
                                         ],

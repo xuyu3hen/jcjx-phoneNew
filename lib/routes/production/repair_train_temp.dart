@@ -1093,6 +1093,423 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
   void initState() {
     super.initState();
     getNumber();
+    _loadJt28Status();
+  }
+
+  // ===== 机统28状态（按当前账号权限范围） =====
+  List<Map<String, dynamic>> jt28StatusList = [];
+  bool jt28StatusLoading = false;
+  String? jt28StatusError;
+  bool jt28StatusExpanded = false;
+
+  int? _jt28DispatchStatusOf(Map<String, dynamic> item) {
+    final ds = item['dispatchStatus'];
+    if (ds is num) return ds.toInt();
+    return int.tryParse(ds?.toString() ?? '');
+  }
+
+  /// 10-40 待派工；50-65 待开工/作业中；70/80 待检；90/95 已完成/已放行
+  int _jt28BucketOf(int? status) {
+    if (status == null) return -1;
+    if (status >= 10 && status <= 40) return 0;
+    if (status >= 50 && status <= 65) return 1;
+    if (status == 70 || status == 80) return 2;
+    if (status >= 90) return 3;
+    return -1;
+  }
+
+  Future<void> _loadJt28Status() async {
+    final loco = widget.locoInfo;
+    final trainEntryCode = (loco?['code'] ?? '').toString().trim();
+    if (trainEntryCode.isEmpty) return;
+    setState(() {
+      jt28StatusLoading = true;
+      jt28StatusError = null;
+    });
+    try {
+      final user = Global.profile.permissions?.user;
+      final bodyData = <String, dynamic>{
+        'code': null,
+        'trainType': (loco?['typeName'] ?? '').toString(),
+        'machineModel': (loco?['typeCode'] ?? '').toString(),
+        'faultyComponent': '',
+        'queryConfigCodeList': <dynamic>[],
+        'queryRoleId': null,
+        'queryStartTime': null,
+        'queryEndTime': null,
+        'repairPerson': null,
+        'trainEntryCode': trainEntryCode,
+        'deptId': user?.dept?.parentId,
+        'deptName': user?.dept?.parentName,
+      };
+      final r = await ProductApi().selectRepairSys28ByConfigCodeList(
+        queryParametrs: {'pageNum': 1, 'pageSize': 200},
+        data: bodyData,
+      );
+      Map? data;
+      if (r is Map) {
+        final inner = r['data'];
+        if (inner is Map) {
+          final inner2 = inner['data'];
+          data = inner2 is Map ? inner2 : inner;
+        } else {
+          data = r;
+        }
+      }
+      final rows = data?['rows'];
+      final list = <Map<String, dynamic>>[];
+      final seenCodes = <String>{};
+      if (rows is List) {
+        for (final e in rows) {
+          if (e is! Map) continue;
+          final row = Map<String, dynamic>.from(e);
+          final code = (row['code'] ?? '').toString();
+          // 同一 code 只保留一条，避免视图关联查询造成重复计数
+          if (code.isNotEmpty && !seenCodes.add(code)) continue;
+          list.add(row);
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        jt28StatusList = list;
+        jt28StatusLoading = false;
+      });
+    } catch (e) {
+      logger.e('[检修进度-机统28状态] 加载失败: $e');
+      if (!mounted) return;
+      setState(() {
+        jt28StatusLoading = false;
+        jt28StatusError = '机统28状态加载失败，点击重试';
+      });
+    }
+  }
+
+  void _openJt28Detail(Map<String, dynamic> row) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => JtSearch(
+          trainNum: (widget.locoInfo?['trainNum'] ?? '').toString(),
+          trainNumCode: (widget.locoInfo?['trainNumCode'] ?? '').toString(),
+          typeName: (widget.locoInfo?['typeName'] ?? '').toString(),
+          typeCode: (widget.locoInfo?['typeCode'] ?? '').toString(),
+          trainEntryCode: (widget.locoInfo?['code'] ?? '').toString(),
+          initialCode: (row['code'] ?? '').toString(),
+        ),
+      ),
+    ).then((_) {
+      if (mounted) {
+        getNumber();
+        _loadJt28Status();
+      }
+    });
+  }
+
+  String _jt28Text(Map<String, dynamic> row, List<String> keys) {
+    for (final key in keys) {
+      final v = (row[key] ?? '').toString().trim();
+      if (v.isNotEmpty) return v;
+    }
+    return '';
+  }
+
+  Widget _buildJt28StatusCard() {
+    final counts = [0, 0, 0, 0];
+    for (final row in jt28StatusList) {
+      final bucket = _jt28BucketOf(_jt28DispatchStatusOf(row));
+      if (bucket >= 0) counts[bucket]++;
+    }
+    final total = jt28StatusList.length;
+
+    String overallText;
+    Color overallColor;
+    if (total == 0) {
+      overallText = '未提报';
+      overallColor = Colors.grey;
+    } else if (counts[2] > 0) {
+      overallText = '待检';
+      overallColor = kJt28DispatchStatusColor[70]!;
+    } else if (counts[3] == total) {
+      overallText = '已完成';
+      overallColor = kJt28DispatchStatusColor[90]!;
+    } else {
+      overallText = '处理中';
+      overallColor = kJt28DispatchStatusColor[50]!;
+    }
+
+    return Card(
+      margin: EdgeInsets.zero,
+      elevation: 1,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    '机统28状态',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Text(
+                    '按当前账号权限范围',
+                    style: TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: overallColor,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    overallText,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (jt28StatusLoading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Center(
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              )
+            else if (jt28StatusError != null)
+              InkWell(
+                onTap: _loadJt28Status,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.refresh, size: 16, color: Colors.grey),
+                      const SizedBox(width: 6),
+                      Text(
+                        jt28StatusError!,
+                        style: const TextStyle(
+                            fontSize: 13, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else if (total == 0)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  '本车暂无机统28记录',
+                  style: TextStyle(fontSize: 13, color: Colors.grey),
+                ),
+              )
+            else ...[
+              Row(
+                children: [
+                  _buildJt28SummaryItem(
+                      '待派工', counts[0], kJt28DispatchStatusColor[40]!),
+                  _buildJt28SummaryItem(
+                      '待开工/作业中', counts[1], kJt28DispatchStatusColor[50]!),
+                  _buildJt28SummaryItem(
+                      '待互检/专检', counts[2], kJt28DispatchStatusColor[70]!),
+                  _buildJt28SummaryItem(
+                      '已完成/已放行', counts[3], kJt28DispatchStatusColor[90]!),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '共 $total 条',
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const Divider(height: 16),
+              ...() {
+                final visible = jt28StatusExpanded
+                    ? jt28StatusList
+                    : jt28StatusList.take(3).toList();
+                final rows = <Widget>[];
+                for (var i = 0; i < visible.length; i++) {
+                  if (i > 0) {
+                    rows.add(const Divider(height: 1));
+                  }
+                  rows.add(_buildJt28StatusRow(visible[i]));
+                }
+                return rows;
+              }(),
+              if (jt28StatusList.length > 3)
+                Align(
+                  alignment: Alignment.center,
+                  child: TextButton(
+                    onPressed: () {
+                      setState(() {
+                        jt28StatusExpanded = !jt28StatusExpanded;
+                      });
+                    },
+                    child: Text(
+                      jt28StatusExpanded
+                          ? '收起'
+                          : '展开全部（${jt28StatusList.length}）',
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildJt28SummaryItem(String label, int count, Color color) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 6,
+                height: 6,
+                decoration:
+                    BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '$count',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildJt28StatusRow(Map<String, dynamic> row) {
+    final statusCode = _jt28DispatchStatusOf(row);
+    final fault = _jt28Text(row, [
+      'faultDescription',
+      'faultInformation',
+      'faultDesc',
+      'faultPhenomenon',
+      'jt28DisplayText',
+      'faultComponentName',
+    ]);
+    final process = _jt28Text(row, [
+      'processMainNode',
+      'repairMainNodeName',
+      'repairMainNode',
+    ]);
+    final schedule = _jt28Text(row, ['scheduleNodeName']);
+    final dept = _jt28Text(row, ['deptName']);
+    final team = _jt28Text(row, ['teamName']);
+    final repair = _jt28Text(row, ['repairName', 'repairUserName']);
+    final reportDate =
+        _jt28Text(row, ['reportDate', 'reportShowDate', 'createdTime']);
+    final meta = [dept, team, repair]
+        .where((e) => e.isNotEmpty)
+        .join(' · ');
+
+    return InkWell(
+      onTap: () => _openJt28Detail(row),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    fault.isEmpty ? '（无故障现象描述）' : fault,
+                    style: const TextStyle(
+                        fontSize: 13.5, fontWeight: FontWeight.w600),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (process.isNotEmpty || schedule.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                        '工序：${process.isEmpty ? '无' : process}  排程：${schedule.isEmpty ? '未排程' : schedule}',
+                        style: const TextStyle(
+                            fontSize: 12, color: Colors.black87),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  if (meta.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                        meta,
+                        style: const TextStyle(
+                            fontSize: 12, color: Colors.grey),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  if (reportDate.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                        '提报：$reportDate',
+                        style: const TextStyle(
+                            fontSize: 12, color: Colors.grey),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Jt28DispatchStatusBadge(
+                statusCode: statusCode,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              ),
+            ),
+            const Icon(Icons.chevron_right, size: 18, color: Colors.grey),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -1182,7 +1599,12 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
                                 typeCode: widget.locoInfo?['typeCode'] ?? '',
                                 trainEntryCode: widget.locoInfo?['code'] ?? '',
                               )),
-                    );
+                    ).then((_) {
+                      if (mounted) {
+                        getNumber();
+                        _loadJt28Status();
+                      }
+                    });
                   },
                 ),
                 TaskCard(
@@ -1201,7 +1623,12 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
                                 typeCode: widget.locoInfo?['typeCode'] ?? '',
                                 trainEntryCode: widget.locoInfo?['code'] ?? '',
                               )),
-                    );
+                    ).then((_) {
+                      if (mounted) {
+                        getNumber();
+                        _loadJt28Status();
+                      }
+                    });
                   },
                 ),
                 TaskCard(
@@ -1227,6 +1654,8 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
                 ),
               ],
             ),
+            const SizedBox(height: 24),
+            _buildJt28StatusCard(),
           ],
         ),
       ),

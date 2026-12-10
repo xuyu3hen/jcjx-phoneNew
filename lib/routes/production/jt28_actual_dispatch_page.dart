@@ -63,26 +63,7 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
     95: Color(0xFF059669), // 翠绿
   };
 
-  // completeStatus 兜底映射（历史数据/作业包提报回落用）
-  static const Map<int, String> _completeStatusMap = {
-    0: '待施修',
-    1: '待派工',
-    2: '待互检',
-    3: '待专检',
-    4: '已完成',
-    5: '已放行',
-    6: '已开工',
-  };
-
-  static const Map<int, Color> _completeStatusColor = {
-    0: Color(0xFFD97706), // 琥珀
-    1: Color(0xFF0D9488), // 青绿（替代原亮黄）
-    2: Color(0xFF2563EB), // 蓝
-    3: Color(0xFF7C3AED), // 紫
-    4: Color(0xFF16A34A), // 深绿
-    5: Color(0xFF059669), // 翠绿
-    6: Color(0xFFDB2777), // 玫红
-  };
+  // 状态只使用 dispatchStatus
 
   static const Map<int, String> _dispatchModeMap = {
     0: '车间自修',
@@ -270,6 +251,16 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
         item['candidateUserNameList']?.toString() ?? '';
     final mutualName = item['mutualName']?.toString() ?? '';
     final specialName = item['specialName']?.toString() ?? '';
+    final repairNames = item['repairName']?.toString() ??
+        item['repairUserName']?.toString() ??
+        '';
+    final assistantNames = item['assistantName']?.toString() ??
+        item['assistName']?.toString() ??
+        '';
+    final reportTime = item['reportDate']?.toString() ??
+        item['reportShowDate']?.toString() ??
+        item['createdTime']?.toString() ??
+        '';
 
     // 状态
     final dispatchStatusName = item['dispatchStatusName']?.toString() ?? '';
@@ -277,17 +268,11 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
     final dispatchStatus = ds is num
         ? ds.toInt()
         : int.tryParse(ds?.toString() ?? '') ?? -1;
-    final completeStatus = item['completeStatus'] is int
-        ? item['completeStatus'] as int
-        : int.tryParse(item['completeStatus']?.toString() ?? '') ?? -1;
+    // 状态展示只取 dispatchStatus
     final statusLabel = dispatchStatusName.isNotEmpty
         ? dispatchStatusName
-        : (_dispatchStatusMap[dispatchStatus] ??
-            _completeStatusMap[completeStatus] ??
-            '未知');
-    final statusColor = _dispatchStatusColor[dispatchStatus] ??
-        _completeStatusColor[completeStatus] ??
-        Colors.grey;
+        : (_dispatchStatusMap[dispatchStatus] ?? '未知');
+    final statusColor = _dispatchStatusColor[dispatchStatus] ?? Colors.grey;
 
     // 派工方式
     final dm = item['dispatchMode'];
@@ -299,8 +284,8 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
         ? dispatchModeName
         : _dispatchModeMap[dispatchMode] ?? '';
 
-    // 派工只在 40 待车间派工 时可操作；已到 50 待领活 不允许再派工
-    final canDispatch = dispatchStatus == 40;
+    // 派工在 40 待车间派工、60 待开工 时可操作；50 待领活 不允许再派工
+    final canDispatch = dispatchStatus == 40 || dispatchStatus == 60;
     // 编辑施修方案只在 30 待技术员修程 时显示
     final canEditNotice = dispatchStatus == 30;
 
@@ -404,6 +389,24 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
                   ],
                 ),
               ),
+            if (reportTime.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 70,
+                      child: Text('提报时间:',
+                          style: TextStyle(
+                              fontSize: 13, color: Colors.grey.shade600)),
+                    ),
+                    Expanded(
+                        child: Text(reportTime,
+                            style: const TextStyle(fontSize: 13))),
+                  ],
+                ),
+              ),
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
@@ -418,6 +421,8 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
                   _tag('施修人参考', candidateUserNameList),
                 if (mutualName.isNotEmpty) _tag('互检', mutualName),
                 if (specialName.isNotEmpty) _tag('专检', specialName),
+                if (repairNames.isNotEmpty) _tag('施修人', repairNames),
+                if (assistantNames.isNotEmpty) _tag('协助人', assistantNames),
               ],
             ),
             const SizedBox(height: 10),
@@ -706,24 +711,88 @@ class _DispatchDialogState extends State<_DispatchDialog> {
           });
         }
       }
-      // 找"工长"
-      final gzRole = _allRoles.firstWhere(
-        (r) => (r['roleName'] ?? '').trim() == '工长',
-        orElse: () => <String, dynamic>{},
-      );
-      _auditRows.add({
-        'roleId': gzRole['roleId'] ?? '',
-        'roleName': gzRole['roleName'] ?? '',
-        'peopleList': <Map<String, dynamic>>[],
-        'peopleSelected': <Map<String, dynamic>>[],
-      });
-      if (gzRole['roleId'] != null && gzRole['roleId'].toString().isNotEmpty) {
-        await _loadAuditRowPeople(_auditRows.last);
+      // 签收人固定四类：工长、副工长（施修班组）；责任车间主任、生产副主任（责任车间）
+      const auditConfigs = [
+        {'roleName': '工长', 'scope': 'team'},
+        {'roleName': '副工长', 'scope': 'team'},
+        {'roleName': '车间主任', 'scope': 'dept'},
+        {'roleName': '生产副主任', 'scope': 'dept'},
+      ];
+      _auditRows.clear();
+      for (final cfg in auditConfigs) {
+        final roleName = cfg['roleName']!;
+        final role = _matchRole(roleName);
+        _auditRows.add({
+          'roleId': role['roleId'] ?? '',
+          'roleName': roleName,
+          'scope': cfg['scope'],
+          'targetDeptId': null,
+          'peopleList': <Map<String, dynamic>>[],
+          'peopleSelected': <Map<String, dynamic>>[],
+        });
+        if (role['roleId']?.toString().isNotEmpty == true) {
+          await _loadAuditRowPeople(_auditRows.last);
+        }
       }
       if (mounted) setState(() {});
     } catch (e) {
       _logger.e('_loadAuditRows fail: $e');
     }
+  }
+
+  /// 角色名归一化：去掉括号后缀（如「车间主任（总成）」→「车间主任」）与空格
+  String _normalizeRoleName(String name) => name
+      .replaceAll(RegExp(r'[（(][^）)]*[）)]'), '')
+      .replaceAll(' ', '')
+      .trim();
+
+  /// 取角色括号后缀（如「车间主任（总成）」→「总成」）
+  String _roleSuffix(String name) {
+    final m = RegExp(r'[（(]([^）)]*)[）)]').firstMatch(name);
+    return (m?.group(1) ?? '').trim();
+  }
+
+  /// 匹配角色：同名角色有多个车间后缀时（车间主任（总成）/（安指）…），
+  /// 优先选择后缀与责任车间名匹配的那个（总成车间 → 车间主任（总成））
+  Map<String, dynamic> _matchRole(String roleName) {
+    final target = _normalizeRoleName(roleName);
+    final deptName = _deptName;
+    Map<String, dynamic>? exactWithDept;
+    Map<String, dynamic>? exact;
+    Map<String, dynamic>? fuzzyWithDept;
+    Map<String, dynamic>? fuzzy;
+    for (final r in _allRoles) {
+      final raw = (r['roleName'] ?? '').toString().trim();
+      if (raw.isEmpty) continue;
+      final base = _normalizeRoleName(raw);
+      if (base.isEmpty) continue;
+      final isBaseMatch = base == target;
+      final isFuzzy =
+          !isBaseMatch && (base.contains(target) || target.contains(base));
+      if (!isBaseMatch && !isFuzzy) continue;
+      final suffix = _roleSuffix(raw);
+      final suffixMatch = suffix.isNotEmpty &&
+          deptName.isNotEmpty &&
+          (deptName.contains(suffix) || suffix.contains(deptName));
+      if (isBaseMatch) {
+        if (suffixMatch) {
+          exactWithDept ??= r;
+        } else {
+          exact ??= r;
+        }
+      } else {
+        if (suffixMatch) {
+          fuzzyWithDept ??= r;
+        } else {
+          fuzzy ??= r;
+        }
+      }
+    }
+    final matched =
+        exactWithDept ?? exact ?? fuzzyWithDept ?? fuzzy ?? <String, dynamic>{};
+    _logger.i('[派工签收人] 角色匹配: 目标=$roleName 归一化=$target '
+        '责任车间=$deptName 命中=${matched['roleName']} roleId=${matched['roleId']}');
+    return matched;
   }
 
   Future<void> _loadAuditRowPeople(Map<String, dynamic> row) async {
@@ -733,12 +802,18 @@ class _DispatchDialogState extends State<_DispatchDialog> {
         : int.tryParse(roleIdObj?.toString() ?? '') ?? -1;
     if (roleIdInt <= 0) return;
     try {
-      // 签收人(工长)范围：优先所选班组，其次责任车间（对齐 Web 端 getDeptScope(teamId)）
+      // 工长/副工长取施修班组；车间主任/生产副主任取责任车间
       final teamId = int.tryParse(_selectedTeam?['deptId']?.toString() ?? '');
-      final targetDeptId = teamId ?? _deptId;
-      _logger.i('[派工签收人] roleId=$roleIdInt 班组=$teamId 目标deptId=$targetDeptId');
-      final result =
-          await ProductApi().getUserListByRoleIdList(<int>[roleIdInt]);
+      final scope = row['scope']?.toString() ?? 'team';
+      final targetDeptId = scope == 'team' ? (teamId ?? _deptId) : _deptId;
+      row['targetDeptId'] = targetDeptId;
+      // 车间主任/生产副主任的部门可能是「总成车间/车间办公室」，按 deptId 精确过滤会漏，
+      // 因此 dept 范围不传 deptId，改为客户端按 deptId + 部门全名过滤
+      final queryDeptId = scope == 'team' ? targetDeptId : null;
+      _logger.i('[派工签收人] ${row['roleName']} roleId=$roleIdInt '
+          'scope=$scope 班组=$teamId 目标deptId=$targetDeptId 查询deptId=$queryDeptId');
+      final result = await ProductApi()
+          .getUserListByRoleIdList(<int>[roleIdInt], deptId: queryDeptId);
       // 返回 Map 的 key 可能是 "123"(String) 或 123(int)，两边都查
       final list = result['$roleIdInt'] ?? result[roleIdInt] ?? [];
       final all = <Map<String, dynamic>>[];
@@ -747,22 +822,36 @@ class _DispatchDialogState extends State<_DispatchDialog> {
           final uid = e['userId'] is num
               ? (e['userId'] as num).toInt()
               : int.tryParse(e['userId']?.toString() ?? '') ?? e['userId'];
+          final deptObj = e['dept'];
+          var deptFull = e['deptFullName']?.toString() ?? '';
+          if (deptFull.isEmpty) deptFull = e['deptName']?.toString() ?? '';
+          if (deptFull.isEmpty && deptObj is Map) {
+            deptFull = deptObj['deptName']?.toString() ??
+                deptObj['fullName']?.toString() ??
+                '';
+          }
           all.add({
             'userId': uid,
             'nickName': e['nickName']?.toString() ?? '',
             'deptId': int.tryParse(e['deptId']?.toString() ?? ''),
+            'deptFullName': deptFull,
           });
         }
       }
-      // 过滤优先级：所选班组 → 责任车间 → 全部（对齐 Web 端按班组取工长）
+      // 过滤优先级：目标部门 deptId → 部门全名包含责任车间名 → 后端返回全部
       List<Map<String, dynamic>> byDept(int? deptId) =>
           all.where((p) => p['deptId'] == deptId).toList();
       var people = <Map<String, dynamic>>[];
-      if (teamId != null) people = byDept(teamId);
-      if (people.isEmpty && _deptId != null) people = byDept(_deptId);
+      if (targetDeptId != null) people = byDept(targetDeptId);
+      if (people.isEmpty && _deptName.isNotEmpty) {
+        people = all
+            .where((p) =>
+                (p['deptFullName']?.toString() ?? '').contains(_deptName))
+            .toList();
+      }
       if (people.isEmpty) people = all;
       _logger.i('[派工签收人] 最终人数=${people.length} '
-          '名单=${people.map((p) => '${p['userId']}/${p['nickName']}').toList()}');
+          '名单=${people.map((p) => '${p['userId']}/${p['nickName']}/${p['deptFullName']}').toList()}');
       row['peopleList'] = people;
       row['peopleSelected'] = List<Map<String, dynamic>>.from(people);
       if (mounted) setState(() {});
@@ -785,8 +874,10 @@ class _DispatchDialogState extends State<_DispatchDialog> {
     await _loadWorkerCandidates();
     // 加载模板
     await _loadTeamTemplate();
-    // 重签签收人
+    // 重签签收人：只重载工长/副工长（施修班组范围）
     for (final r in _auditRows) {
+      if ((r['scope']?.toString() ?? 'team') != 'team') continue;
+      r['peopleSelected'] = <Map<String, dynamic>>[];
       if (r['roleId']?.toString().isNotEmpty == true) {
         await _loadAuditRowPeople(r);
       }
@@ -861,24 +952,46 @@ class _DispatchDialogState extends State<_DispatchDialog> {
 
   Future<void> _submit() async {
     if (_selectedTeam == null) {
-      showToast('班组不能为空');
+      showToast('施修作业班组不能为空');
       return;
     }
+    if (_selectedCandidates.isEmpty) {
+      showToast('施修人不能为空');
+      return;
+    }
+    if (_mutualPerson == null) {
+      showToast('互检不能为空');
+      return;
+    }
+    if (_specialPerson == null) {
+      showToast('专检不能为空');
+      return;
+    }
+    for (final row in _auditRows) {
+      final selected = row['peopleSelected'] as List? ?? [];
+      if (selected.isEmpty) {
+        showToast('${row['roleName'] ?? '签收人'}不能为空');
+        return;
+      }
+    }
 
-    // 组装 shuntingNoticeList
+    // 组装 shuntingNoticeList（工长/副工长/责任车间主任/生产副主任）
     final shuntingNoticeList = <Map<String, dynamic>>[];
+    final noticedUserIds = <String>{};
     for (final row in _auditRows) {
       final selected = row['peopleSelected'] as List? ?? [];
       for (final p in selected) {
         if (p is Map) {
+          final uid = '${p['userId']}';
+          if (!noticedUserIds.add(uid)) continue;
           shuntingNoticeList.add({
-            'auditDeptId': p['deptId'] ?? _deptId,
+            'auditDeptId': p['deptId'] ?? row['targetDeptId'] ?? _deptId,
             'auditUserId': p['userId'],
             'auditUserName': p['nickName'] ?? '',
             'shuntingCode': widget.row['code']?.toString() ?? '',
             'shuntingType': 20,
             'status': 0,
-            'content': '$_trainNum$_ends车间自修，需派工至个人',
+            'content': '$_trainNum$_ends车间派工，请领活',
           });
         }
       }
@@ -912,8 +1025,26 @@ class _DispatchDialogState extends State<_DispatchDialog> {
       final res = await ProductApi().updateUserId(body);
       SmartDialog.dismiss(status: SmartStatus.loading);
       if (!mounted) return;
-      Navigator.pop(context);
-      widget.onSaved();
+      // 校验返回：code 为空 / S_ 前缀 / 200 视为成功
+      String? resCode;
+      String? resMsg;
+      if (res is Map) {
+        resCode = res['code']?.toString();
+        resMsg = res['message']?.toString();
+      }
+      final ok = resCode == null ||
+          resCode.isEmpty ||
+          resCode.toLowerCase().startsWith('s_') ||
+          resCode == '200';
+      if (ok) {
+        Navigator.pop(context);
+        widget.onSaved();
+      } else {
+        final msg = (resMsg != null && resMsg.isNotEmpty)
+            ? resMsg
+            : resCode;
+        showToast('保存失败: $msg');
+      }
     } catch (e) {
       SmartDialog.dismiss(status: SmartStatus.loading);
       showToast('保存失败: $e');
@@ -1099,100 +1230,53 @@ class _DispatchDialogState extends State<_DispatchDialog> {
           ],
         ),
         const SizedBox(height: 8),
-        for (var i = 0; i < _auditRows.length; i++) ...[
+        for (var i = 0; i < _auditRows.length; i++)
           _auditRow(i),
-          const SizedBox(height: 6),
-        ],
       ],
     );
   }
 
   Widget _auditRow(int index) {
     final row = _auditRows[index];
-    final isLast = index == _auditRows.length - 1;
     final roleName = row['roleName']?.toString() ?? '';
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // 角色下拉
-        SizedBox(
-          width: 96,
-          child: InkWell(
-            onTap: () async {
-              final v = await _pickSingle(
-                title: '选择角色',
-                items: _allRoles,
-                labelKey: 'roleName',
-              );
-              if (v != null && mounted) {
-                setState(() {
-                  row['roleId'] = v['roleId'];
-                  row['roleName'] = v['roleName'];
-                  row['peopleSelected'] = <Map<String, dynamic>>[];
-                });
-                await _loadAuditRowPeople(row);
-              }
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.grey.shade300!),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      roleName.isEmpty ? '请选择' : roleName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: roleName.isEmpty ? Colors.grey : Colors.black,
-                      ),
-                    ),
-                  ),
-                  const Icon(Icons.arrow_drop_down,
-                      size: 18, color: Colors.grey),
-                ],
-              ),
+    final scope = row['scope']?.toString() ?? 'team';
+    final scopeLabel = scope == 'team'
+        ? (_selectedTeam?['deptName']?.toString() ?? '施修班组')
+        : (_deptName.isEmpty ? '责任车间' : _deptName);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 固定角色 + 作用域
+          SizedBox(
+            width: 108,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 10),
+                Text(
+                  roleName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  scopeLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                ),
+              ],
             ),
           ),
-        ),
-        const SizedBox(width: 8),
-        // 已选人员标签框
-        Expanded(child: _auditPeopleBox(row)),
-        if (isLast) ...[
-          const SizedBox(width: 2),
-          IconButton(
-            icon: const Icon(Icons.add_circle_outline, size: 20),
-            color: Colors.blue,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(),
-            onPressed: () {
-              setState(() {
-                _auditRows.add({
-                  'roleId': '',
-                  'roleName': '',
-                  'peopleList': <Map<String, dynamic>>[],
-                  'peopleSelected': <Map<String, dynamic>>[],
-                });
-              });
-            },
-          ),
+          const SizedBox(width: 8),
+          // 已选人员标签框
+          Expanded(child: _auditPeopleBox(row)),
         ],
-        if (_auditRows.length > 1) ...[
-          const SizedBox(width: 2),
-          IconButton(
-            iconSize: 18,
-            color: Colors.red,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(),
-            onPressed: () => setState(() => _auditRows.removeAt(index)),
-            icon: const Icon(Icons.remove_circle_outline),
-          ),
-        ],
-      ],
+      ),
     );
   }
 

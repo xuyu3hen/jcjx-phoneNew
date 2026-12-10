@@ -1436,11 +1436,41 @@ class ProductApi extends AppApi {
         '/tasks/locomotiveMaintenanceLogDO/getNeedToWorkJt28',
         queryParameters: queryParametrs,
       );
-      logger.i((r.data['data'])['data']);
-      return (r.data['data'])['data'];
+      final list = _extractListPayload(r.data);
+      logger.i('[机统28待作业] 返回 ${list is List ? list.length : 0} 条');
+      return list ?? (r.data['data'] is Map ? (r.data['data'])['data'] : null);
     } catch (e) {
       _handleException(e);
     }
+  }
+
+  // 机统28领活（入参为主键数组，逐条返回 Jt28ClaimResultVO）
+  Future<BizResult> claimJt28(List<String> codes) {
+    return _postBizAction(
+      '/tasks/locomotiveMaintenanceLogDO/claimJt28',
+      codes,
+      tag: '机统28领活',
+    );
+  }
+
+  // 机统28取消领活（入参为主键数组，逐条返回 Jt28ClaimResultVO）
+  Future<BizResult> cancelClaimJt28(List<String> codes) {
+    return _postBizAction(
+      '/tasks/locomotiveMaintenanceLogDO/cancelClaimJt28',
+      codes,
+      tag: '机统28取消领活',
+    );
+  }
+
+  // 机统28开工：沿用 saveOrUpdate，completeStatus=6
+  Future<BizResult> startJt28Work(String code) {
+    return _postBizAction(
+      '/tasks/locomotiveMaintenanceLogDO/saveOrUpdate',
+      [
+        {'code': code, 'completeStatus': 6, 'status': 0}
+      ],
+      tag: '机统28开工',
+    );
   }
 
   // 机统28待作业 tasks/locomotiveMaitenanceLogDO/getNeedToDispatchInspectionJt28

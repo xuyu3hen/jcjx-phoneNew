@@ -50,12 +50,12 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
       TextEditingController();
 
   bool _isLoading = true;
+  bool _basicInfoExpanded = true; // 基本信息区域是否展开
 
   bool _isChecked = false;
 
   // 加工方法列表
   // List<Map<String, dynamic>> _processMethodList = [];
-  Map<String, dynamic> dynamicMethodSelected = {};
   Map<String, dynamic> faultPartListInfo = {};
   // bool _faultPartConfirmed = false;
 
@@ -110,9 +110,67 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
   @override
   void initState() {
     super.initState();
+    // 快奖申报、工时系数：有值则回显，无值保持空
+    _isChecked = _parseAward(widget.trainInfo['awardApplication']);
+    _processingMethodController.text =
+        widget.trainInfo['workHourFactor']?.toString() ?? '';
+    // 回显之前互检已确认的故障零部件
+    _initConfirmedFaultPart();
     _loadJt28Data();
     // getProcessMethod();
     // getFaultPart();
+  }
+
+  /// 回显之前互检已确认的故障零部件（按 faultyComponent 编码匹配）
+  void _initConfirmedFaultPart() {
+    final raw = (widget.trainInfo['faultyComponent'] ??
+            widget.trainInfo['configCode'] ??
+            '')
+        .toString();
+    final code = raw.split(',').first.trim();
+    if (code.isEmpty) return;
+    final match = Global.faultPartList.firstWhere(
+      (p) => (p['configCode'] ?? p['code'] ?? p['id'] ?? '').toString() == code,
+      orElse: () => <String, dynamic>{},
+    );
+    if (match.isNotEmpty && _confirmedFaultParts.isEmpty) {
+      _confirmedFaultParts.add(match);
+    }
+  }
+
+  /// 基本信息故障零部件：把 faultyComponent 编码还原为全部名称
+  String _faultPartNames() {
+    final raw = (widget.trainInfo['faultyComponent'] ?? '').toString();
+    final codes = raw
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (codes.isEmpty) {
+      return widget.trainInfo['jcNodeName']?.toString() ?? '';
+    }
+    // 统一按零部件树的完整路径（nodeName）展示，格式与选择弹层一致
+    final names = codes.map((code) {
+      final match = Global.faultPartList.firstWhere(
+        (p) =>
+            (p['configCode'] ?? p['code'] ?? p['id'] ?? '').toString() == code,
+        orElse: () => <String, dynamic>{},
+      );
+      final name = (match['nodeName'] ?? match['name'] ?? '').toString();
+      if (name.isNotEmpty) return name;
+      // 匹配不到时：单个回退完整节点名，多个回退编码
+      final jcName = widget.trainInfo['jcNodeName']?.toString() ?? '';
+      return jcName.isNotEmpty && codes.length == 1 ? jcName : code;
+    }).toList();
+    return names.join('、');
+  }
+
+  /// 兼容 bool / int / String 的快奖申报值
+  bool _parseAward(dynamic value) {
+    if (value == null) return false;
+    if (value is bool) return value;
+    final s = value.toString().trim().toLowerCase();
+    return s == '1' || s == 'true' || s == '是' || s == 'yes';
   }
 
   // 加工方法
@@ -206,13 +264,47 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
       appBar: AppBar(
         title: const Text('专检作业-处置'),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _sectionTitle('基本信息'),
-            Container(
+      body: Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+            // 基本信息（点击标题可收起/展开）
+            InkWell(
+              onTap: () => setState(
+                  () => _basicInfoExpanded = !_basicInfoExpanded),
+              child: Padding(
+                padding: const EdgeInsets.only(top: 16, bottom: 8),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 3,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color: Colors.blue.shade600,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Text('基本信息',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.bold)),
+                    const Spacer(),
+                    Icon(
+                      _basicInfoExpanded
+                          ? Icons.expand_less
+                          : Icons.expand_more,
+                      color: Colors.grey.shade600,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_basicInfoExpanded)
+              Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -248,7 +340,7 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  // 2. 故障现象 + 建议施修方案
+                  // 2. 故障现象 + 施修方案
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -262,7 +354,7 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: _buildLabeledTextBlock(
-                          label: '建议施修方案',
+                          label: '施修方案',
                           text: _repairPlan,
                           height: 60,
                         ),
@@ -288,59 +380,50 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
                           text: widget.trainInfo['repairName'] ?? '',
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _buildLabeledText(
-                          label: '申请时间',
-                          text: widget.trainInfo['repairCompletionDate'] ?? '',
-                        ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 12),
+                  // 申请时间单独一行展示
+                  _buildLabeledText(
+                    label: '申请时间',
+                    text: widget.trainInfo['repairCompletionDate'] ?? '',
+                  ),
+                  const SizedBox(height: 12),
+                  _buildLabeledTextBlock(
+                    label: '施修情况',
+                    text: widget.trainInfo['repairStatus'] ?? '',
+                  ),
+                  const SizedBox(height: 12),
+                  _buildLabeledTextBlock(
+                    label: '故障零部件',
+                    text: _faultPartNames(),
+                  ),
+                  const SizedBox(height: 12),
+                  // 快奖申报 / 工时系数（展示数据，有值才展示）
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: _buildLabeledTextBlock(
-                          label: '施修情况',
-                          text: widget.trainInfo['repairStatus'] ?? '',
-                          height: 60,
+                        child: _buildLabeledText(
+                          label: '快奖申报',
+                          text:
+                              _parseAward(widget.trainInfo['awardApplication'])
+                                  ? '是'
+                                  : '',
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: _buildLabeledTextBlock(
-                          label: '故障零部件',
-                          text: widget.trainInfo['jcNodeName'] ?? '',
-                          height: 60,
+                        child: _buildLabeledText(
+                          label: '工时系数',
+                          text: widget.trainInfo['workHourFactor']?.toString() ??
+                              '',
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  // 修复视频及图片
-                  SizedBox(
-                    width: double.infinity,
-                    height: 44,
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        // 使用新的可复用组件展示图片
-                        PhotoPreviewDialog.show(
-                            context,
-                            widget.trainInfo['repairEndPicture'],
-                            ProductApi().getFaultVideoAndImage);
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.green.shade600,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                      ),
-                      icon: const Icon(Icons.photo_library, size: 18),
-                      label: const Text('修复视频及图片'),
-                    ),
-                  ),
+                  // 分阶段展示视频及图片（提报 / 施修 / 互检 / 专检，有才展示）
+                  ..._buildMediaButtons(context),
                 ],
               ),
             ),
@@ -428,48 +511,84 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
                 ),
               ],
             ),
-            //快奖申报勾选框
-            Row(
-              children: [
-                Checkbox(
-                  value: _isChecked,
-                  onChanged: (bool? value) {
-                    setState(() {
-                      _isChecked = value!;
-                    });
-                  },
-                ),
-                const Text('快奖申报'),
-              ],
-            ),
-
-            // 工时系数填写数字
-
-            Row(
-              children: [
-                const Text('工时系数'),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: TextField(
-                    controller: _processingMethodController,
-                    keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true),
-                    inputFormatters: [
-                      TextInputFormatter.withFunction((oldValue, newValue) {
-                        // 只允许数字和一个小数点
-                        if (newValue.text.isEmpty ||
-                            RegExp(r'^\d*\.?\d*$').hasMatch(newValue.text)) {
-                          return newValue;
-                        }
-                        return oldValue;
-                      }),
+            // 提报内容：快奖申报 / 工时系数
+            _sectionTitle('提报内容'),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 32,
+                        height: 32,
+                        child: Checkbox(
+                          value: _isChecked,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          onChanged: (bool? value) {
+                            setState(() {
+                              _isChecked = value ?? false;
+                            });
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Text('快奖申报', style: TextStyle(fontSize: 14)),
                     ],
-                    decoration: const InputDecoration(
-                      hintText: '请填写工时系数填写数字',
-                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const SizedBox(
+                        width: 64,
+                        child: Text('工时系数', style: TextStyle(fontSize: 14)),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _processingMethodController,
+                          keyboardType:
+                              const TextInputType.numberWithOptions(
+                                  decimal: true),
+                          inputFormatters: [
+                            TextInputFormatter.withFunction(
+                                (oldValue, newValue) {
+                              // 只允许数字和一个小数点
+                              if (newValue.text.isEmpty ||
+                                  RegExp(r'^\d*\.?\d*$')
+                                      .hasMatch(newValue.text)) {
+                                return newValue;
+                              }
+                              return oldValue;
+                            }),
+                          ],
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            hintText: '请输入工时系数',
+                            filled: true,
+                            fillColor: Color(0xFFF7F8FA),
+                            contentPadding: EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 11),
+                            border: OutlineInputBorder(
+                              borderRadius:
+                                  BorderRadius.all(Radius.circular(6)),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
             // 6. 专检作业视频及图片
             _sectionTitle('专检作业视频及图片'),
@@ -513,10 +632,19 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
                     },
                   ),
             ),
-            const SizedBox(height: 24),
-
-            // 7. 申请专互检 按钮
-            SizedBox(
+                  const SizedBox(height: 24),
+                ],
+              ),
+            ),
+          ),
+          // 7. 专检确认按钮（固定在页面底部）
+          SafeArea(
+            top: false,
+            child: Container(
+              width: double.infinity,
+              color: Colors.white,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: SizedBox(
               width: double.infinity,
               height: 48,
               child: ElevatedButton(
@@ -548,67 +676,77 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
                     },
                   );
                   if (c != true) return;
+                  // 提报前校验，避免提交空值
+                  if (_confirmedFaultParts.isEmpty) {
+                    showToast('请选择故障零部件');
+                    return;
+                  }
+                  final faultPartCodes = _confirmedFaultParts
+                      .map((e) =>
+                          (e['configCode'] ?? e['code'] ?? '').toString())
+                      .where((e) => e.isNotEmpty)
+                      .toList();
+                  if (faultPartCodes.isEmpty) {
+                    showToast('故障零部件编码缺失，请重新选择');
+                    return;
+                  }
+                  final workHourFactor =
+                      _processingMethodController.text.trim();
+                  if (workHourFactor.isEmpty) {
+                    showToast('请输入工时系数');
+                    return;
+                  }
                   var submit;
                   List<Map<String, dynamic>> l = [];
                   try {
                     SmartDialog.showLoading();
                     Map<String, dynamic> queryParameters = {
                       'code': widget.code,
-                      'awardApplication': dynamicMethodSelected['dictName'],
+                      // 快奖申报：勾选=1，未勾选=0
+                      'awardApplication': _isChecked ? 1 : 0,
                       //工时系数
-                      'workHourFactor': _processingMethodController.text,
+                      'workHourFactor': workHourFactor,
                       'completeStatus': 4,
                       'status': widget.trainInfo['status'],
-                      // 故障零部件（单选，提交 configCode）
-                      'faultyComponent': _confirmedFaultParts.isNotEmpty
-                          ? (_confirmedFaultParts.first['configCode'] ??
-                                  _confirmedFaultParts.first['code'] ??
-                                  '')
-                              .toString()
-                          : '',
+                      // 故障零部件（多选，提交 configCode，逗号分隔）
+                      'faultyComponent': faultPartCodes.join(','),
                     };
-                    logger.i(queryParameters);
+                    logger.i(
+                        '[专检确认] 上传接口: POST /tasks/locomotiveMaintenanceLogDO/saveOrUpdate');
+                    logger.i('[专检确认] 上传参数: $queryParameters');
                     if (faultPics.isNotEmpty) {
-                      await JtApi().uploadMixJt(imagedata: faultPics).then(
-                            (value) async => {
-                              if (value['data'] != null && value['data'] != '')
-                                {
-                                  queryParameters['specialInspectionPicture'] =
-                                      value['data'],
-                                  l.insert(0, queryParameters),
-                                  submit = await JtApi()
-                                      .uploadJt28(queryParametrs: l),
-                                  if (submit['data'] != null)
-                                    {
-                                      showToast("${submit['data']}"),
-                                      // SmartDialog.dismiss(status: SmartStatus.loading)
-                                    }
-                                }
-                              else
-                                {
-                                  showToast('图片上传失败，请检查网络连接'),
-                                  // SmartDialog.dismiss(status: SmartStatus.loading)
-                                }
-                            },
-                          );
-                    } else {
-                      logger.i('$queryParameters');
-                      l.insert(0, queryParameters);
-                      submit = await JtApi().uploadJt28(queryParametrs: l);
-                      if (submit['code'] == 'S_T_S003') {
-                        showToast("${submit['message']}");
-                        // SmartDialog.dismiss(status: SmartStatus.loading);
-                      } else {
-                        showToast('机统28提报失败，请检查网络连接');
-                        // SmartDialog.dismiss(status: SmartStatus.loading);
+                      logger.i(
+                          '[专检确认] 图片上传接口: POST /fileserver/jt28File/uploadFile 文件数=${faultPics.length}');
+                      final upload =
+                          await JtApi().uploadMixJt(imagedata: faultPics);
+                      final pictureGroupId =
+                          upload is Map ? upload['data'] : null;
+                      if (pictureGroupId == null ||
+                          pictureGroupId.toString().isEmpty) {
+                        showToast('图片上传失败，请检查网络连接');
+                        return;
                       }
+                      queryParameters['specialInspectionPicture'] =
+                          pictureGroupId;
+                      logger.i('[专检确认] 图片上传返回: $pictureGroupId');
+                    }
+                    l.insert(0, queryParameters);
+                    logger.i('[专检确认] 最终提交body: $l');
+                    submit = await JtApi().uploadJt28(queryParametrs: l);
+                    if (submit is Map && submit['code'] == 'S_T_S003') {
+                      final msg = submit['message'] ?? submit['data'];
+                      if (msg != null && msg.toString().isNotEmpty) {
+                        showToast('$msg');
+                      }
+                    } else {
+                      showToast('机统28提报失败，请检查网络连接');
                     }
                   } on DioException catch (e) {
                     showToast('故障提报失败');
                     logger.i(e.toString());
                   } finally {
                     SmartDialog.dismiss(status: SmartStatus.loading);
-                    if (submit['code'] == 'S_T_S003') {
+                    if (submit is Map && submit['code'] == 'S_T_S003') {
                       SmartDialog.show(
                           clickMaskDismiss: false,
                           builder: (con) {
@@ -654,10 +792,51 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
                         fontSize: 16, fontWeight: FontWeight.bold)),
               ),
             ),
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  /// 分阶段展示视频及图片（提报 / 施修 / 互检 / 专检），有附件才展示
+  List<Widget> _buildMediaButtons(BuildContext context) {
+    final stages = <MapEntry<String, String>>[
+      MapEntry(
+          '提报视频及图片', widget.trainInfo['repairPicture']?.toString() ?? ''),
+      MapEntry('施修视频及图片',
+          widget.trainInfo['repairEndPicture']?.toString() ?? ''),
+      MapEntry('互检视频及图片',
+          widget.trainInfo['mutualInspectionPicture']?.toString() ?? ''),
+      MapEntry('专检视频及图片',
+          widget.trainInfo['specialInspectionPicture']?.toString() ?? ''),
+    ];
+    final widgets = <Widget>[];
+    for (final stage in stages) {
+      if (stage.value.trim().isEmpty) continue;
+      widgets.add(const SizedBox(height: 8));
+      widgets.add(
+        SizedBox(
+          width: double.infinity,
+          height: 44,
+          child: ElevatedButton.icon(
+            onPressed: () {
+              PhotoPreviewDialog.show(
+                  context, stage.value, ProductApi().getFaultVideoAndImage);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.green.shade600,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8)),
+            ),
+            icon: const Icon(Icons.photo_library, size: 18),
+            label: Text(stage.key),
+          ),
+        ),
+      );
+    }
+    return widgets;
   }
 
   Widget _buildLabeledText({
@@ -677,9 +856,15 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
             color: Colors.grey.shade50,
             borderRadius: BorderRadius.circular(6),
           ),
-          child: Text(
-            text.isEmpty ? '-' : text,
-            style: const TextStyle(fontSize: 14, height: 1.4),
+          // 单行展示，空间不足时自动等比缩小，避免换行
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              text.isEmpty ? '-' : text,
+              maxLines: 1,
+              style: const TextStyle(fontSize: 14, height: 1.4),
+            ),
           ),
         ),
       ],
@@ -690,7 +875,7 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
   Widget _buildLabeledTextBlock({
     required String label,
     required String text,
-    required double height,
+    double? height,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -706,10 +891,12 @@ class _SpecialDisposalPageState extends State<SpecialDisposalPage> {
             color: Colors.grey.shade50,
             borderRadius: BorderRadius.circular(6),
           ),
-          child: SingleChildScrollView(
-            child: Text(text.isEmpty ? '-' : text,
-                style: const TextStyle(fontSize: 14, height: 1.4)),
-          ),
+          child: height != null
+              ? SingleChildScrollView(
+                  child: Text(text.isEmpty ? '-' : text,
+                      style: const TextStyle(fontSize: 14, height: 1.4)))
+              : Text(text.isEmpty ? '-' : text,
+                  style: const TextStyle(fontSize: 14, height: 1.4)),
         ),
       ],
     );
@@ -785,6 +972,7 @@ class _FaultPartPickerSheetState extends State<_FaultPartPickerSheet> {
   void initState() {
     super.initState();
     _controller = TextEditingController();
+    // 默认选中之前互检已确认的零部件
     _selected =
         widget.initialSelected.isNotEmpty ? widget.initialSelected.first : null;
   }

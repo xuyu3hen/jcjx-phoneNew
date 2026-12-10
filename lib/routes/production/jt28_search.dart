@@ -1,18 +1,136 @@
 import '../../index.dart';
 
+/// 状态展示优先取 dispatchStatus（机统28派工状态 10-95）
+int? _dispatchStatusValue(Map<String, dynamic> item) =>
+    jt28ResolveStatus(item);
+
+/// 解析机统28行的状态：优先 dispatchStatus(10-95)，
+/// 历史数据没有该字段时回退到旧 completeStatus / status(0-6)，避免显示“未知状态”。
+int? jt28ResolveStatus(Map<String, dynamic> item) {
+  final ds = item['dispatchStatus'];
+  final dispatch = ds is num ? ds.toInt() : int.tryParse(ds?.toString() ?? '');
+  if (dispatch != null) return dispatch;
+  final cs = item['completeStatus'];
+  if (cs != null) {
+    final complete = cs is num ? cs.toInt() : int.tryParse(cs.toString());
+    if (complete != null) return complete;
+  }
+  final st = item['status'];
+  return st is num ? st.toInt() : int.tryParse(st?.toString() ?? '');
+}
+
+/// 机统28派工状态（10-95）文案
+const Map<int, String> kJt28DispatchStatusText = {
+  10: '待技术科修程',
+  20: '待安指派工',
+  30: '待技术员修程',
+  40: '待车间派工',
+  50: '待领活',
+  60: '待开工',
+  65: '已开工',
+  70: '待互检',
+  80: '待专检',
+  90: '已完成',
+  95: '已放行',
+};
+
+/// 机统28派工状态（10-95）颜色
+const Map<int, Color> kJt28DispatchStatusColor = {
+  10: Color(0xFFD97706),
+  20: Color(0xFFB45309),
+  30: Color(0xFFEA580C),
+  40: Color(0xFF0D9488),
+  50: Color(0xFF14B8A6),
+  60: Color(0xFFC2410C),
+  65: Color(0xFF2563EB),
+  70: Color(0xFF7C3AED),
+  80: Color(0xFFDB2777),
+  90: Color(0xFF16A34A),
+  95: Color(0xFF059669),
+};
+
+/// 旧 completeStatus(0-6) 文案，仅用于没有 dispatchStatus 的历史数据兜底
+const Map<int, String> kJt28LegacyStatusText = {
+  0: '待施修',
+  1: '待派工',
+  2: '待互检',
+  3: '待专检',
+  4: '已完成',
+  5: '已放行',
+  6: '已开工',
+};
+
+const Map<int, Color> kJt28LegacyStatusColor = {
+  0: Colors.orangeAccent,
+  1: Colors.blueAccent,
+  2: Colors.purpleAccent,
+  3: Colors.indigoAccent,
+  4: Colors.green,
+  5: Colors.teal,
+  6: Colors.lightBlue,
+};
+
+/// 机统28派工状态徽标（供机统28列表、检修进度状态块共用）
+class Jt28DispatchStatusBadge extends StatelessWidget {
+  final int? statusCode;
+  final EdgeInsets padding;
+
+  const Jt28DispatchStatusBadge({
+    Key? key,
+    required this.statusCode,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final statusText = kJt28DispatchStatusText[statusCode] ??
+        kJt28LegacyStatusText[statusCode] ??
+        '未知状态';
+    final bgColor = kJt28DispatchStatusColor[statusCode] ??
+        kJt28LegacyStatusColor[statusCode] ??
+        Colors.grey;
+
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: bgColor.withOpacity(0.3),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Text(
+        statusText,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+}
+
 class JtSearch extends StatefulWidget {
   final String trainNum;
   final String trainNumCode;
   final String typeName;
   final String typeCode;
   final String trainEntryCode;
+  /// 从消息中心跳转时指定的机统28编号，用于高亮定位
+  final String initialCode;
   const JtSearch(
       {Key? key,
       required this.trainNum,
       required this.trainNumCode,
       required this.typeName,
       required this.typeCode,
-      required this.trainEntryCode})
+      required this.trainEntryCode,
+      this.initialCode = ''})
       : super(key: key);
   @override
   State<JtSearch> createState() => _JtShowPageState();
@@ -558,66 +676,7 @@ class _JtShowPageState extends State<JtSearch> {
 
   /// 构建美化状态卡片
   Widget _buildStatusBadge(int? statusCode) {
-    String statusText = '';
-    Color bgColor = Colors.grey;
-    Color textColor = Colors.white;
-
-    if (statusCode != null && status[statusCode] != null) {
-      statusText = status[statusCode]!;
-
-      // 根据状态设置不同颜色（按 completeStatus 文案映射）
-      switch (statusCode) {
-        case 0: // 待施修
-          bgColor = Colors.orangeAccent;
-          break;
-        case 1: // 待派工
-          bgColor = Colors.yellowAccent.shade700;
-          break;
-        case 2: // 待互检
-          bgColor = Colors.blueAccent;
-          break;
-        case 3: // 待专检
-          bgColor = Colors.purpleAccent;
-          break;
-        case 4: // 已完成
-          bgColor = Colors.green;
-          break;
-        case 5: // 已放行
-          bgColor = Colors.teal;
-          break;
-        case 6: // 已开工
-          bgColor = Colors.lightBlueAccent;
-          break;
-        default:
-          bgColor = Colors.grey;
-      }
-    } else {
-      statusText = '未知状态';
-      bgColor = Colors.grey;
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: bgColor.withOpacity(0.3),
-            blurRadius: 4,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Text(
-        statusText,
-        style: TextStyle(
-          color: textColor,
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-        ),
-      ),
-    );
+    return Jt28DispatchStatusBadge(statusCode: statusCode);
   }
 
   Widget _buildBody() {
@@ -709,6 +768,7 @@ class _JtShowPageState extends State<JtSearch> {
                           item: item,
                           statusMap: status,
                           buildStatusBadge: _buildStatusBadge,
+                          highlightCode: widget.initialCode,
                           onViewMedia: item['repairPicture'] != null &&
                                   item['repairPicture'].toString().isNotEmpty
                               ? () {
@@ -813,6 +873,17 @@ class Jt28StartWorkListItem extends StatelessWidget {
   final String startWorkButtonText;
   final int? allowedStatusCode;
   final List<int>? allowedStatusCodes;
+  /// 领活入口（为空时不展示）
+  final VoidCallback? onClaim;
+  /// 取消领活入口（为空时不展示）
+  final VoidCallback? onCancelClaim;
+  final String claimButtonText;
+  /// 开工按钮不可用时的文案（如“已被张三领取”），非空且无 onStartWork 时展示置灰按钮
+  final String? disabledActionText;
+  /// 直接指定是否显示操作按钮（优先级高于状态判断）
+  final bool? showAction;
+  /// 需要高亮定位的机统28编号（消息中心跳转）
+  final String highlightCode;
 
   const Jt28StartWorkListItem({
     Key? key,
@@ -824,6 +895,12 @@ class Jt28StartWorkListItem extends StatelessWidget {
     this.startWorkButtonText = '开工',
     this.allowedStatusCode = 0,
     this.allowedStatusCodes,
+    this.onClaim,
+    this.onCancelClaim,
+    this.claimButtonText = '领活',
+    this.disabledActionText,
+    this.showAction,
+    this.highlightCode = '',
   }) : super(key: key);
 
   int? _getStatusCode() {
@@ -841,6 +918,7 @@ class Jt28StartWorkListItem extends StatelessWidget {
   }
 
   bool _canStartWork() {
+    if (showAction != null) return showAction!;
     final statusCode = _getStatusCode();
     if (allowedStatusCodes != null) {
       return statusCode != null && allowedStatusCodes!.contains(statusCode);
@@ -850,12 +928,8 @@ class Jt28StartWorkListItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 展示状态：优先派工状态(10-95)，其次完成状态/旧状态
-    int? displayCode;
-    final ds = item['dispatchStatus'];
-    if (ds is num) displayCode = ds.toInt();
-    if (displayCode == null && ds is String) displayCode = int.tryParse(ds);
-    displayCode ??= _getStatusCode();
+    // 展示状态：优先 dispatchStatus(10-95)，历史数据回退 completeStatus/status
+    final displayCode = jt28ResolveStatus(item);
 
     final trainType = _getSafeText('trainType');
     final trainNum = _getSafeText('trainNum');
@@ -872,12 +946,26 @@ class Jt28StartWorkListItem extends StatelessWidget {
     final candidateNames = _getSafeText('candidateUserNameList');
     final mutualName = _getSafeText('mutualName');
     final specialName = _getSafeText('specialName');
+    // 派工后的施修人 / 协助人
+    final repairNames = _getSafeText('repairName',
+        defaultValue: _getSafeText('repairUserName'));
+    final assistantNames = _getSafeText('assistantName',
+        defaultValue: _getSafeText('assistName'));
+    final reportTime = _getSafeText('reportDate',
+        defaultValue: _getSafeText('reportShowDate',
+            defaultValue: _getSafeText('createdTime')));
+    // 消息中心指定记录：橙色边框高亮
+    final isHighlighted = highlightCode.isNotEmpty &&
+        item['code']?.toString() == highlightCode;
 
     return Container(
       decoration: BoxDecoration(
-        border: Border.all(color: Colors.blue.shade300),
+        border: Border.all(
+          color: isHighlighted ? Colors.orange : Colors.blue.shade300,
+          width: isHighlighted ? 2 : 1,
+        ),
         borderRadius: BorderRadius.circular(8.0),
-        color: Colors.white,
+        color: isHighlighted ? Colors.orange.shade50 : Colors.white,
       ),
       margin: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
       padding: const EdgeInsets.all(12.0),
@@ -909,6 +997,11 @@ class Jt28StartWorkListItem extends StatelessWidget {
             _buildInfoItem('施修方案', maintenanceNotice),
             const SizedBox(height: 6),
           ],
+          // 提报时间单独一行
+          if (reportTime.isNotEmpty) ...[
+            _buildInfoItem('提报时间', reportTime),
+            const SizedBox(height: 6),
+          ],
           // 标签信息
           Wrap(
             spacing: 8,
@@ -924,6 +1017,8 @@ class Jt28StartWorkListItem extends StatelessWidget {
               if (candidateNames.isNotEmpty) _tag('施修人参考', candidateNames),
               if (mutualName.isNotEmpty) _tag('互检', mutualName),
               if (specialName.isNotEmpty) _tag('专检', specialName),
+              if (repairNames.isNotEmpty) _tag('施修人', repairNames),
+              if (assistantNames.isNotEmpty) _tag('协助人', assistantNames),
             ],
           ),
           if (onViewMedia != null) ...[
@@ -942,23 +1037,63 @@ class Jt28StartWorkListItem extends StatelessWidget {
               ),
             ),
           ],
-          if (onStartWork != null) ...[
+          if (onClaim != null) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              height: 40,
+              child: ElevatedButton.icon(
+                onPressed: onClaim,
+                icon: const Icon(Icons.pan_tool_alt, size: 18),
+                label: Text(
+                  claimButtonText,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.blue.shade600,
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ),
+          ],
+          if (onStartWork != null || (disabledActionText ?? '').isNotEmpty) ...[
             const SizedBox(height: 8),
             SizedBox(
               width: double.infinity,
               height: 40,
               child: ElevatedButton(
-                onPressed: _canStartWork() ? onStartWork : null,
+                onPressed: onStartWork != null && _canStartWork()
+                    ? onStartWork
+                    : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.red,
                   foregroundColor: Colors.white,
                 ),
                 child: Text(
-                  startWorkButtonText,
+                  onStartWork != null ? startWorkButtonText : disabledActionText!,
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.bold,
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ],
+          if (onCancelClaim != null) ...[
+            const SizedBox(height: 6),
+            SizedBox(
+              width: double.infinity,
+              height: 36,
+              child: OutlinedButton(
+                onPressed: onCancelClaim,
+                child: const Text(
+                  '取消领活',
+                  style: TextStyle(fontSize: 14),
                 ),
               ),
             ),
@@ -1740,6 +1875,8 @@ class Jt28ListItem extends StatelessWidget {
   final Widget Function(int?) buildStatusBadge;
   final VoidCallback? onViewMedia;
   final VoidCallback? onAssign; // 新增：派工按钮回调
+  /// 需要高亮定位的机统28编号（消息中心跳转）
+  final String highlightCode;
 
   const Jt28ListItem({
     Key? key,
@@ -1748,6 +1885,7 @@ class Jt28ListItem extends StatelessWidget {
     required this.buildStatusBadge,
     this.onViewMedia,
     this.onAssign,
+    this.highlightCode = '',
   }) : super(key: key);
 
   String _getSafeText(String key, {String defaultValue = ''}) {
@@ -1760,12 +1898,18 @@ class Jt28ListItem extends StatelessWidget {
   Widget build(BuildContext context) {
     // completeStatus != 0（工长派工）才需要右侧派工按钮
     final needAssignBtn = onAssign != null && item['completeStatus'] != 0;
+    // 消息中心指定记录：橙色边框高亮
+    final isHighlighted = highlightCode.isNotEmpty &&
+        item['code']?.toString() == highlightCode;
 
     return Container(
       decoration: BoxDecoration(
-        border: Border.all(color: Colors.blue.shade300),
+        border: Border.all(
+          color: isHighlighted ? Colors.orange : Colors.blue.shade300,
+          width: isHighlighted ? 2 : 1,
+        ),
         borderRadius: BorderRadius.circular(8.0),
-        color: Colors.white,
+        color: isHighlighted ? Colors.orange.shade50 : Colors.white,
       ),
       margin: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
       child: IntrinsicHeight(
@@ -1849,7 +1993,7 @@ class Jt28ListItem extends StatelessWidget {
                       Expanded(
                         child: Align(
                           alignment: Alignment.centerRight,
-                          child: buildStatusBadge(item['completeStatus'] as int?),
+                          child: buildStatusBadge(_dispatchStatusValue(item)),
                         ),
                       ),
                     ],
@@ -1947,13 +2091,7 @@ class Jt28AssignListItem extends StatelessWidget {
     this.assignButtonText = '派工',
   }) : super(key: key);
 
-  int? _getStatusCode() {
-    final cs = item['completeStatus'];
-    if (cs is int) return cs;
-    final st = item['status'];
-    if (st is int) return st;
-    return null;
-  }
+  int? _getStatusCode() => jt28ResolveStatus(item);
 
   String _getSafeText(String key, {String defaultValue = ''}) {
     final value = item[key];

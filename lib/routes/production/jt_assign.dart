@@ -9,13 +9,16 @@ class JtWorkAssign extends StatefulWidget {
   final String typeName;
   final String typeCode;
   final String trainEntryCode;
+  /// 从消息中心跳转时指定需高亮定位的机统28编号
+  final String initialCode;
   const JtWorkAssign(
       {Key? key,
       required this.trainNum,
       required this.trainNumCode,
       required this.typeName,
       required this.typeCode,
-      required this.trainEntryCode})
+      required this.trainEntryCode,
+      this.initialCode = ''})
       : super(key: key);
   @override
   State<JtWorkAssign> createState() => _JtShowPageState();
@@ -68,14 +71,33 @@ class _JtShowPageState extends State<JtWorkAssign> {
   //
   late Map<String, dynamic> faultInfo;
 
-  late Map<int, String> status = {
-    0: '待施修',
-    1: '待派工',
-    2: '待互检',
-    3: '待专检',
-    4: '已完成',
-    5: '已放行',
-    6: '已开工',
+  // 细化状态 dispatchStatus（10-95，新口径）
+  static const Map<int, String> _dispatchStatusMap = {
+    10: '待技术科修程',
+    20: '待安指派工',
+    30: '待技术员修程',
+    40: '待车间派工',
+    50: '待领活',
+    60: '待开工',
+    65: '已开工',
+    70: '待互检',
+    80: '待专检',
+    90: '已完成',
+    95: '已放行',
+  };
+
+  static const Map<int, Color> _dispatchStatusColor = {
+    10: Color(0xFFD97706),
+    20: Color(0xFFB45309),
+    30: Color(0xFFEA580C),
+    40: Color(0xFF0D9488),
+    50: Color(0xFF14B8A6),
+    60: Color(0xFFC2410C),
+    65: Color(0xFF2563EB),
+    70: Color(0xFF7C3AED),
+    80: Color(0xFFDB2777),
+    90: Color(0xFF16A34A),
+    95: Color(0xFF059669),
   };
 
   // 添加分页相关变量
@@ -245,6 +267,39 @@ class _JtShowPageState extends State<JtWorkAssign> {
     }
   }
 
+  /// 解析施修人参考（userId + 姓名），用于开工点名默认勾选
+  List<Map<String, dynamic>> _parseCandidates(Map<String, dynamic> item) {
+    final ids = (item['candidateUserIdList']?.toString() ?? '')
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final names = (item['candidateUserNameList']?.toString() ?? '')
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final len = ids.length > names.length ? ids.length : names.length;
+    return [
+      for (var i = 0; i < len; i++)
+        {
+          'userId': i < ids.length ? ids[i] : '',
+          'nickName': i < names.length ? names[i] : '',
+        }
+    ];
+  }
+
+  /// 是否允许派工：待车间派工(40) / 待领活(50) / 待开工(60)
+  /// 没有 dispatchStatus 的历史数据回退 completeStatus != 0
+  bool _canAssign(Map<String, dynamic> item) {
+    final ds = item['dispatchStatus'];
+    final code = ds is num ? ds.toInt() : int.tryParse(ds?.toString() ?? '');
+    if (code != null) {
+      return code == 40 || code == 50 || code == 60;
+    }
+    return item['completeStatus'] != 0;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -259,37 +314,11 @@ class _JtShowPageState extends State<JtWorkAssign> {
   Widget _buildStatusBadge(int? statusCode) {
     String statusText = '';
     Color bgColor = Colors.grey;
-    Color textColor = Colors.white;
+    const textColor = Colors.white;
 
-    if (statusCode != null && status[statusCode] != null) {
-      statusText = status[statusCode]!;
-
-      // 根据状态设置不同颜色
-      switch (statusCode) {
-        case 0: // 待施修
-          bgColor = Colors.orangeAccent;
-          break;
-        case 1: // 待派工
-          bgColor = Colors.blueAccent;
-          break;
-        case 2: // 待互检
-          bgColor = Colors.purpleAccent;
-          break;
-        case 3: // 待专检
-          bgColor = Colors.indigoAccent;
-          break;
-        case 4: // 已完成
-          bgColor = Colors.green;
-          break;
-        case 5: // 已放行
-          bgColor = Colors.teal;
-          break;
-        case 6: // 已开工
-          bgColor = Colors.lightBlue;
-          break;
-        default:
-          bgColor = Colors.grey;
-      }
+    if (statusCode != null && _dispatchStatusMap.containsKey(statusCode)) {
+      statusText = _dispatchStatusMap[statusCode]!;
+      bgColor = _dispatchStatusColor[statusCode] ?? Colors.grey;
     } else {
       statusText = '未知状态';
       bgColor = Colors.grey;
@@ -357,28 +386,7 @@ class _JtShowPageState extends State<JtWorkAssign> {
               //     }
               //   },
               // ),
-              Row(
-                children: [
-                  Expanded(
-                    child: ZjcFormSelectCell(
-                      title: '机型',
-                      text: widget.typeName,
-                      hintText: '请选择',
-                      showRedStar: true,
-                      clickCallBack: null,
-                    ),
-                  ),
-                  Expanded(
-                    child: ZjcFormSelectCell(
-                      title: '车号',
-                      text: widget.trainNum,
-                      hintText: '请选择',
-                      showRedStar: true,
-                      clickCallBack: null,
-                    ),
-                  ),
-                ],
-              ),
+              // 顶部机型/车号选择不再展示（由消息跳转时已确定车辆）
               // 添加分页信息显示和控制
               // if (total > 0)
               //   Padding(
@@ -403,10 +411,14 @@ class _JtShowPageState extends State<JtWorkAssign> {
                       itemCount: sys28List.length,
                       itemBuilder: (context, index) {
                         Map<String, dynamic> item = sys28List[index];
-                        return Jt28AssignListItem(
+                        return Jt28StartWorkListItem(
                           item: item,
-                          statusMap: status,
+                          statusMap: const <int, String>{},
                           buildStatusBadge: _buildStatusBadge,
+                          startWorkButtonText: '派工',
+                          highlightCode: widget.initialCode,
+                          // 待车间派工 / 待领活 / 待开工 均允许派工
+                          showAction: _canAssign(item),
                           onViewMedia: item['repairPicture'] != null &&
                                   item['repairPicture'].toString().isNotEmpty
                               ? () {
@@ -416,12 +428,24 @@ class _JtShowPageState extends State<JtWorkAssign> {
                                       ProductApi().getFaultVideoAndImage);
                                 }
                               : null,
-                          onAssign: () async {
+                          onStartWork: () async {
                             final result = await Navigator.push(
                               context,
                               MaterialPageRoute(
                                 builder: (context) => JtAssignPeople(
-                                  jtCode: item['code'],
+                                  jtCode: item['code']?.toString() ?? '',
+                                  candidates: _parseCandidates(item),
+                                  // 之前已选择的施修人 / 协助人，重新点名时默认带出
+                                  repairPersonnel:
+                                      item['repairPersonnel']?.toString() ?? '',
+                                  repairName: item['repairName']?.toString() ??
+                                      item['repairUserName']?.toString() ??
+                                      '',
+                                  assistant: item['assistant']?.toString() ?? '',
+                                  assistantName:
+                                      item['assistantName']?.toString() ??
+                                          item['assistName']?.toString() ??
+                                          '',
                                 ),
                               ),
                             );

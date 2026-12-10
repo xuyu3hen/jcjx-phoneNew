@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:jcjx_phone/routes/production/jt28_actual_dispatch_page.dart';
+import 'package:jcjx_phone/routes/production/jt_assign.dart';
 import 'package:jcjx_phone/routes/production/jt28_dispatch_page.dart';
 import 'package:jcjx_phone/routes/production/train_shunting_package_page.dart';
 import 'package:jcjx_phone/routes/production/repair_train_manage.dart'
@@ -816,6 +817,12 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     );
   }
 
+  /// 当前用户是否为工长/副工长（按角色名称判断）
+  bool _isForemanRole() {
+    final roles = Global.profile.permissions?.user.roles ?? [];
+    return roles.any((r) => (r.roleName ?? '').contains('工长'));
+  }
+
   /// 点击卡片/查看按钮：无论该调令类型是否有对应业务页面，
   /// 一律先标记为已读（未读时），再进入对应处理页面（如有）；
   /// 从业务页面退出后，统一刷新列表与已读/未读数量。
@@ -936,9 +943,25 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
       );
       return true;
     }
-    // 机统28提报单 shuntingType=20 → 跳转机统28实际派工页面
+    // 机统28提报单 shuntingType=20
+    // 工长/副工长：跳转对应车的机统28（班组）派工界面，并高亮定位该机统28
     if (st == 20 || st == '20') {
       final trainEntryCode = itemMap['trainEntryCode']?.toString() ?? '';
+      if (_isForemanRole()) {
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (context) => JtWorkAssign(
+              trainNum: itemMap['trainNum']?.toString() ?? '',
+              trainNumCode: itemMap['trainNumCode']?.toString() ?? '',
+              typeName: itemMap['typeName']?.toString() ?? '',
+              typeCode: itemMap['typeCode']?.toString() ?? '',
+              trainEntryCode: trainEntryCode,
+              initialCode: shuntingCode ?? '',
+            ),
+          ),
+        );
+        return true;
+      }
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (context) => Jt28ActualDispatchPage(

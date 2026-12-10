@@ -1283,10 +1283,9 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
                                     widget.locoInfo?['trainNumCode'] ?? '',
                                 typeName: widget.locoInfo?['typeName'] ?? '',
                                 typeCode: widget.locoInfo?['typeCode'] ?? '',
+                                // 与统计卡/其他列表保持同一入段编码口径
                                 trainEntryCode:
-                                    widget.locoInfo?['trainEntryCode'] ??
-                                        widget.locoInfo?['code'] ??
-                                        '',
+                                    widget.locoInfo?['code'] ?? '',
                               )),
                     ).then((_) {
                       // 统一刷新链：无论页面以何种方式返回，都刷新统计

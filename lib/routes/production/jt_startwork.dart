@@ -130,7 +130,9 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
         _model = widget.typeName;
         _trainNum = widget.trainNum;
         _faultPhenomenon = widget.faultDescription;
-        _repairPlan = widget.repairScheme;
+        _repairPlan = widget.maintenanceNotice.isNotEmpty
+            ? widget.maintenanceNotice
+            : widget.repairScheme;
         _isLoading = false;
         _processMainNode = widget.processMainNode;
       });
@@ -142,7 +144,9 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
         _model = widget.typeName;
         _trainNum = widget.trainNum;
         _faultPhenomenon = widget.faultDescription;
-        _repairPlan = widget.repairScheme;
+        _repairPlan = widget.maintenanceNotice.isNotEmpty
+            ? widget.maintenanceNotice
+            : widget.repairScheme;
         _isLoading = false;
       });
     }
@@ -227,12 +231,8 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
                       Divider(height: 1, color: Colors.grey.shade200),
                       _infoRow('故障现象', _faultPhenomenon),
                       Divider(height: 1, color: Colors.grey.shade200),
-                      _infoRow('建议施修方案', _repairPlan),
-                      if (widget.maintenanceNotice.isNotEmpty &&
-                          widget.maintenanceNotice != _repairPlan) ...[
-                        Divider(height: 1, color: Colors.grey.shade200),
-                        _infoRow('施修方案', widget.maintenanceNotice),
-                      ],
+                      _infoRow('施修方案',
+                          _repairPlan.isEmpty ? widget.maintenanceNotice : _repairPlan),
                     ],
                   ),
                 ),
@@ -382,8 +382,8 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
                               borderRadius: BorderRadius.circular(8)),
                         ),
                         onPressed: () async {
-                          if (dynamicMethodSelected['dictName'] == null ||
-                              dynamicMethodSelected['dictName']
+                          if (dynamicMethodSelected['code'] == null ||
+                              dynamicMethodSelected['code']
                                   .toString()
                                   .isEmpty) {
                             showToast('请选择加工方法');
@@ -422,8 +422,9 @@ class _FaultDisposalPageState extends State<FaultDisposalPage> {
                             SmartDialog.showLoading();
                             Map<String, dynamic> queryParameters = {
                               'code': widget.code,
-                              'processMethod':
-                                  dynamicMethodSelected['dictName'],
+                              // 加工方法字段 requiredProcessingMethod 传字典 code
+                              'requiredProcessingMethod':
+                                  dynamicMethodSelected['code'],
                               'repairStatus': _repairSituationController.text,
                               'completeStatus': 2
                             };
