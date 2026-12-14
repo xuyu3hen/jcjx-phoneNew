@@ -152,6 +152,12 @@ class _JtShowPageState extends State<JtWorkList> {
     return null;
   }
 
+  /// 当前登录人是否可领活、开工或继续作业，用于列表置顶和操作按钮
+  bool _canCurrentUserOperate(Map<String, dynamic> item) {
+    if (_finishedLabel(item) != null) return false;
+    return !_hasRepairPersonnel(item) || _isMe(item['repairPersonnel']);
+  }
+
   /// 领活/取消领活接口逐条返回，优先取本条结果的 message
   String _claimResultText(BizResult result, String code,
       {String fallback = '领取成功'}) {
@@ -353,12 +359,21 @@ class _JtShowPageState extends State<JtWorkList> {
       if (r is List && r.isNotEmpty && r.first is Map) {
         logger.i('[机统28作业][RAW_FIRST_ITEM] ${jsonEncode(r.first)}');
       }
+      final rows = r is List
+          ? r
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : <Map<String, dynamic>>[];
+      // 当前人可处理的记录置顶，其余记录保持接口原有顺序
+      final actionable = <Map<String, dynamic>>[];
+      final readonly = <Map<String, dynamic>>[];
+      for (final row in rows) {
+        (_canCurrentUserOperate(row) ? actionable : readonly).add(row);
+      }
       setState(() {
-        // info = r;
-        sys28List = r;
+        sys28List = [...actionable, ...readonly];
         isLoading = false;
-        // total = info['total'] ?? 0;
-        // isLoading = false;
       });
     } catch (e) {
       logger.e('获取机统28信息失败: $e');
@@ -661,17 +676,20 @@ class _JtShowPageState extends State<JtWorkList> {
                       itemCount: sys28List.length,
                       itemBuilder: (context, index) {
                         Map<String, dynamic> item = sys28List[index];
+                        final rawDispatchStatus = item['dispatchStatus'];
+                        final dispatchStatus = rawDispatchStatus is num
+                            ? rawDispatchStatus.toInt()
+                            : int.tryParse('${rawDispatchStatus ?? ''}');
+                        // 待领活状态仍需区分：已指派施修人可直接开工，未指派才需领活
+                        final waitingClaim = dispatchStatus == 50;
                         final hasRepairPersonnel = _hasRepairPersonnel(item);
                         final mine = _isMe(item['repairPersonnel']);
                         final started = _isStarted(item);
                         final holderName = _repairPersonName(item);
                         final finishedLabel = _finishedLabel(item);
-                        // repairPersonnel 为空：只能领活，领活后本人才可开工
-                        // repairPersonnel = 本人：开工/继续作业 + 未开工时取消领活
-                        // repairPersonnel 为他人：仅查看；已完成/已放行只读
-                        final canOperate =
-                            finishedLabel == null && (!hasRepairPersonnel || mine);
-                        // 必须先领活（施修人为本人）才允许开工
+                        // 施修人为空：领活；已指派本人：直接开工/继续作业
+                        // 待开工且本人已领活：可取消领活；他人已持有或已结束：只读
+                        final canOperate = _canCurrentUserOperate(item);
                         final canStartWork = canOperate && mine;
                         return Jt28StartWorkListItem(
                           item: item,
@@ -695,9 +713,10 @@ class _JtShowPageState extends State<JtWorkList> {
                           onClaim: canOperate && !hasRepairPersonnel
                               ? () => _claimJt28(item)
                               : null,
-                          onCancelClaim: canOperate && mine && !started
-                              ? () => _cancelClaimJt28(item)
-                              : null,
+                          onCancelClaim:
+                              canOperate && mine && !started && !waitingClaim
+                                  ? () => _cancelClaimJt28(item)
+                                  : null,
                           onStartWork: canStartWork
                               ? () async {
                                   await _startJt28(item);

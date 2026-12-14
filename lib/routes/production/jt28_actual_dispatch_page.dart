@@ -66,7 +66,7 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
   // 状态只使用 dispatchStatus
 
   static const Map<int, String> _dispatchModeMap = {
-    0: '车间自修',
+    0: '车间派工',
     1: '安指派工',
     2: '自检自修',
     3: '车间派工',

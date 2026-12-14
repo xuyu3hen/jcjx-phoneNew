@@ -80,14 +80,14 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
   // 假设类别
   List<String> assumeTypeList = ['正常', '人工', '自然'];
   // 派工方式
-  List<String> assignTypeList = ['车间自修', '安指派工'];
+  List<String> assignTypeList = ['车间派工', '安指派工'];
   String selectedAssumeType = '正常';
   // 自动派活
   bool isAssigned = false;
-  String completeLabel = '车间自修';
+  String completeLabel = '车间派工';
   int completeStatus = 1;
-  // 派工方式编码：0 车间自修 / 1 安指派工
-  int dispatchMode = 0;
+  // 派工方式编码：3 车间派工 / 1 安指派工
+  int dispatchMode = 3;
 
   // 完成节点（工序主节点）
   List<dynamic> repairMainNodeList = [];
@@ -939,31 +939,31 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
                           children: [
                             Expanded(
                               child: ChoiceChip(
-                                label: const Text('车间自修'),
+                                label: const Text('车间派工'),
                                 showCheckmark: false,
                                 visualDensity: VisualDensity.compact,
                                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                selected: dispatchMode == 0,
+                                selected: dispatchMode == 3,
                                 selectedColor: const Color(0xFF16A34A),
                                 backgroundColor: Colors.white,
                                 labelStyle: TextStyle(
                                   fontSize: 12,
-                                  color: dispatchMode == 0 ? Colors.white : const Color(0xFF6B7280),
+                                  color: dispatchMode == 3 ? Colors.white : const Color(0xFF6B7280),
                                   fontWeight: FontWeight.w600,
                                 ),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(8),
                                   side: BorderSide(
-                                    color: dispatchMode == 0 ? const Color(0xFF16A34A) : const Color(0xFFD1D5DB),
+                                    color: dispatchMode == 3 ? const Color(0xFF16A34A) : const Color(0xFFD1D5DB),
                                   ),
                                 ),
                                 onSelected: (bool selected) {
                                   setState(() {
                                     if (!selected) return;
                                     completeStatus = 1;
-                                    dispatchMode = 0;
-                                    completeLabel = '车间自修';
+                                    dispatchMode = 3;
+                                    completeLabel = '车间派工';
                                   });
                                 },
                               ),
@@ -1260,8 +1260,8 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
               'faultAssumption': selectedAssumeType, 
               'status': 0
             };
-            if (dispatchMode == 0) {
-              // 车间自修：传提报车间
+            if (dispatchMode == 3) {
+              // 车间派工：传提报车间
               queryParameters['deptId'] =
                   Global.profile.permissions?.user.dept?.parentId;
             }

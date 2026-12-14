@@ -1129,6 +1129,8 @@ class Jt28StartWorkListItem extends StatelessWidget {
 
   String _dispatchModeLabel(String v) {
     switch (v) {
+      case '0':
+        return '车间派工';
       case '1':
         return '安指派工';
       case '2':
