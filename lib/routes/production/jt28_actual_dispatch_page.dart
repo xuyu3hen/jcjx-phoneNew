@@ -1,17 +1,21 @@
 import 'package:flutter/material.dart';
-
 import '../../index.dart';
+
+import 'jt28_stage_dialogs.dart';
 
 /// 机统28实际派工页面
 /// 入口：消息中心调令列表 shuntingType=20（Jt28提报单），点击"查看"后跳转至此
 class Jt28ActualDispatchPage extends StatefulWidget {
   final String code;
   final String trainEntryCode;
+  /// 只读详情模式（机统28查询页进入时使用）：隐藏派工/编辑施修方案操作
+  final bool readOnly;
 
   const Jt28ActualDispatchPage({
     Key? key,
     required this.code,
     required this.trainEntryCode,
+    this.readOnly = false,
   }) : super(key: key);
 
   @override
@@ -173,11 +177,66 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
     return perms.contains(perm) || perms.contains('*:*:*');
   }
 
-  /// 派工弹窗
-  void _openDispatchDialog(Map<String, dynamic> row) {
+  /// 当前账号是否就是该记录的施修人（自检自修由本人派互检专检）
+  bool _isSelfWorker(Map<String, dynamic> item) {
+    final user = Global.profile.permissions?.user;
+    final uid = '${user?.userId ?? ''}';
+    final nick = user?.nickName ?? '';
+    bool hit(dynamic raw, String target) {
+      if (raw == null || target.isEmpty) return false;
+      return '$raw'
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .contains(target);
+    }
+
+    return hit(item['repairPersonnel'], uid) ||
+        hit(item['repairName'], nick);
+  }
+
+  /// 自检自修：派互检 / 专检
+  void _openInspectionAssign(Map<String, dynamic> row) {
+    if (widget.readOnly) return;
     showDialog(
       context: context,
-      builder: (_) => _DispatchDialog(
+      builder: (_) => Jt28InspectionAssignDialog(
+        row: row,
+        onSaved: () => _loadList(),
+      ),
+    );
+  }
+
+  /// 技术科填写技术方案（10 待技术科修程）
+  void _openTechScheme(Map<String, dynamic> row) {
+    if (widget.readOnly) return;
+    showDialog(
+      context: context,
+      builder: (_) => Jt28TechSchemeDialog(
+        row: row,
+        onSaved: () => _loadList(),
+      ),
+    );
+  }
+
+  /// 安指派定责任车间（20 待安指派工）
+  void _openAnzhi(Map<String, dynamic> row) {
+    if (widget.readOnly) return;
+    showDialog(
+      context: context,
+      builder: (_) => Jt28AnzhiDialog(
+        row: row,
+        onSaved: () => _loadList(),
+      ),
+    );
+  }
+
+  /// 派工弹窗
+  void _openDispatchDialog(Map<String, dynamic> row) {
+    if (widget.readOnly) return;
+    showDialog(
+      context: context,
+      builder: (_) => Jt28DispatchDialog(
         row: row,
         deptTree: _deptTree,
         onSaved: () => _loadList(),
@@ -187,6 +246,7 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
 
   /// 编辑施修方案弹窗
   void _openEditNoticeDialog(Map<String, dynamic> row) {
+    if (widget.readOnly) return;
     showDialog(
       context: context,
       builder: (_) => _EditNoticeDialog(
@@ -203,7 +263,7 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('机统28实际派工'),
+        title: Text(widget.readOnly ? '机统28详情' : '机统28实际派工'),
         actions: [
           TextButton.icon(
             onPressed: _loadList,
@@ -288,6 +348,16 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
     final canDispatch = dispatchStatus == 40 || dispatchStatus == 60;
     // 编辑施修方案只在 30 待技术员修程 时显示
     final canEditNotice = dispatchStatus == 30;
+    // 技术科填技术方案（安指派工路径的 10 待技术科修程）
+    final canTechScheme = dispatchStatus == 10 &&
+        (_hasPerm('jt28Dispatch:tech') || _hasPerm('jt28Dispatch:edit2'));
+    // 安指派定责任车间（20 待安指派工）
+    final canAnzhi = dispatchStatus == 20 &&
+        (_hasPerm('jt28Dispatch:anzhi') || _hasPerm('jt28Dispatch:edit'));
+    // 自检自修（待开工）：施修人本人可派互检/专检，无需车间派工权限
+    final canAssignInspection = dispatchMode == 2 &&
+        dispatchStatus == 60 &&
+        (_hasPerm('jt28Dispatch:edit') || _isSelfWorker(item));
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -425,42 +495,92 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
                 if (assistantNames.isNotEmpty) _tag('协助人', assistantNames),
               ],
             ),
-            const SizedBox(height: 10),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (canEditNotice && _hasPerm('jt28Dispatch:edit2')) ...[
-                  SizedBox(
-                    height: 34,
-                    child: ElevatedButton.icon(
-                      onPressed: () => _openEditNoticeDialog(item),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.orange,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
+            if (!widget.readOnly) ...[
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (canTechScheme) ...[
+                    SizedBox(
+                      height: 34,
+                      child: ElevatedButton.icon(
+                        onPressed: () => _openTechScheme(item),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.deepPurple,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        icon: const Icon(Icons.edit_note, size: 16),
+                        label: const Text('填写技术方案'),
                       ),
-                      icon: const Icon(Icons.edit_note, size: 16),
-                      label: const Text('编辑施修方案'),
                     ),
-                  ),
-                  if (_hasPerm('jt28Dispatch:edit')) const SizedBox(width: 8),
+                    const SizedBox(width: 8),
+                  ],
+                  if (canAnzhi) ...[
+                    SizedBox(
+                      height: 34,
+                      child: ElevatedButton.icon(
+                        onPressed: () => _openAnzhi(item),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.teal,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        icon: const Icon(Icons.account_tree, size: 16),
+                        label: const Text('安指派工'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  if (canEditNotice && _hasPerm('jt28Dispatch:edit2')) ...[
+                    SizedBox(
+                      height: 34,
+                      child: ElevatedButton.icon(
+                        onPressed: () => _openEditNoticeDialog(item),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.orange,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        icon: const Icon(Icons.edit_note, size: 16),
+                        label: const Text('编辑施修方案'),
+                      ),
+                    ),
+                    if (_hasPerm('jt28Dispatch:edit')) const SizedBox(width: 8),
+                  ],
+                  if (canAssignInspection) ...[
+                    SizedBox(
+                      height: 34,
+                      child: ElevatedButton.icon(
+                        onPressed: () => _openInspectionAssign(item),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0F766E),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        icon: const Icon(Icons.fact_check, size: 16),
+                        label: const Text('派互检/专检'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  if (canDispatch && _hasPerm('jt28Dispatch:edit'))
+                    SizedBox(
+                      height: 34,
+                      child: ElevatedButton.icon(
+                        onPressed: () => _openDispatchDialog(item),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.blue,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                        ),
+                        icon: const Icon(Icons.assignment, size: 16),
+                        label: const Text('派工'),
+                      ),
+                    ),
                 ],
-                if (canDispatch && _hasPerm('jt28Dispatch:edit'))
-                  SizedBox(
-                    height: 34,
-                    child: ElevatedButton.icon(
-                      onPressed: () => _openDispatchDialog(item),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.blue,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                      ),
-                      icon: const Icon(Icons.assignment, size: 16),
-                      label: const Text('派工'),
-                    ),
-                  ),
-              ],
-            ),
+              ),
+            ],
           ],
         ),
       ),
@@ -482,24 +602,25 @@ class _Jt28ActualDispatchPageState extends State<Jt28ActualDispatchPage> {
   }
 }
 
-// ========== 派工弹窗 ==========
+// ========== 派工弹窗（同时供机统28派工子页复用） ==========
 
-class _DispatchDialog extends StatefulWidget {
+class Jt28DispatchDialog extends StatefulWidget {
   final Map<String, dynamic> row;
   final List<Map<String, dynamic>> deptTree;
   final VoidCallback onSaved;
 
-  const _DispatchDialog({
+  const Jt28DispatchDialog({
+    super.key,
     required this.row,
     required this.deptTree,
     required this.onSaved,
   });
 
   @override
-  State<_DispatchDialog> createState() => _DispatchDialogState();
+  State<Jt28DispatchDialog> createState() => _Jt28DispatchDialogState();
 }
 
-class _DispatchDialogState extends State<_DispatchDialog> {
+class _Jt28DispatchDialogState extends State<Jt28DispatchDialog> {
   final _logger = AppLogger.logger;
 
   // 只读基础信息

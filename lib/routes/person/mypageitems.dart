@@ -94,8 +94,7 @@ class _MyPageItems extends State<MyPageItems> {
         ));
   }
 
-  Widget _buildItem(
-          BuildContext context, IconData icon, String title, String linkTo,
+  Widget _buildItem(BuildContext context, IconData icon, String title, String linkTo,
           {VoidCallback? onTap}) =>
       ListTile(
         leading: Icon(

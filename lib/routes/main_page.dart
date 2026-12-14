@@ -10,6 +10,7 @@ import 'package:jcjx_phone/routes/production/after_sale_temp_repair_register_pag
 import 'package:jcjx_phone/routes/production/repair_train_manage.dart';
 import 'package:jcjx_phone/routes/production/train_departure_confirm_page.dart';
 import 'package:jcjx_phone/routes/production/trial_feedback_page.dart';
+import 'package:jcjx_phone/routes/production/wheel_modify_receipt_page.dart';
 import 'package:jcjx_phone/routes/vehicle28/taskpackage/proc_node_list.dart';
 import 'package:flutter_app_badger/flutter_app_badger.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -19,7 +20,7 @@ import 'dart:typed_data'; // 引入 Int64List 所需的包
 
 import '../index.dart';
 import 'production/train_shunting_package_page.dart';
-import 'vehicle28/submit28_manage.dart';
+import 'vehicle28/jt28_manage_page.dart';
 
 class MainPage extends StatefulWidget {
   static GlobalKey<NavigatorState> navigatorKey = GlobalKey();
@@ -517,7 +518,7 @@ class _MainPage extends State<MainPage> with SingleTickerProviderStateMixin {
         'jt28': (context) => const JtRepairPage(), 
         'jt28Show':(context) => const JtShow(),
         'trainRepairInfo':(context) => const TrainRepairPage(),
-        'jt28submitManage':(context) => const Vehicle28FormManage(),
+        'jt28submitManage':(context) => const Jt28ManagePage(),
         'repairTrainManage':(context) => const TrainRepairPageManage(),
         'repairTrainProgress':(context) => const TrainRepairProgressPage(),
         'trainShuntingPackage':(context) => const TrainShuntingPackagePage(),
@@ -533,6 +534,8 @@ class _MainPage extends State<MainPage> with SingleTickerProviderStateMixin {
         'duiguijiancha': (context) => const DuiguiTaskListPage(),
         'duiguiguanli': (context) => const DuiguiTaskListPage(),
         'duiguiProblem': (context) => const DuiguiProblemPage(),
+        // 轮径修改回执（后台 Phone 菜单路由名 / path 为 lunjingxiugai）
+        'lunjingxiugai': (context) => const WheelModifyReceiptPage(),
       },
     );
   }

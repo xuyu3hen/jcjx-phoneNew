@@ -11,6 +11,12 @@ Future<void> main() async {
     // TextInputBinding 继承自 WidgetsFlutterBinding，创建即完成 binding 初始化
     TextInputBinding();
 
+    // 接口/异常日志同时落盘，配合 tools/pull_logs.ps1 一键拉取检索
+    await AppLogSink.init();
+
+    // 异常上报：后台静默初始化并补传历史，不阻塞启动
+    AppLogReporter.init().then((_) => AppLogReporter.flushPending());
+
     // 锁定竖屏（从上至下），禁止屏幕左转/右转
     await SystemChrome.setPreferredOrientations(
       <DeviceOrientation>[DeviceOrientation.portraitUp],
@@ -31,6 +37,9 @@ Future<void> main() async {
       }
       AppLogger.logger
           .e('Flutter错误: ${details.exception}\n${details.stack}');
+      AppLogSink.error('Flutter错误', details.exception, details.stack);
+      AppLogReporter.reportError(
+          tag: 'Flutter错误', error: details.exception, stack: details.stack);
     };
 
     PlatformDispatcher.instance.onError = (error, stack) {
@@ -42,6 +51,9 @@ Future<void> main() async {
         return true;
       }
       AppLogger.logger.e('未处理异步异常: $error\n$stack');
+      AppLogSink.error('未处理异步异常', error, stack);
+      AppLogReporter.reportError(
+          tag: '未处理异步异常', error: error, stack: stack);
       return true;
     };
 

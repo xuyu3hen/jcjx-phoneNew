@@ -451,6 +451,12 @@ class _JtShowPageState extends State<JtWorkAssign> {
                                       item['assistantName']?.toString() ??
                                           item['assistName']?.toString() ??
                                           '',
+                                  // 仅安指派工在指派到个人后转 60，车间派工保持 50
+                                  dispatchMode: item['dispatchMode'] is num
+                                      ? (item['dispatchMode'] as num).toInt()
+                                      : int.tryParse(item['dispatchMode']
+                                              ?.toString() ??
+                                          ''),
                                 ),
                               ),
                             );

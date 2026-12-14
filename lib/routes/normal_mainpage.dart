@@ -359,6 +359,14 @@ class _NormalMainPageState extends State<NormalMainPage> {
         icon: Icon(Icons.place_outlined, color: Colors.blue[200]),
         route: 'stationSubmit',
       ),
+      _FeatureEntry(
+        // 轮径修改回执：后台 Phone 菜单 path/路由名为 lunjingxiugai，
+        // 命名路由在 main_page.dart 注册，这里走 pushNamed 与其它图标一致。
+        permTitle: '轮径修改回执',
+        title: '轮径修改回执',
+        icon: Icon(Icons.loop, color: Colors.blue[200]),
+        route: 'lunjingxiugai',
+      ),
     ];
 
     // 先按权限过滤掉无权限项，剩下的是连续的；
@@ -370,7 +378,10 @@ class _NormalMainPageState extends State<NormalMainPage> {
               _canShowByRouterTitle(f.permTitle) ||
               (f.route == 'stationSubmit' &&
                   (_canShowByRouterTitle('工位缺失登记') ||
-                      _canShowByRouterTitle('工位写实'))),
+                      _canShowByRouterTitle('工位写实'))) ||
+              // 轮径修改回执：后台菜单以 path=lunjingxiugai 下发时即可见
+              (f.route == 'lunjingxiugai' &&
+                  Global.phoneChildrenRouteNames.contains('lunjingxiugai')),
         )
         .map((f) => _buildFeatureItem(
               f.icon,

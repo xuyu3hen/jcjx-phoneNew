@@ -46,32 +46,9 @@ class ProductApi extends AppApi {
     printer: PrettyPrinter(), // 漂亮的日志格式化
   );
 
+  // 控制台分块打印 + 设备文件落盘，排查时无需再从调试控制台复制内容
   void _logLargeTagged(String tag, dynamic value) {
-    String text;
-    try {
-      if (value is String) {
-        text = value;
-      } else {
-        text = const JsonEncoder.withIndent('  ').convert(value);
-      }
-    } catch (_) {
-      text = value?.toString() ?? 'null';
-    }
-    debugPrintSynchronously('$tag ===== BEGIN =====');
-    const chunkSize = 700;
-    final lines = const LineSplitter().convert(text);
-    for (final line in lines) {
-      if (line.isEmpty) {
-        debugPrintSynchronously(tag);
-        continue;
-      }
-      for (var i = 0; i < line.length; i += chunkSize) {
-        final end = (i + chunkSize < line.length) ? i + chunkSize : line.length;
-        final prefix = i == 0 ? '$tag ' : '$tag > ';
-        debugPrintSynchronously('$prefix${line.substring(i, end)}');
-      }
-    }
-    debugPrintSynchronously('$tag ===== END =====');
+    AppLogSink.logTagged(tag, value);
   }
 
   // 统一异常处理方法
@@ -146,6 +123,18 @@ class ProductApi extends AppApi {
       debugPrintSynchronously('===== [ERROR] END =====');
     }
 
+    // 异常自动上报：多台手机、事后都能查，避免不可复现的问题丢失现场
+    AppLogReporter.reportError(
+      tag: '接口异常',
+      error: e,
+      stack: stackTrace,
+      extra: e is DioException
+          ? 'method=${e.requestOptions.method} path=${e.requestOptions.path} '
+              'query=${_jsonText(e.requestOptions.queryParameters)} '
+              'status=${e.response?.statusCode}'
+          : null,
+    );
+
     // 显示错误提示给用户（silent 模式跳过，由调用方决定是否 toast）
     if (!silent) {
       showToast(errorMessage);
@@ -181,6 +170,14 @@ class ProductApi extends AppApi {
       final result = BizResult.fromResponse(r.data, statusCode: r.statusCode);
       logger.i('[$tag][PARSED] ok=${result.ok} code=${result.code} '
           'message=${result.message} data=${_jsonText(result.data)}');
+      // 动作类接口业务失败（提交失败/被他人处理等）自动上报现场，事后可查
+      if (!result.ok) {
+        AppLogReporter.reportError(
+          tag: '提交失败[$tag]',
+          error: '${result.code} ${result.message}',
+          extra: 'path=$path body=${_jsonText(body)}',
+        );
+      }
       return result;
     } on DioException catch (e) {
       sw.stop();
@@ -789,13 +786,12 @@ class ProductApi extends AppApi {
           receiveTimeout: const Duration(seconds: 30),
         ),
       );
-      return ((r.data['data'])['data']);
+      return _unwrapPollingPayload(r.data, '[消息数量轮询]');
     } catch (e) {
       _handleException(e);
       return [];
     }
   }
-
   // /dispatch/shuntingNotice/selectAll
   Future<dynamic> getShuntingNotice({
     Map<String, dynamic>? queryParametrs,
@@ -805,11 +801,31 @@ class ProductApi extends AppApi {
         '/dispatch/shuntingNotice/selectAll',
         queryParameters: queryParametrs,
       );
-      return ((r.data)['data'])['data'];
+      return _unwrapPollingPayload(r.data, '[调车未读轮询]');
     } catch (e) {
       _handleException(e);
       return [];
     }
+  }
+
+  /// 轮询接口响应兼容：data 可能是 Map / List / JSON 字符串。
+  /// 直接对非 Map 取 ['data'] 会抛
+  /// type 'String' is not a subtype of type 'int' of 'index'
+  dynamic _unwrapPollingPayload(dynamic raw, String tag) {
+    // 兼容 {code,data:...} 与直接返回 {total,rows} 两种结构
+    dynamic v = raw is Map
+        ? (raw.containsKey('data') ? raw['data'] : raw)
+        : raw;
+    v = _unwrapData(v);
+    if (v is String) {
+      try {
+        v = jsonDecode(v);
+      } catch (_) {}
+      v = _unwrapData(v);
+    }
+    if (v is Map || v is List) return v;
+    _logLargeTagged('$tag[异常结构]', raw);
+    return <String, dynamic>{};
   }
 
   // /dispatch/shuntingReceiveGroup/selectAll
@@ -4387,6 +4403,62 @@ class ProductApi extends AppApi {
       return outer;
     } catch (e) {
       logger.e('updateBatchJt28 失败: $e');
+      return null;
+    }
+  }
+
+  // ===== 轮径修改回执 wheelModifyReceipt =====
+
+  /// 轮径修改回执分页列表
+  /// GET /dispatch/wheelModifyReceipt/selectAll
+  /// 返回 {total, rows}。query 参数：pageNum/pageSize/missionNo/wheelModifyEncode/
+  /// trainName/ends(A|B)/hasRemark(bool)/startTime/endTime(yyyy-MM-dd)。
+  /// 禁止调用 POST /dispatch/wheelModifyReceipt/receive（对方免登录回调，响应契约不同）。
+  Future<dynamic> getWheelModifyReceiptList({
+    Map<String, dynamic>? queryParametrs,
+  }) async {
+    const path = '/dispatch/wheelModifyReceipt/selectAll';
+    final sw = Stopwatch()..start();
+    try {
+      logger.i('[轮径回执列表][REQ] path=$path params=${_jsonText(queryParametrs)}');
+      final r = await AppApi.dio.get(path, queryParameters: queryParametrs);
+      sw.stop();
+      logger.i('[轮径回执列表][RESP] ${sw.elapsedMilliseconds}ms '
+          'status=${r.statusCode}');
+      _logLargeTagged('[轮径回执列表][RAW]', r.data);
+      // 兼容网关双层 data 包装：{code,data:{code,data:{total,rows}}} 或 {code,data:{total,rows}}
+      final inner = _unwrapData(r.data is Map ? r.data['data'] : r.data);
+      final total = inner is Map ? inner['total'] : 0;
+      final rows = (inner is Map && inner['rows'] is List)
+          ? inner['rows']
+          : const [];
+      logger.i('[轮径回执列表][PARSED] total=$total '
+          'count=${rows is List ? rows.length : 0}');
+      return {'total': total ?? 0, 'rows': rows};
+    } catch (e, stackTrace) {
+      sw.stop();
+      _handleException(e, stackTrace: stackTrace);
+      return {'total': 0, 'rows': const []};
+    }
+  }
+
+  /// 轮径修改通知单详情（含 receipts 回执数组）——二期「跳通知单详情」用，一期预留
+  /// GET /dispatch/wheelModifyShunting/selectOne?id={通知单主键}
+  Future<dynamic> getWheelModifyShuntingDetail(String id) async {
+    const path = '/dispatch/wheelModifyShunting/selectOne';
+    final sw = Stopwatch()..start();
+    try {
+      logger.i('[轮径通知单详情][REQ] path=$path id=$id');
+      final r =
+          await AppApi.dio.get(path, queryParameters: {'id': id});
+      sw.stop();
+      logger.i('[轮径通知单详情][RESP] ${sw.elapsedMilliseconds}ms '
+          'status=${r.statusCode}');
+      _logLargeTagged('[轮径通知单详情][RAW]', r.data);
+      return _unwrapData(r.data is Map ? r.data['data'] : r.data);
+    } catch (e, stackTrace) {
+      sw.stop();
+      _handleException(e, stackTrace: stackTrace);
       return null;
     }
   }

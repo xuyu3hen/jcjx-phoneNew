@@ -517,6 +517,9 @@ class _LoginRouteState extends State<LoginRoute> {
             initSw.stop();
             logger.i('[登录] AppApi.init 耗时=${initSw.elapsedMilliseconds}ms');
 
+            // 登录后把本机积累的异常日志补传到后端数据库
+            AppLogReporter.flushPending();
+
             // getRouters：后台获取菜单，不阻塞登录跳转
             Global.startRepairProgressPreload().ignore();
             Global.preloadRepairData().catchError((e) => logger.e('预加载数据失败: $e'));

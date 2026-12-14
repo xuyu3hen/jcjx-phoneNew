@@ -1,5 +1,4 @@
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 
 import '../index.dart';
 
@@ -23,32 +22,9 @@ class DuiguiApi extends AppApi {
 
   final _logger = AppLogger.logger;
 
+  // 控制台分块打印 + 设备文件落盘，排查时无需再从调试控制台复制内容
   void _logLargeTagged(String tag, dynamic value) {
-    String text;
-    try {
-      if (value is String) {
-        text = value;
-      } else {
-        text = const JsonEncoder.withIndent('  ').convert(value);
-      }
-    } catch (_) {
-      text = value?.toString() ?? 'null';
-    }
-    debugPrintSynchronously('$tag ===== BEGIN =====');
-    const chunkSize = 700;
-    final lines = const LineSplitter().convert(text);
-    for (final line in lines) {
-      if (line.isEmpty) {
-        debugPrintSynchronously(tag);
-        continue;
-      }
-      for (var i = 0; i < line.length; i += chunkSize) {
-        final end = (i + chunkSize < line.length) ? i + chunkSize : line.length;
-        final prefix = i == 0 ? '$tag ' : '$tag > ';
-        debugPrintSynchronously('$prefix${line.substring(i, end)}');
-      }
-    }
-    debugPrintSynchronously('$tag ===== END =====');
+    AppLogSink.logTagged(tag, value);
   }
 
   /// 逐层解包，兼容全局 ResponseAdvice 的两层包装

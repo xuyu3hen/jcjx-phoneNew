@@ -7,7 +7,12 @@ import '../../index.dart';
 import 'package:jcjx_phone/zjc_common/widgets/asset_picker.dart' as APC;
 
 class Vehicle28FormManage extends StatefulWidget {
-  const Vehicle28FormManage({Key? key}) : super(key: key);
+  /// 是否作为「机统28（管理）」的提报 Tab 内嵌使用。
+  /// 内嵌时不带自己的 Scaffold/AppBar，由外层容器统一提供。
+  final bool embedded;
+
+  const Vehicle28FormManage({Key? key, this.embedded = false})
+      : super(key: key);
 
   @override
   State createState() => _Vehicle28FormManageState();
@@ -660,6 +665,18 @@ class _Vehicle28FormManageState extends State<Vehicle28FormManage> {
 
   @override
   Widget build(BuildContext context) {
+    // 内嵌到「机统28（管理）」三 Tab 容器时，不重复构建 Scaffold/AppBar
+    if (widget.embedded) {
+      return Container(
+        color: const Color(0xFFF1F5F9),
+        child: Column(
+          children: [
+            Expanded(child: _buildBody()),
+            _footer(),
+          ],
+        ),
+      );
+    }
     return Scaffold(
       resizeToAvoidBottomInset: true,
       appBar: AppBar(

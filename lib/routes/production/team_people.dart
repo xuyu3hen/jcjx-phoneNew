@@ -17,6 +17,8 @@ class JtAssignPeople extends StatefulWidget {
   /// 之前已派工保存的协助人（逗号拼接的 userId / 姓名）
   final String assistant;
   final String assistantName;
+  /// 派工方式：1 安指派工、3 车间派工；仅安指派工在指派到个人后转 60 待开工
+  final int? dispatchMode;
   const JtAssignPeople({
     super.key,
     required this.jtCode,
@@ -25,6 +27,7 @@ class JtAssignPeople extends StatefulWidget {
     this.repairName = '',
     this.assistant = '',
     this.assistantName = '',
+    this.dispatchMode,
   });
 
   @override
@@ -205,8 +208,9 @@ class _JtAssignPeopleState extends State<JtAssignPeople> {
 
       Map<String, dynamic> params = {
         'code': widget.jtCode,
-        // 派工后仍为待领活（50），不再回退为待施修
-        'dispatchStatus': 50,
+        // 安指派工：指派到个人后进入待开工（60）；
+        // 车间派工：保持原逻辑，仍为待领活（50）
+        'dispatchStatus': widget.dispatchMode == 1 ? 60 : 50,
         'repairPersonnel': _repairMember!.id,
         'repairName': _repairMember!.name,
       };
