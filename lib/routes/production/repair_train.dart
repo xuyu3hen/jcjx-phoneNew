@@ -34,6 +34,8 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
 
   int count3 = 0;
 
+  int count4 = 0;
+
   String _currentProcTag = '';
 
   List<Map<String, dynamic>> repairTrainInfo = [];
@@ -80,7 +82,8 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
   bool _globalCacheHasAnyData() =>
       Global.cachedUserRepairMainNodeInfoC4.isNotEmpty ||
       Global.cachedUserRepairMainNodeInfoC5.isNotEmpty ||
-      Global.cachedUserRepairMainNodeInfoLinXiu.isNotEmpty;
+      Global.cachedUserRepairMainNodeInfoLinXiu.isNotEmpty ||
+      Global.cachedUserRepairMainNodeInfoD4.isNotEmpty;
 
   // 采用 Global 缓存并刷新本页状态
   void _adoptGlobalCache() {
@@ -88,9 +91,11 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
       repairMainNodeInfo = Global.cachedUserRepairMainNodeInfoC4;
       repairMainNodeInfo1 = Global.cachedUserRepairMainNodeInfoC5;
       repairMainNodeInfo2 = Global.cachedUserRepairMainNodeInfoLinXiu;
+      repairMainNodeInfo3 = Global.cachedUserRepairMainNodeInfoD4;
       count1 = 0;
       count2 = 0;
       count3 = 0;
+      count4 = 0;
       for (final element in repairMainNodeInfo) {
         count1 += (element['count'] as int? ?? 0);
       }
@@ -99,6 +104,9 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
       }
       for (final element in repairMainNodeInfo2) {
         count3 += (element['count'] as int? ?? 0);
+      }
+      for (final element in repairMainNodeInfo3) {
+        count4 += (element['count'] as int? ?? 0);
       }
       _isLoading = false;
       _loadError = false;
@@ -146,6 +154,9 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
 
   //临修
   List<Map<String, dynamic>> repairMainNodeInfo2 = [];
+
+  //D4
+  List<Map<String, dynamic>> repairMainNodeInfo3 = [];
 
   List<Map<String, dynamic>> _safeTrainEntryList(dynamic value) {
     if (value is! List) return <Map<String, dynamic>>[];
@@ -465,6 +476,72 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
                   ),
                 ),
               ),
+              // 标签：D4（未配置工序节点时按修程平铺本人作业车辆）
+              Expanded(
+                child: GestureDetector(
+                  onTap: () {
+                    if (_currentTab != 3) {
+                      setState(() {
+                        _currentTab = 3;
+                      });
+                      // 延迟加载第一个工序节点的内容，提高响应速度
+                      Future.microtask(() => _loadFirstProcessNode(3));
+                    }
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          color: _currentTab == 3
+                              ? Colors.purple
+                              : Colors.transparent,
+                          width: 3.0,
+                        ),
+                      ),
+                    ),
+                    child: Stack(
+                      alignment: Alignment.topRight,
+                      children: [
+                        Center(
+                          child: Text(
+                            'D4',
+                            style: TextStyle(
+                              fontSize: 18,
+                              color: _currentTab == 3
+                                  ? Colors.purple
+                                  : Colors.grey,
+                              fontWeight: _currentTab == 3
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                        // 红点提示（动态显示）
+                        if (count4 > 0)
+                          Container(
+                            width: 22,
+                            height: 22,
+                            margin: const EdgeInsets.only(right: 12, top: 2),
+                            decoration: const BoxDecoration(
+                              color: Colors.red,
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '$count4',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -502,6 +579,8 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
       procList = repairMainNodeInfo1;
     } else if (tabIndex == 2) {
       procList = repairMainNodeInfo2;
+    } else if (tabIndex == 3) {
+      procList = repairMainNodeInfo3;
     }
 
     // 更新工序节点页面数据
@@ -542,6 +621,8 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
       repairMainNodePage = repairMainNodeInfo1;
     } else if (_currentTab == 2) {
       repairMainNodePage = repairMainNodeInfo2;
+    } else if (_currentTab == 3) {
+      repairMainNodePage = repairMainNodeInfo3;
     }
     return ListView.builder(
       // 内容不满一屏也可滚动，配合外层下拉刷新
@@ -811,10 +892,11 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
       }
     }
 
-    // 在所有三个修程标签页中搜索
+    // 在所有修程标签页中搜索
     searchInNodeList(0, 'C4', repairMainNodeInfo);
     searchInNodeList(1, 'C5', repairMainNodeInfo1);
     searchInNodeList(2, '临修', repairMainNodeInfo2);
+    searchInNodeList(3, 'D4', repairMainNodeInfo3);
 
     if (hits.isEmpty) {
       showToast('未找到相关车号');
@@ -928,6 +1010,9 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
       itemBuilder: (context, index) {
         final loco = repairTrainInfo[index];
         final timeFormat = DateFormat('yyyy-MM-dd HH:mm:ss');
+        // D4 等无工序节点的修程走兜底接口，停留地点字段名为 stoppingPlace
+        final stopPlaceText =
+            (loco['stopPlace'] ?? loco['stoppingPlace'] ?? '').toString().trim();
         return GestureDetector(
           onTap: () {
             Navigator.push(
@@ -981,14 +1066,14 @@ class _TrainRepairPageState extends State<TrainRepairPage> {
                         ),
                       const SizedBox(height: 8),
                       Text(
-                          "停留机车地点：${loco['stopPlace'] != "null-null" ? loco['stopPlace'] : ''}",
+                          "停留机车地点：${stopPlaceText == 'null-null' || stopPlaceText == 'null' ? '' : stopPlaceText}",
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
                           )),
                       const SizedBox(height: 8),
                       Text(
-                          "工序节点：${loco['repairMainNodeName'] != '' ? loco['repairMainNodeName'] : ''}",
+                          "工序节点：${(loco['repairMainNodeName'] ?? '').toString().trim().isEmpty ? '' : loco['repairMainNodeName']}",
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
@@ -1484,7 +1569,9 @@ class LocoInfoCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final li = locoInfo;
-    final stopRaw = li?['stopPlace']?.toString() ?? '';
+    // D4 等无工序节点的修程走兜底接口，停留地点字段名为 stoppingPlace
+    final stopRaw =
+        (li?['stopPlace'] ?? li?['stoppingPlace'])?.toString() ?? '';
     final stop = stopRaw != 'null-null' && stopRaw.trim().isNotEmpty
         ? stopRaw
         : '无';

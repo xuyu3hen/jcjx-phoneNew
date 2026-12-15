@@ -56,6 +56,26 @@ String _altWsCode(Map<String, dynamic> ws) {
   return '';
 }
 
+/// 按已选机型/修程，从工位 typeProcList 里取 workstationTypeProcCode
+String _wsTypeProcCodeOf(
+  Map<String, dynamic> ws,
+  String? typeCode,
+  String? repairProcCode,
+) {
+  final raw = ws['typeProcList'];
+  if (raw is! List) return '';
+  for (final e in raw) {
+    if (e is! Map) continue;
+    final m = Map<String, dynamic>.from(e);
+    final t = _str(m['typeCode']).trim();
+    final p = _str(m['repairProcCode']).trim();
+    if (t == (typeCode ?? '') && p == (repairProcCode ?? '')) {
+      return _str(m['workstationTypeProcCode']).trim();
+    }
+  }
+  return '';
+}
+
 /// 解析台账记录里的作业项集合。
 /// 线上网关可能把 itemList 二次序列化为字符串，字段名也可能不同，统一兜底。
 List<Map<String, dynamic>> _ledgerItems(Map<String, dynamic> ledger) {
@@ -127,18 +147,23 @@ List<String> _mediaList(dynamic raw) {
 }
 
 /// 需记录数据名称：优先取数组 dataItemNameList，回退英文/中文逗号分隔文本
-List<String> _dataItemNames(Map<String, dynamic> item) {
-  final raw = _pickValue(item, const ['dataItemNameList', 'dataItemNames']);
-  final Iterable<dynamic> list;
+List<String> _dataItemNames(Map<String, dynamic> item) =>
+    _nameList(item, const ['dataItemNameList', 'dataItemNames']);
+
+/// 名称列表：优先取数组字段，回退中英文逗号 / 顿号分隔文本
+List<String> _nameList(Map<String, dynamic> item, List<String> keys) {
+  final raw = _pickValue(item, keys);
   if (raw is List) {
-    list = raw;
-  } else {
-    final text = _str(raw).trim();
-    if (text.isEmpty) return const <String>[];
-    list = text.split(RegExp(r'[,，]'));
+    return raw
+        .map((e) => _str(e).trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
   }
-  return list
-      .map((e) => _str(e).trim())
+  final text = _str(raw).trim();
+  if (text.isEmpty) return const <String>[];
+  return text
+      .split(RegExp(r'[,，、]'))
+      .map((e) => e.trim())
       .where((e) => e.isNotEmpty)
       .toList();
 }
@@ -188,8 +213,10 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
 
   List<Map<String, dynamic>> _jcTypes = const [];
   List<Map<String, dynamic>> _repairProcs = const [];
-  /// 作业类型字典（不传 category，返回全部启用项）
+  /// 范围域的检修作业类型字典（category=0 或不传）
   List<Map<String, dynamic>> _itemTypes = const [];
+  /// 工艺域的工艺类型字典（T_CRAFT_TYPE，/subparts/craftType/selectAll）
+  List<Map<String, dynamic>> _craftTypes = const [];
   String? _typeCode;
   String? _repairProcCode;
   bool _submitting = false;
@@ -220,6 +247,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
     _loadJcTypes();
     _loadRepairProcs();
     _loadItemTypes();
+    _loadCraftTypes();
   }
 
   @override
@@ -273,7 +301,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
     }
   }
 
-  /// 拉取作业类型字典（不传 category，返回全部启用项）
+  /// 拉取范围域的检修作业类型字典
   Future<void> _loadItemTypes() async {
     final list = await _api.getWorkstationMissingItemTypes();
     if (!mounted) return;
@@ -286,6 +314,44 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
       result.add({'dictCode': code, 'dictLabel': label});
     }
     setState(() => _itemTypes = result);
+  }
+
+  /// 拉取工艺域工艺类型下拉（T_CRAFT_TYPE），按当前机型/修程过滤
+  Future<void> _loadCraftTypes() async {
+    final list = await _api.getWorkstationCraftTypes(
+      typeCode: _typeCode,
+      repairProcCode: _repairProcCode,
+    );
+    if (!mounted) return;
+    final seen = <String>{};
+    final result = <Map<String, dynamic>>[];
+    for (final e in list) {
+      final code = _str(e['craftTypeCode'] ?? e['code']).trim();
+      final name = _str(e['craftTypeName'] ?? e['name']).trim();
+      if (code.isEmpty || name.isEmpty || !seen.add(code)) continue;
+      result.add({'code': code, 'name': name});
+    }
+    setState(() {
+      _craftTypes = result;
+      // 机型/修程切换后，已选工艺类型不在新列表里则清空，避免提交非法值
+      final valid = result.map((e) => e['code']).toSet();
+      for (final d in _items) {
+        if (d.isCraft &&
+            (d.craftTypeCode ?? '').isNotEmpty &&
+            !valid.contains(d.craftTypeCode)) {
+          d.craftTypeCode = null;
+          d.craftTypeName = '';
+        }
+      }
+    });
+  }
+
+  String _craftTypeLabel(String? code) {
+    if (code == null || code.isEmpty) return '';
+    for (final e in _craftTypes) {
+      if (e['code'] == code) return _str(e['name']);
+    }
+    return '';
   }
 
   /// 机型：/subparts/jcType/selectAll
@@ -371,10 +437,12 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
       _typeCode = code;
       _repairProcCode = null;
     });
+    _loadCraftTypes();
   }
 
   void _onProcChanged(String? code) {
     setState(() => _repairProcCode = code);
+    _loadCraftTypes();
   }
 
   void _addItem() {
@@ -397,8 +465,8 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
 
   bool _isItemComplete(_MissingItemDraft draft) =>
       draft.nameController.text.trim().isNotEmpty &&
-      draft.itemType != null &&
-      draft.imagePaths.isNotEmpty;
+      draft.imagePaths.isNotEmpty &&
+      (!draft.isCraft || (draft.craftTypeCode ?? '').isNotEmpty);
 
   /// 已完成（零部件名称 + 检修作业项 + 现场照片）的条数
   int get _completeCount => _items.where(_isItemComplete).length;
@@ -469,13 +537,16 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
 
     final hits = <String>[];
     for (final row in rows) {
+      // 工艺域不做本地查重：configured/list 是范围域清单，工艺域由后台按工艺目录判定
+      if (row['reportDomain'] == 'CRAFT') continue;
       final name = _str(row['partName']).trim();
       final type = row['itemType'] as int?;
-      final matched = configured.any(
-        (c) =>
-            _str(c['partName']).trim() == name &&
-            _toInt(c['itemType']) == type,
-      );
+      final matched = configured.any((c) {
+        if (_str(c['partName']).trim() != name) return false;
+        // 只报零部件（未选作业类型）时，按零部件是否存在判断
+        if (type == null) return true;
+        return _toInt(c['itemType']) == type;
+      });
       if (matched) hits.add(name);
     }
     if (hits.isEmpty) return true;
@@ -514,38 +585,61 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
       final draft = _items[i];
       final name = draft.nameController.text.trim();
       final dataName = draft.dataNameController.text.trim();
-      final hasOther = draft.itemType != null ||
+      final craftContent = draft.craftContentController.text.trim();
+      final craftTypeCode = (draft.craftTypeCode ?? '').trim();
+      final hasOther = (draft.isScope
+              ? draft.itemType != null
+              : craftTypeCode.isNotEmpty) ||
           draft.imagePaths.isNotEmpty ||
-          dataName.isNotEmpty;
+          dataName.isNotEmpty ||
+          craftContent.isNotEmpty;
       if (name.isEmpty && !hasOther) continue;
       if (name.isEmpty) {
         showToast('第 ${i + 1} 条：请填写零部件名称');
         return;
       }
-      if (draft.itemType == null) {
-        showToast('第 ${i + 1} 条：请选择检修作业项');
+      // 范围域：itemType 可空（为空按"零部件缺失"提报）；工艺域：工艺类型必填
+      if (draft.isCraft && craftTypeCode.isEmpty) {
+        showToast('第 ${i + 1} 条：请选择工艺类型');
+        return;
+      }
+      // 工艺域：缺失工艺内容 / 缺失工艺数据 至少填一项
+      if (draft.isCraft && craftContent.isEmpty && dataName.isEmpty) {
+        showToast('第 ${i + 1} 条：请至少填写一条缺失的工艺内容或工艺数据名称');
         return;
       }
       if (draft.imagePaths.isEmpty) {
         showToast('第 ${i + 1} 条：请上传现场照片');
         return;
       }
-      rows.add({
+      // 按 reportDomain 组装提报字段（手持机对接说明 3.3）
+      final row = <String, dynamic>{
         'partName': name,
-        'itemType': draft.itemType,
+        'reportDomain': draft.domain, // SCOPE / CRAFT
         'imageUrlList': List<String>.from(draft.imagePaths),
-        // 按对接文档提交 dataItemNames：现场缺失的数据项名称，多个用逗号分隔
+        if (draft.isScope && draft.itemType != null) 'itemType': draft.itemType,
+        if (draft.isCraft) 'craftTypeCode': craftTypeCode,
+        if (draft.isCraft && craftContent.isNotEmpty)
+          'craftContentNames': craftContent,
         if (dataName.isNotEmpty) 'dataItemNames': dataName,
-      });
+      };
+      rows.add(row);
       confirmRows.add({
         'partName': name,
-        'itemTypeName': _itemTypeLabel(draft.itemType),
+        'domain': draft.domain,
+        'domainName': draft.isScope ? '范围写实' : '工艺写实',
+        if (draft.isScope)
+          'itemTypeName': draft.itemType == null
+              ? '未选（按零部件缺失提报）'
+              : _itemTypeLabel(draft.itemType),
+        if (draft.isCraft) 'craftTypeName': draft.craftTypeName,
+        'craftContent': craftContent,
         'images': List<String>.from(draft.imagePaths),
         'dataName': dataName,
       });
     }
     if (rows.isEmpty) {
-      showToast('请至少填写一条工位作业内容（零部件名称、检修作业项、现场照片均为必填）');
+      showToast('请至少填写一条工位作业内容');
       return;
     }
     if (_typeCode == null) {
@@ -580,8 +674,13 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
 
       final data = <String, dynamic>{
         'workstationCode': _wsCode(ws),
+        if (_wsTypeProcCodeOf(ws, _typeCode, _repairProcCode).isNotEmpty)
+          'workstationTypeProcCode':
+              _wsTypeProcCodeOf(ws, _typeCode, _repairProcCode),
         'typeCode': _typeCode,
         'repairProcCode': _repairProcCode,
+        // 台账冗余主域（取首行明细，仅列表标签用）
+        'reportDomain': rows.first['reportDomain'],
         'itemList': rows,
       };
       SmartDialog.showLoading(msg: '提交中...');
@@ -988,22 +1087,35 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
     );
   }
 
-  /// 状态标签：已完成 / 未填名称 / 未选作业项 / 未拍照
+  /// 状态标签：已完成 / 未填名称 / 未选工艺类型 / 未拍照 / 按零部件缺失提报
   Widget _statusChip(_MissingItemDraft draft) {
     final name = draft.nameController.text.trim();
     final complete = _isItemComplete(draft);
     final String text;
+    var isHint = false;
     if (complete) {
       text = '已完成';
     } else if (name.isEmpty) {
       text = '未填名称';
-    } else if (draft.itemType == null) {
-      text = '未选检修作业项';
-    } else {
+    } else if (draft.isCraft && (draft.craftTypeCode ?? '').isEmpty) {
+      text = '未选工艺类型';
+    } else if (draft.imagePaths.isEmpty) {
       text = '未拍照';
+    } else {
+      // 范围域未选作业类型：按"零部件缺失"提报
+      text = '按零部件缺失提报';
+      isHint = true;
     }
-    final bg = complete ? const Color(0xFFE7F7EE) : const Color(0xFFFDECEC);
-    final fg = complete ? const Color(0xFF18A058) : const Color(0xFFE5484D);
+    final bg = complete
+        ? const Color(0xFFE7F7EE)
+        : isHint
+            ? const Color(0xFFEAF1FE)
+            : const Color(0xFFFDECEC);
+    final fg = complete
+        ? const Color(0xFF18A058)
+        : isHint
+            ? _wsPrimary
+            : const Color(0xFFE5484D);
     return Container(
       margin: const EdgeInsets.only(top: 4),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -1015,8 +1127,77 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
     );
   }
 
-  /// 作业项下拉：浅蓝底的小下拉
+  /// 域切换分段控件：范围写实 · 工艺写实
+  Widget _domainSwitch(_MissingItemDraft draft) {
+    final items = [
+      _DomainSwitchItem(domain: 'SCOPE', label: '范围写实'),
+      _DomainSwitchItem(domain: 'CRAFT', label: '工艺写实'),
+    ];
+    return Container(
+      height: 28,
+      decoration: BoxDecoration(
+        color: const Color(0xFFF2F4F7),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        children: items.map((it) {
+          final selected = draft.domain == it.domain;
+          return Expanded(
+            child: GestureDetector(
+              onTap: () {
+                setState(() {
+                  draft.domain = it.domain;
+                  if (it.domain == 'SCOPE') {
+                    draft.craftTypeCode = null;
+                    draft.craftTypeName = '';
+                  } else {
+                    draft.itemType = null;
+                  }
+                });
+              },
+              child: Container(
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: selected ? Colors.white : Colors.transparent,
+                  borderRadius: BorderRadius.circular(6),
+                  boxShadow: selected
+                      ? const [
+                          BoxShadow(
+                            color: Color(0x1F000000),
+                            blurRadius: 2,
+                            offset: Offset(0, 1),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Text(
+                  it.label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: selected ? _wsPrimary : Colors.black54,
+                    fontWeight:
+                        selected ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  /// 作业项下拉：浅蓝底的小下拉。按域分别渲染
   Widget _typePill(_MissingItemDraft draft) {
+    // 范围域 → 检修作业类型；工艺域 → 工艺作业类型
+    if (draft.isCraft) {
+      return _craftTypePill(draft);
+    }
+    return _scopeTypePill(draft);
+  }
+
+  /// 范围域 - 检修作业类型下拉
+  Widget _scopeTypePill(_MissingItemDraft draft) {
     return Container(
       width: 86,
       height: 34,
@@ -1036,7 +1217,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
             color: Colors.black45,
           ),
           hint: const Text(
-            '选择检修作业项',
+            '检修作业项',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11, color: Colors.black45),
@@ -1045,15 +1226,64 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
           items: _itemTypes
               .map(
                 (e) => DropdownMenuItem<int>(
-                  value: e['dictCode'] as int,
+                  value: _toInt(e['dictCode']),
                   child: Text(
-                    e['dictLabel'] as String,
+                    _str(e['dictLabel']),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
               )
               .toList(),
           onChanged: (v) => setState(() => draft.itemType = v),
+        ),
+      ),
+    );
+  }
+
+  /// 工艺域 - 工艺类型下拉（T_CRAFT_TYPE）
+  Widget _craftTypePill(_MissingItemDraft draft) {
+    return Container(
+      width: 86,
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE7F7EE),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: (draft.craftTypeCode ?? '').isEmpty
+              ? null
+              : draft.craftTypeCode,
+          isExpanded: true,
+          isDense: true,
+          icon: const Icon(
+            Icons.keyboard_arrow_down,
+            size: 16,
+            color: Colors.black45,
+          ),
+          hint: const Text(
+            '工艺类型',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: Colors.black45),
+          ),
+          style: const TextStyle(fontSize: 11, color: Colors.black87),
+          items: _craftTypes
+              .map(
+                (e) => DropdownMenuItem<String>(
+                  value: _str(e['code']),
+                  child: Text(
+                    _str(e['name']),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              )
+              .toList(),
+          onChanged: (v) => setState(() {
+            draft.craftTypeCode = v;
+            draft.craftTypeName = _craftTypeLabel(v);
+          }),
         ),
       ),
     );
@@ -1172,10 +1402,15 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
     return _buildEditingItem(index, draft);
   }
 
-  /// 已填完的条目：一行展示 序号 / 名称 / 检修作业项 / 照片张数 / 已填，
+  /// 已填完的条目：一行展示 序号 / 名称 / 域标签 / 作业项 / 照片张数 / 已填，
   /// 点击重新展开修改
   Widget _buildCollapsedItem(int index, _MissingItemDraft draft) {
-    final typeName = _itemTypeLabel(draft.itemType);
+    final typeName = draft.isScope
+        ? _itemTypeLabel(draft.itemType)
+        : draft.craftTypeName;
+    final domainLabel = draft.isScope ? '范围' : '工艺';
+    final domainColor =
+        draft.isScope ? const Color(0xFF2F6FED) : const Color(0xFF14A3A3);
     final accent = _itemAccentColors[index % _itemAccentColors.length];
     return Container(
       margin: const EdgeInsets.only(top: 8),
@@ -1207,11 +1442,30 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: domainColor.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          domainLabel,
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: domainColor,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           draft.nameController.text.trim(),
-                          maxLines: 2,
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 14,
@@ -1220,11 +1474,11 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                         ),
                       ),
                       if (typeName.isNotEmpty) ...[
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 6),
                         Container(
-                          constraints: const BoxConstraints(maxWidth: 96),
+                          constraints: const BoxConstraints(maxWidth: 80),
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
+                            horizontal: 6,
                             vertical: 4,
                           ),
                           decoration: BoxDecoration(
@@ -1242,7 +1496,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                           ),
                         ),
                       ],
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       Text(
                         '${draft.imagePaths.length}张',
                         style: const TextStyle(
@@ -1250,7 +1504,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                           color: Colors.black45,
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -1305,6 +1559,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // 顶部：序号 + 域切换 + 折叠/关闭按钮
                     Row(
                       children: [
                         Text(
@@ -1315,23 +1570,8 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                           ),
                         ),
                         const SizedBox(width: 10),
-                        const Expanded(
-                          child: Text(
-                            '零部件名称（必填）',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.black45,
-                            ),
-                          ),
-                        ),
-                        const Text(
-                          '现场照片（必填）',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Colors.black45,
-                          ),
-                        ),
-                        const SizedBox(width: 2),
+                        Expanded(child: _domainSwitch(draft)),
+                        const SizedBox(width: 6),
                         if (complete)
                           InkWell(
                             onTap: () => setState(() => _editing = null),
@@ -1354,7 +1594,8 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 8),
+                    // 零部件名称 + 作业类型下拉 + 照片
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1367,7 +1608,6 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                                 focusNode: draft.nameFocus,
                                 maxLength: 255,
                                 minLines: 1,
-                                // 名称过长时按行换行展示
                                 maxLines: 3,
                                 keyboardType: TextInputType.multiline,
                                 textInputAction: TextInputAction.done,
@@ -1380,7 +1620,7 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                                   fontWeight: FontWeight.w500,
                                 ),
                                 decoration: const InputDecoration(
-                                  hintText: '请输入零部件名称',
+                                  hintText: '零部件名称（必填）',
                                   hintStyle: TextStyle(
                                     fontSize: 14,
                                     color: Colors.black26,
@@ -1402,14 +1642,29 @@ class _StationSubmitPageState extends State<StationSubmitPage> {
                       ],
                     ),
                     const SizedBox(height: 8),
+                    // 需记录数据项名称：范围域 → 范围数据项；工艺域 → 工艺数据项
                     TextField(
                       controller: draft.dataNameController,
                       style: const TextStyle(fontSize: 13),
                       textInputAction: TextInputAction.done,
                       decoration: _dataFieldDecoration(
-                        '需记录数据名称（选填，如：质量，高度）',
+                        draft.isScope
+                            ? '范围数据项（选填，多个用逗号分隔，如：质量，高度）'
+                            : '工艺数据项（选填，多个用逗号分隔，如：速度，电流）',
                       ),
                     ),
+                    // 工艺域专用：缺失工艺内容名称
+                    if (draft.isCraft) ...[
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: draft.craftContentController,
+                        style: const TextStyle(fontSize: 13),
+                        textInputAction: TextInputAction.done,
+                        decoration: _dataFieldDecoration(
+                          '缺失工艺内容名称（选填，多个用逗号分隔）',
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1553,21 +1808,65 @@ class _WorkstationPickerSheetState extends State<_WorkstationPickerSheet> {
   }
 }
 
+/// 域切换分段控件项
+class _DomainSwitchItem {
+  final String domain;
+  final String label;
+  const _DomainSwitchItem({required this.domain, required this.label});
+}
+
+/// 结论级别：缺失（红色） / 上游未核对（灰色）
+enum _ConclusionLevel { missing, unchecked }
+
+/// 单条核对结论（六类之一或未核对）
+class _MissingConclusion {
+  final int kind; // 1零部件缺失 2范围缺失 3范围数据项缺失 4工艺缺失 5工艺内容缺失 6工艺数据项缺失 99上游未核对
+  final String label;
+  final _ConclusionLevel level;
+  final String? detail;
+  const _MissingConclusion({
+    required this.kind,
+    required this.label,
+    required this.level,
+    this.detail,
+  });
+}
+
 class _MissingItemDraft {
   final TextEditingController nameController = TextEditingController();
   final FocusNode nameFocus = FocusNode();
 
   /// 需记录数据名称，多个名称用逗号分隔（如：质量，高度）
   final TextEditingController dataNameController = TextEditingController();
+
+  /// 缺失工艺内容名称（仅工艺域），多个用逗号分隔
+  final TextEditingController craftContentController = TextEditingController();
+
   final GlobalKey key = GlobalKey();
+
+  /// 写实域：SCOPE 范围写实（检修作业类型） / CRAFT 工艺写实（工艺作业类型）
+  String domain = 'SCOPE';
+
+  /// 范围域的检修作业类型 dictCode
   int? itemType;
+
+  /// 工艺域的工艺类型 code（T_CRAFT_TYPE）
+  String? craftTypeCode;
+
+  /// 工艺域的工艺类型名称（显示用）
+  String craftTypeName = '';
+
   final List<String> imagePaths = [];
   bool uploading = false;
+
+  bool get isScope => domain == 'SCOPE';
+  bool get isCraft => domain == 'CRAFT';
 
   void dispose() {
     nameController.dispose();
     nameFocus.dispose();
     dataNameController.dispose();
+    craftContentController.dispose();
   }
 }
 
@@ -1682,7 +1981,13 @@ class _ReportConfirmPage extends StatelessWidget {
     Map<String, dynamic> row,
   ) {
     final partName = _str(row['partName']);
-    final itemTypeName = _str(row['itemTypeName']);
+    final domainName = _str(row['domainName']);
+    final domain = _str(row['domain']);
+    final isScope = domain != 'CRAFT';
+    final typeName = _str(
+      isScope ? row['itemTypeName'] : row['craftTypeName'],
+    );
+    final craftContent = _str(row['craftContent']).trim();
     final dataName = _str(row['dataName']).trim();
     final images = (row['images'] is List)
         ? (row['images'] as List)
@@ -1690,6 +1995,8 @@ class _ReportConfirmPage extends StatelessWidget {
             .where((e) => e.isNotEmpty)
             .toList()
         : <String>[];
+    final domainColor =
+        isScope ? const Color(0xFF2F6FED) : const Color(0xFF14A3A3);
     return Container(
       margin: const EdgeInsets.only(top: 8),
       clipBehavior: Clip.antiAlias,
@@ -1725,6 +2032,27 @@ class _ReportConfirmPage extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: domainColor.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            domainName.isEmpty
+                                ? (isScope ? '范围写实' : '工艺写实')
+                                : domainName,
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: domainColor,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
                         Expanded(
                           child: Text(
                             partName.isEmpty ? '（未填写零部件）' : partName,
@@ -1736,11 +2064,11 @@ class _ReportConfirmPage extends StatelessWidget {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 6),
                         Container(
-                          constraints: const BoxConstraints(maxWidth: 110),
+                          constraints: const BoxConstraints(maxWidth: 100),
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
+                            horizontal: 10,
                             vertical: 6,
                           ),
                           decoration: BoxDecoration(
@@ -1748,7 +2076,7 @@ class _ReportConfirmPage extends StatelessWidget {
                             borderRadius: BorderRadius.circular(14),
                           ),
                           child: Text(
-                            itemTypeName.isEmpty ? '未选类型' : itemTypeName,
+                            typeName.isEmpty ? '未选类型' : typeName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1757,7 +2085,7 @@ class _ReportConfirmPage extends StatelessWidget {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
                         const Text(
                           '照片',
                           style: TextStyle(fontSize: 11, color: Colors.black45),
@@ -1781,7 +2109,6 @@ class _ReportConfirmPage extends StatelessWidget {
                             ),
                           )
                         else
-                          // 与填报页一致：只展示第一张，点击翻看全部
                           _RemoteThumb(
                             path: images.first,
                             size: 34,
@@ -1800,7 +2127,18 @@ class _ReportConfirmPage extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(top: 6, left: 24),
                         child: Text(
-                          '需记录数据名称：$dataName',
+                          '${isScope ? '范围' : '工艺'}数据项：$dataName',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.black54,
+                          ),
+                        ),
+                      ),
+                    if (!isScope && craftContent.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4, left: 24),
+                        child: Text(
+                          '缺失工艺内容：$craftContent',
                           style: const TextStyle(
                             fontSize: 12,
                             color: Colors.black54,
@@ -2231,12 +2569,52 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
   }
 
   Widget _ledgerItem(int number, Map<String, dynamic> item) {
-    final partName = _str(_pickValue(item, const ['partName', 'name', 'partContent'])).trim();
-    final itemType = _toInt(_pickValue(item, const ['itemType', 'itemTypeCode', 'type']));
-    final typeLabel =
-        itemType == null ? '' : (widget.itemTypeLabels[itemType] ?? '');
-    final configured = _pickValue(
-        item, const ['configured', 'isConfigured', 'configExist']);
+    final partName =
+        _str(_pickValue(item, const ['partName', 'name', 'partContent']))
+            .trim();
+
+    // 域：范围 SCOPE / 工艺 CRAFT（明细级权威值）
+    final domain =
+        _str(_pickValue(item, const ['reportDomain', 'domain'])).trim();
+    final isScope = domain.isEmpty || domain == 'SCOPE';
+    final domainName = _str(item['reportDomainName']).trim();
+    final domainLabel =
+        domainName.isNotEmpty ? domainName : (isScope ? '范围' : '工艺');
+    final domainColor =
+        isScope ? const Color(0xFF2F6FED) : const Color(0xFF14A3A3);
+
+    // 类型名：范围域取作业类型，工艺域取工艺类型
+    final itemType =
+        _toInt(_pickValue(item, const ['itemType', 'itemTypeCode']));
+    final itemTypeName = _str(item['itemTypeName']).trim();
+    final craftTypeCode =
+        _str(_pickValue(item, const ['craftTypeCode', 'craftType'])).trim();
+    final craftTypeName = _str(item['craftTypeName']).trim();
+    final typeLabel = isScope
+        ? (itemTypeName.isNotEmpty
+            ? itemTypeName
+            : (itemType == null
+                ? ''
+                : (widget.itemTypeLabels[itemType] ?? '')))
+        : (craftTypeName.isNotEmpty ? craftTypeName : craftTypeCode);
+
+    // 提报类型（服务端推导）：1 零部件缺失 / 2 作业类型缺失 / 3 工艺内容缺失 / 4 工艺数据缺失
+    final missingTypeLabel = switch (_toInt(item['missingType'])) {
+      1 => '零部件缺失',
+      2 => '作业类型缺失',
+      3 => '工艺内容缺失',
+      4 => '工艺数据缺失',
+      _ => '',
+    };
+
+    // 工艺内容（提报值 / 后台核对未命中）、工艺数据项（后台核对未命中）
+    final craftContents =
+        _nameList(item, const ['craftContentNameList', 'craftContentNames']);
+    final craftMissContents =
+        _nameList(item, const ['craftMissContentNames']);
+    final craftMissDataItems =
+        _nameList(item, const ['craftMissDataItemNames']);
+
     final images = _mediaList(_pickValue(item, const [
       'imageUrlList',
       'imageList',
@@ -2247,8 +2625,15 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
     ]));
     final dataNames = _dataItemNames(item);
 
-    var configText = '';
-    var configColor = Colors.black38;
+    // 六类核对结论（checkSummary / resultList）
+    final conclusions = _parseLedgerConclusions(item);
+    final summaryText = _str(item['checkSummary']).trim();
+    final checked =
+        (_toInt(item['checkStatus']) ?? 0) == 1 || summaryText.isNotEmpty;
+
+    // configured 三态：true 已存在 / false 缺失 / null 无法核对
+    final configured = _pickValue(
+        item, const ['configured', 'isConfigured', 'configExist']);
     final configuredText = _str(configured).trim().toLowerCase();
     final isConfigured = configured == true ||
         configured == 1 ||
@@ -2258,12 +2643,6 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
         configured == 0 ||
         configuredText == 'false' ||
         configuredText == '0';
-    if (isConfigured) {
-      configText = '核对：工位配置中已存在';
-    } else if (isMissing) {
-      configText = '核对：缺失';
-      configColor = const Color(0xFFE34D59);
-    }
 
     return Padding(
       padding: const EdgeInsets.only(top: 6),
@@ -2273,6 +2652,29 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
           Text.rich(
             TextSpan(
               children: [
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: domainColor.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: Text(
+                      domainLabel,
+                      style: TextStyle(
+                        fontSize: 10,
+                        height: 1.3,
+                        color: domainColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
                 TextSpan(
                   text:
                       '$number. ${partName.isEmpty ? '（未填写零部件）' : partName}',
@@ -2292,20 +2694,87 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          if (configText.isNotEmpty)
+          // 提报类型（现场写实结论：零部件缺失 / 作业类型缺失 / 工艺内容缺失 / 工艺数据缺失）
+          if (missingTypeLabel.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 2),
+              padding: const EdgeInsets.only(top: 3),
               child: Text(
-                configText,
-                style: TextStyle(fontSize: 12, color: configColor),
+                '提报类型：$missingTypeLabel',
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+            ),
+          // 六类后台核对结论
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (conclusions.isNotEmpty)
+                  ...conclusions.map((c) => _conclusionChip(c))
+                else if (!checked)
+                  _plainChip(
+                    '待后台核对',
+                    const Color(0xFFF2F4F7),
+                    const Color(0xFF8F959E),
+                  )
+                else
+                  _plainChip(
+                    '无缺失',
+                    const Color(0xFFE7F7EE),
+                    const Color(0xFF18A058),
+                  ),
+                if (isMissing)
+                  _plainChip(
+                    '工位配置中不存在',
+                    const Color(0x1FE34D59),
+                    const Color(0xFFE34D59),
+                  )
+                else if (isConfigured)
+                  _plainChip(
+                    '工位配置中已存在',
+                    const Color(0xFFF2F4F7),
+                    const Color(0xFF8F959E),
+                  ),
+              ],
+            ),
+          ),
+          if (!isScope && craftContents.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                '缺失工艺内容：${craftContents.join('、')}',
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
               ),
             ),
           if (dataNames.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 2),
+              padding: const EdgeInsets.only(top: 3),
               child: Text(
-                '需记录数据：${dataNames.join('、')}',
+                '${isScope ? '范围' : '工艺'}数据项：${dataNames.join('、')}',
                 style: const TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+            ),
+          if (!isScope && craftMissContents.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                '核对未命中工艺内容：${craftMissContents.join('、')}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Color(0xFFE34D59),
+                ),
+              ),
+            ),
+          if (!isScope && craftMissDataItems.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                '核对未命中工艺数据：${craftMissDataItems.join('、')}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Color(0xFFE34D59),
+                ),
               ),
             ),
           if (images.isNotEmpty)
@@ -2328,6 +2797,209 @@ class _WorkstationLedgerPageState extends State<_WorkstationLedgerPage> {
         ],
       ),
     );
+  }
+
+  /// 从后端返回的 resultList / checkSummary 解析六类结论（零部件/范围/范围数据项/工艺/工艺内容/工艺数据项缺失）
+  static List<_MissingConclusion> _parseLedgerConclusions(Map<String, dynamic> item) {
+    final out = <_MissingConclusion>[];
+    final seen = <int>{};
+
+    // 先拿 checkSummary（手持机接口返回的结论摘要文本，如"作业范围缺失"）
+    final summaryRaw = item['checkSummary'];
+    final summaryText = summaryRaw is String ? summaryRaw.trim() : '';
+
+    // 再拿 resultList（明细列表，每条含 reasonCode / checkDimension / missingStatus）
+    final resultList =
+        item['resultList'] ?? item['results'] ?? item['checkResultList'];
+    List? list;
+    if (resultList is List) list = resultList;
+
+    final domain =
+        _str(_pickValue(item, const ['reportDomain', 'domain'])).trim();
+    final isCraft = domain == 'CRAFT';
+
+    void emit({
+      required int kind,
+      required String label,
+      _ConclusionLevel level = _ConclusionLevel.missing,
+      String? detail,
+    }) {
+      if (!seen.add(kind)) return;
+      out.add(_MissingConclusion(
+        kind: kind,
+        label: label,
+        level: level,
+        detail: detail,
+      ));
+    }
+
+    // 结论摘要文本 → 六类结论
+    void emitByToken(String token) {
+      final t = token.trim();
+      if (t.isEmpty || t.contains('无缺失')) return;
+      if (t.contains('零部件')) {
+        emit(kind: 1, label: '零部件缺失');
+      } else if (t.contains('工艺内容')) {
+        emit(kind: 5, label: '工艺内容缺失');
+      } else if (t.contains('数据')) {
+        if (isCraft) {
+          emit(kind: 6, label: '工艺数据项缺失');
+        } else {
+          emit(kind: 3, label: '范围数据项缺失');
+        }
+      } else if (t.contains('工艺')) {
+        emit(kind: 4, label: '工艺缺失');
+      } else if (t.contains('范围') || t.contains('作业项')) {
+        // 后端 ITEM_MISSING（缺作业项）归并到范围缺失
+        emit(kind: 2, label: '范围缺失');
+      }
+    }
+
+    // ---- checkSummary 文本优先 ----
+    if (summaryText.isNotEmpty) {
+      final text = summaryText.replaceAll('，', '、').replaceAll(',', '、');
+      for (final token in text.split('、')) {
+        emitByToken(token);
+      }
+    }
+
+    // ---- 工艺核对未命中名单补充 ----
+    if (isCraft) {
+      if (_nameList(item, const ['craftMissContentNames']).isNotEmpty) {
+        emit(kind: 5, label: '工艺内容缺失');
+      }
+      if (_nameList(item, const ['craftMissDataItemNames']).isNotEmpty) {
+        emit(kind: 6, label: '工艺数据项缺失');
+      }
+    }
+
+    // ---- resultList 兜底 ----
+    if (list != null && list.isNotEmpty) {
+      for (final raw in list) {
+        if (raw is! Map) continue;
+        final m = Map<String, dynamic>.from(raw);
+        // 只取判缺失的维度；上游缺失不重复展示
+        if (_toInt(_pickValue(m, const ['missingStatus'])) != 1) continue;
+        final configured = _boolOf(m, 'configured', 'configExist');
+        if (configured) continue; // 已命中的维度不算缺失
+
+        final reasonCode =
+            _str(_pickValue(m, const ['reasonCode', 'reason', 'code'])).trim();
+        final checkDim = _toInt(_pickValue(
+            m, const ['checkDimension', 'dimension', 'dim'])) ?? 0;
+        final missingType = _toInt(_pickValue(
+            m, const ['missingType', 'subType', 'type'])) ?? 0;
+        final rowDomain =
+            _str(_pickValue(m, const ['reportDomain', 'domain'])).trim();
+        final rowIsCraft = rowDomain == 'CRAFT' || isCraft;
+        final detail =
+            _str(_pickValue(m, const ['description', 'detail', 'msg'])).trim();
+
+        // 优先 reasonCode
+        switch (reasonCode) {
+          case 'PART_MISSING':
+            emit(kind: 1, label: '零部件缺失', level: _ConclusionLevel.missing, detail: detail);
+            continue;
+          case 'SCOPE_MISSING':
+          case 'ITEM_MISSING':
+            emit(kind: 2, label: '范围缺失', level: _ConclusionLevel.missing, detail: detail);
+            continue;
+          case 'CRAFT_CATALOG_MISSING':
+          case 'CRAFT_TYPE_MISSING':
+            emit(kind: 4, label: '工艺缺失', level: _ConclusionLevel.missing, detail: detail);
+            continue;
+          case 'CRAFT_CONTENT_MISSING':
+            emit(kind: 5, label: '工艺内容缺失', level: _ConclusionLevel.missing, detail: detail);
+            continue;
+          case 'UPSTREAM_MISSING':
+            emit(kind: 99, label: '上游未核对', level: _ConclusionLevel.unchecked, detail: detail);
+            continue;
+          case 'DATA_ITEM_MISSING':
+            // DATA_ITEM_MISSING 按域区分：工艺域→工艺数据项，范围域→范围数据项
+            if (missingType == 4 || rowIsCraft) {
+              emit(kind: 6, label: '工艺数据项缺失', level: _ConclusionLevel.missing, detail: detail);
+            } else {
+              emit(kind: 3, label: '范围数据项缺失', level: _ConclusionLevel.missing, detail: detail);
+            }
+            continue;
+        }
+
+        // 再按 checkDimension + missingType 兜底
+        switch (checkDim) {
+          case 1:
+            emit(kind: 1, label: '零部件缺失', level: _ConclusionLevel.missing, detail: detail);
+            break;
+          case 2:
+            emit(kind: 2, label: '范围缺失', level: _ConclusionLevel.missing, detail: detail);
+            break;
+          case 4:
+            if (rowIsCraft && missingType == 3) {
+              emit(kind: 5, label: '工艺内容缺失', level: _ConclusionLevel.missing, detail: detail);
+            } else if (rowIsCraft && missingType == 4) {
+              emit(kind: 6, label: '工艺数据项缺失', level: _ConclusionLevel.missing, detail: detail);
+            } else {
+              emit(kind: 4, label: '工艺缺失', level: _ConclusionLevel.missing, detail: detail);
+            }
+            break;
+          case 5:
+            if (missingType == 4 || rowIsCraft) {
+              emit(kind: 6, label: '工艺数据项缺失', level: _ConclusionLevel.missing, detail: detail);
+            } else {
+              emit(kind: 3, label: '范围数据项缺失', level: _ConclusionLevel.missing, detail: detail);
+            }
+            break;
+        }
+      }
+    }
+
+    // 固定顺序：零部件 → 范围 → 范围数据项 → 工艺 → 工艺内容 → 工艺数据项
+    out.sort((a, b) => a.kind.compareTo(b.kind));
+    return out;
+  }
+
+  /// 普通结论徽标
+  Widget _plainChip(String text, Color bg, Color fg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 11, height: 1.3, color: fg),
+      ),
+    );
+  }
+
+  /// 结论徽标（缺失红色、未核对灰色）
+  Widget _conclusionChip(_MissingConclusion c) {
+    final bg = c.level == _ConclusionLevel.missing
+        ? const Color(0x1FE34D59)
+        : const Color(0xFFF2F4F7);
+    final fg = c.level == _ConclusionLevel.missing
+        ? const Color(0xFFE34D59)
+        : const Color(0xFF8F959E);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Text(
+        c.label,
+        style: TextStyle(fontSize: 11, height: 1.3, color: fg),
+      ),
+    );
+  }
+
+  static bool _boolOf(Map<String, dynamic> m, String key, [String? codeKey]) {
+    final v = m[key];
+    if (v == true || v == 1) return true;
+    if (v is String && v.toLowerCase() == 'true') return true;
+    if (codeKey != null && (m['reasonCode'] == codeKey || m['code'] == codeKey))
+      return true;
+    return false;
   }
 }
 

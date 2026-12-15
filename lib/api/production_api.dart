@@ -2825,7 +2825,8 @@ class ProductApi extends AppApi {
     }
   }
 
-  /// 作业类型下拉
+  /// 范围域作业类型下拉（检修作业类型 T_TECH_ITEM_TYPE）
+  /// category：0 机车检修（工位场景一般用它）、1 配件检修；不传返回全部启用项
   Future<List<Map<String, dynamic>>> getWorkstationMissingItemTypes({
     int? category,
   }) async {
@@ -2839,6 +2840,45 @@ class ProductApi extends AppApi {
       return _asListOfMaps(r.data);
     } catch (e) {
       _handleException(e);
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  /// 工艺域工艺类型下拉（T_CRAFT_TYPE）
+  /// 主接口：GET /subparts/craftType/selectAll
+  /// 兜底：GET /subparts/workstationMissingApp/craftType/list（对接说明 3.7）
+  Future<List<Map<String, dynamic>>> getWorkstationCraftTypes({
+    String? typeCode,
+    String? repairProcCode,
+  }) async {
+    final params = <String, dynamic>{
+      if (typeCode != null && typeCode.isNotEmpty) 'typeCode': typeCode,
+      if (repairProcCode != null && repairProcCode.isNotEmpty)
+        'repairProcCode': repairProcCode,
+    };
+    final primary = await _getCraftTypeList(
+      '/subparts/craftType/selectAll',
+      params,
+    );
+    if (primary.isNotEmpty) return primary;
+    return _getCraftTypeList(
+      '/subparts/workstationMissingApp/craftType/list',
+      params,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> _getCraftTypeList(
+    String path,
+    Map<String, dynamic> params,
+  ) async {
+    try {
+      logger.i('[工艺类型] GET $path 参数=$params');
+      final r = await AppApi.dio.get(path, queryParameters: params);
+      final list = _asListOfMaps(r.data);
+      logger.i('[工艺类型] $path 解析条数=${list.length} 原始响应=${_jsonText(r.data)}');
+      return list;
+    } catch (e) {
+      logger.w('[工艺类型] $path 请求异常：$e');
       return const <Map<String, dynamic>>[];
     }
   }

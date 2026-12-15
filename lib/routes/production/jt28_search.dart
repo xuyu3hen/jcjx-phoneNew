@@ -34,6 +34,26 @@ const Map<int, String> kJt28DispatchStatusText = {
   95: '已放行',
 };
 
+/// 机统28派工类别（提报时选择的派工方式 dispatchMode）
+const Map<int, String> kJt28DispatchModeText = {
+  1: '安指派工',
+  2: '自检自修',
+  3: '车间派工',
+};
+
+/// 解析机统28行的派工类别：优先 dispatchMode，缺失时按 dispatchModeName 文案反查
+int? jt28ResolveDispatchMode(Map<String, dynamic> item) {
+  final dm = item['dispatchMode'];
+  final v = dm is num ? dm.toInt() : int.tryParse(dm?.toString() ?? '');
+  if (v != null) return v;
+  final name = item['dispatchModeName']?.toString() ?? '';
+  if (name.isEmpty) return null;
+  for (final e in kJt28DispatchModeText.entries) {
+    if (name.contains(e.value)) return e.key;
+  }
+  return null;
+}
+
 /// 机统28派工状态（10-95）颜色
 const Map<int, Color> kJt28DispatchStatusColor = {
   10: Color(0xFFD97706),

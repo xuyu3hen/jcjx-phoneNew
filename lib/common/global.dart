@@ -73,10 +73,12 @@ class Global {
   static List<Map<String, dynamic>> cachedRepairMainNodeInfoC4 = [];
   static List<Map<String, dynamic>> cachedRepairMainNodeInfoC5 = [];
   static List<Map<String, dynamic>> cachedRepairMainNodeInfoLinXiu = [];
-  // C4/C5/临修 对应的修程 code（从修程列表匹配后缓存，供详情页→作业进度页带入查工序节点）
+  static List<Map<String, dynamic>> cachedRepairMainNodeInfoD4 = [];
+  // C4/C5/临修/D4 对应的修程 code（从修程列表匹配后缓存，供详情页→作业进度页带入查工序节点）
   static String? repairProcCodeC4;
   static String? repairProcCodeC5;
   static String? repairProcCodeLinXiu;
+  static String? repairProcCodeD4;
   static bool isRepairTrainDataLoaded = false;
   static DateTime? repairTrainDataLoadTime;
   // 全部机车派工预加载 Future：开工点名/检修进度页复用，避免重复请求
@@ -91,6 +93,7 @@ class Global {
   static List<Map<String, dynamic>> cachedUserRepairMainNodeInfoC4 = [];
   static List<Map<String, dynamic>> cachedUserRepairMainNodeInfoC5 = [];
   static List<Map<String, dynamic>> cachedUserRepairMainNodeInfoLinXiu = [];
+  static List<Map<String, dynamic>> cachedUserRepairMainNodeInfoD4 = [];
   static bool isUserRepairTrainDataLoaded = false;
   static DateTime? userRepairTrainDataLoadTime;
   // 用户机车作业预加载 Future：登录/首页触发的在途查询，页面进入时 await 复用，避免重复请求
@@ -164,10 +167,12 @@ class Global {
     cachedRepairMainNodeInfoC4.clear();
     cachedRepairMainNodeInfoC5.clear();
     cachedRepairMainNodeInfoLinXiu.clear();
+    cachedRepairMainNodeInfoD4.clear();
     cachedRepairProgressData.clear();
     cachedUserRepairMainNodeInfoC4.clear();
     cachedUserRepairMainNodeInfoC5.clear();
     cachedUserRepairMainNodeInfoLinXiu.clear();
+    cachedUserRepairMainNodeInfoD4.clear();
     phoneChildrenMetaTitles.clear();
     phoneChildrenRouteNames.clear();
 
@@ -258,8 +263,8 @@ class Global {
       return false;
     }
 
-    // C4 / C5 / 临修 并行查询，分项记录成功与否
-    const targets = ['C4', 'C5', '临修'];
+    // C4 / C5 / 临修 / D4 并行查询，分项记录成功与否
+    const targets = ['C4', 'C5', '临修', 'D4'];
     final tasks = <Future<bool>>[];
     for (final target in targets) {
       String? procCode;
@@ -282,6 +287,7 @@ class Global {
         if (target == 'C4') Global.repairProcCodeC4 = procCode;
         else if (target == 'C5') Global.repairProcCodeC5 = procCode;
         else if (target == '临修') Global.repairProcCodeLinXiu = procCode;
+        else if (target == 'D4') Global.repairProcCodeD4 = procCode;
         logger.i('[Global] 缓存修程 code: $target => $procCode');
         tasks.add(_loadRepairTrainDataByCode(target, procCode));
       }
@@ -311,15 +317,22 @@ class Global {
       final data = await ProductApi()
           .getRepairingAllTrainEntryByRepairProcCode(
               queryParametrs: {'repairProcCode': code});
-      final mapped = data
+      var mapped = data
           .map((e) => e is Map<String, dynamic>
               ? e
               : Map<String,dynamic>.from(e as Map))
           .toList();
+      // D4 当前未配置工序主节点：分组接口只能返回空数组，
+      // 回退为按修程直接查在修车辆，包装成单一分组展示
+      if (mapped.isEmpty && name == 'D4') {
+        mapped = await _loadTrainEntriesWithoutMainNode(code);
+      }
       if (name == 'C4') {
         cachedRepairMainNodeInfoC4 = mapped;
       } else if (name == 'C5') {
         cachedRepairMainNodeInfoC5 = mapped;
+      } else if (name == 'D4') {
+        cachedRepairMainNodeInfoD4 = mapped;
       } else {
         cachedRepairMainNodeInfoLinXiu = mapped;
       }
@@ -328,6 +341,40 @@ class Global {
       AppLogger.logger.e('加载 $name 数据失败: $e');
       return false;
     }
+  }
+
+  // 修程未配置工序主节点时的兜底：按修程查在修车辆，包装成一个分组
+  static Future<List<Map<String, dynamic>>> _loadTrainEntriesWithoutMainNode(
+    String procCode,
+  ) async {
+    final raw = await ProductApi().getTrainEntryDynamic({
+      'repairProcCode': procCode,
+      'complete': 0,
+      'pageNum': 0,
+      'pageSize': 0,
+    });
+    dynamic rows = raw;
+    if (rows is Map) {
+      rows = rows['rows'] ?? rows['records'] ?? rows['data'] ?? [];
+    }
+    if (rows is! List) return const [];
+    final trains = rows
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    if (trains.isEmpty) return const [];
+    for (final t in trains) {
+      t['repairMainNodeCode'] ??= '';
+      t['repairMainNodeName'] ??= '未配置工序节点';
+    }
+    return [
+      {
+        'repairMainNodeCode': '',
+        'repairMainNodeName': '未配置工序节点',
+        'count': trains.length,
+        'trainEntryList': trains,
+      }
+    ];
   }
 
   // 预加载检修进度数据（内部版本，返回 List<RepairGroup> 方便外面复用 Future）
@@ -509,8 +556,8 @@ class Global {
       return false;
     }
 
-    // C4 / C5 / 临修 并行查询，分项记录成功与否
-    const targets = ['C4', 'C5', '临修'];
+    // C4 / C5 / 临修 / D4 并行查询，分项记录成功与否
+    const targets = ['C4', 'C5', '临修', 'D4'];
     final tasks = <Future<bool>>[];
     for (final target in targets) {
       String? procCode;
@@ -554,21 +601,64 @@ class Global {
     String code,
     int userId,
   ) async {
+    List<Map<String, dynamic>> data;
     try {
-      final data = await ProductApi()
+      data = await ProductApi()
           .getRepairingTrainEntryByUserIdAndRepairProcCode(
               queryParametrs: {'userId': userId, 'repairProcCode': code});
-      if (name == 'C4') {
-        cachedUserRepairMainNodeInfoC4 = data;
-      } else if (name == 'C5') {
-        cachedUserRepairMainNodeInfoC5 = data;
-      } else {
-        cachedUserRepairMainNodeInfoLinXiu = data;
-      }
-      return true;
     } catch (e) {
-      AppLogger.logger.e('加载用户 $name 数据失败: $e');
-      return false;
+      // D4 未配置工序主节点时该接口会报 SQL 错误，走下面的兜底
+      if (name != 'D4') {
+        AppLogger.logger.e('加载用户 $name 数据失败: $e');
+        return false;
+      }
+      AppLogger.logger.w('用户 D4 分组接口异常，改用兜底查询: $e');
+      data = const [];
     }
+    // D4 无工序主节点：回退为该用户全部作业机车中按修程过滤
+    if (data.isEmpty && name == 'D4') {
+      data = await _loadUserTrainEntriesWithoutMainNode(userId, code);
+    }
+    if (name == 'C4') {
+      cachedUserRepairMainNodeInfoC4 = data;
+    } else if (name == 'C5') {
+      cachedUserRepairMainNodeInfoC5 = data;
+    } else if (name == 'D4') {
+      cachedUserRepairMainNodeInfoD4 = data;
+    } else {
+      cachedUserRepairMainNodeInfoLinXiu = data;
+    }
+    return true;
+  }
+
+  // 用户作业数据兜底：查用户全部作业机车后按修程过滤，包装成单一分组
+  static Future<List<Map<String, dynamic>>> _loadUserTrainEntriesWithoutMainNode(
+    int userId,
+    String procCode,
+  ) async {
+    final raw = await ProductApi()
+        .getRepairingTrainEntryByUserId(queryParametrs: {'userId': userId});
+    if (raw is! List) return const [];
+    final trains = <Map<String, dynamic>>[];
+    for (final e in raw) {
+      if (e is! Map) continue;
+      final t = Map<String, dynamic>.from(e);
+      if ((t['repairProcCode']?.toString() ?? '') == procCode) {
+        trains.add(t);
+      }
+    }
+    if (trains.isEmpty) return const [];
+    for (final t in trains) {
+      t['repairMainNodeCode'] ??= '';
+      t['repairMainNodeName'] ??= '未配置工序节点';
+    }
+    return [
+      {
+        'repairMainNodeCode': '',
+        'repairMainNodeName': '未配置工序节点',
+        'count': trains.length,
+        'trainEntryList': trains,
+      }
+    ];
   }
 }

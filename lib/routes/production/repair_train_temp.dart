@@ -23,6 +23,8 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
 
   int count3 = 0;
 
+  int count4 = 0;
+
   String _currentProcTag = '';
 
   String _currentScheduleTag = '';
@@ -135,7 +137,8 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
   bool _globalCacheHasAnyData() =>
       Global.cachedRepairMainNodeInfoC4.isNotEmpty ||
       Global.cachedRepairMainNodeInfoC5.isNotEmpty ||
-      Global.cachedRepairMainNodeInfoLinXiu.isNotEmpty;
+      Global.cachedRepairMainNodeInfoLinXiu.isNotEmpty ||
+      Global.cachedRepairMainNodeInfoD4.isNotEmpty;
 
   // 采用 Global 缓存并刷新本页状态
   void _adoptGlobalCache() {
@@ -143,7 +146,8 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
       repairMainNodeInfo = Global.cachedRepairMainNodeInfoC4;
       repairMainNodeInfo1 = Global.cachedRepairMainNodeInfoC5;
       repairMainNodeInfo2 = Global.cachedRepairMainNodeInfoLinXiu;
-      count1 = count2 = count3 = 0;
+      repairMainNodeInfo3 = Global.cachedRepairMainNodeInfoD4;
+      count1 = count2 = count3 = count4 = 0;
       for (final e in repairMainNodeInfo) {
         count1 += (e['count'] as int? ?? 0);
       }
@@ -152,6 +156,9 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
       }
       for (final e in repairMainNodeInfo2) {
         count3 += (e['count'] as int? ?? 0);
+      }
+      for (final e in repairMainNodeInfo3) {
+        count4 += (e['count'] as int? ?? 0);
       }
       _isLoading = false;
       _loadError = false;
@@ -198,6 +205,9 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
 
   //临修
   List<Map<String, dynamic>> repairMainNodeInfo2 = [];
+
+  //D4
+  List<Map<String, dynamic>> repairMainNodeInfo3 = [];
 
   @override
   Widget build(BuildContext context) {
@@ -458,6 +468,72 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
                   ),
                 ),
               ),
+              // 标签：D4（未配置工序节点时按修程平铺在修车辆）
+              Expanded(
+                child: GestureDetector(
+                  onTap: () {
+                    if (_currentTab != 3) {
+                      setState(() {
+                        _currentTab = 3;
+                      });
+                      // 延迟加载第一个工序节点的内容，提高响应速度
+                      Future.microtask(() => _loadFirstProcessNode(3));
+                    }
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          color: _currentTab == 3
+                              ? Colors.purple
+                              : Colors.transparent,
+                          width: 3.0,
+                        ),
+                      ),
+                    ),
+                    child: Stack(
+                      alignment: Alignment.topRight,
+                      children: [
+                        Center(
+                          child: Text(
+                            'D4',
+                            style: TextStyle(
+                              fontSize: 18,
+                              color: _currentTab == 3
+                                  ? Colors.purple
+                                  : Colors.grey,
+                              fontWeight: _currentTab == 3
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                        // 红点提示（动态显示）
+                        if (count4 > 0)
+                          Container(
+                            width: 22,
+                            height: 22,
+                            margin: const EdgeInsets.only(right: 12, top: 2),
+                            decoration: const BoxDecoration(
+                              color: Colors.red,
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '$count4',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -475,6 +551,8 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
       procList = repairMainNodeInfo1;
     } else if (tabIndex == 2) {
       procList = repairMainNodeInfo2;
+    } else if (tabIndex == 3) {
+      procList = repairMainNodeInfo3;
     }
 
     // 更新工序节点页面数据
@@ -534,6 +612,8 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
       repairMainNodePage = repairMainNodeInfo1;
     } else if (_currentTab == 2) {
       repairMainNodePage = repairMainNodeInfo2;
+    } else if (_currentTab == 3) {
+      repairMainNodePage = repairMainNodeInfo3;
     }
     final procList = repairMainNodePage;
     final children = <Widget>[];
@@ -799,10 +879,11 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
       }
     }
 
-    // 在所有三个标签页中搜索
+    // 在所有标签页中搜索
     searchInNodeList(repairMainNodeInfo);
     searchInNodeList(repairMainNodeInfo1);
     searchInNodeList(repairMainNodeInfo2);
+    searchInNodeList(repairMainNodeInfo3);
 
     if (foundTrains.isNotEmpty) {
       setState(() {
@@ -828,6 +909,11 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
       itemBuilder: (context, index) {
         final loco = repairTrainInfo[index];
         final timeFormat = DateFormat('yyyy-MM-dd HH:mm:ss');
+        // D4 等无工序节点的修程走 trainEntry/selectAll 兜底，停留地点字段名不同需兼容
+        final stopPlaceText =
+            (loco['stopPlace'] ?? loco['stoppingPlace'] ?? '').toString().trim();
+        final mainNodeText =
+            (loco['repairMainNodeName'] ?? '').toString().trim();
         return GestureDetector(
           onTap: () {
             if (repairTrainInfo.isNotEmpty && index < repairTrainInfo.length) {
@@ -836,6 +922,7 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
               if (_currentTab == 0) repairProcCode = Global.repairProcCodeC4;
               else if (_currentTab == 1) repairProcCode = Global.repairProcCodeC5;
               else if (_currentTab == 2) repairProcCode = Global.repairProcCodeLinXiu;
+              else if (_currentTab == 3) repairProcCode = Global.repairProcCodeD4;
               print('[检修进度列表→详情] tab=$_currentTab repairProcCode=$repairProcCode');
               Navigator.push(
                 context,
@@ -881,14 +968,14 @@ class _TrainRepairTempManageState extends State<TrainRepairTempManage> {
                         ),
                       const SizedBox(height: 8),
                       Text(
-                          "停留机车地点：${loco['stopPlace'] != "null-null" ? loco['stopPlace'] : ''}",
+                          "停留机车地点：${stopPlaceText == 'null-null' || stopPlaceText == 'null' ? '' : stopPlaceText}",
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
                           )),
                       const SizedBox(height: 8),
                       Text(
-                          "工序节点：${loco['repairMainNodeName'] != '' ? loco['repairMainNodeName'] : ''}",
+                          "工序节点：$mainNodeText",
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
@@ -1693,9 +1780,17 @@ class _PreparationDetailPageState extends State<PreparationDetailPage> {
         // 每一项单独一行显示
         _InfoItem(
             label: '停留地点',
-            value: widget.locoInfo?['stopPlace'] != 'null-null'
-                ? (widget.locoInfo?['stopPlace'] ?? '无')
-                : '无'),
+            // D4 等无工序节点的修程走 trainEntry/selectAll，字段名为 stoppingPlace
+            value: (widget.locoInfo?['stopPlace'] ??
+                        widget.locoInfo?['stoppingPlace'] ??
+                        '无')
+                    .toString() ==
+                'null-null'
+                ? '无'
+                : (widget.locoInfo?['stopPlace'] ??
+                        widget.locoInfo?['stoppingPlace'] ??
+                        '无')
+                    .toString()),
         const SizedBox(height: 8),
         // 每一项单独一行显示
         _InfoItem(
@@ -2266,9 +2361,17 @@ class _InspectionPackagePageState extends State<InspectionPackagePage> {
         // 每一项单独一行显示
         _InfoItem(
             label: '停留地点',
-            value: widget.locoInfo?['stopPlace'] != 'null-null'
-                ? (widget.locoInfo?['stopPlace'] ?? '无')
-                : '无'),
+            // D4 等无工序节点的修程走 trainEntry/selectAll，字段名为 stoppingPlace
+            value: (widget.locoInfo?['stopPlace'] ??
+                        widget.locoInfo?['stoppingPlace'] ??
+                        '无')
+                    .toString() ==
+                'null-null'
+                ? '无'
+                : (widget.locoInfo?['stopPlace'] ??
+                        widget.locoInfo?['stoppingPlace'] ??
+                        '无')
+                    .toString()),
         const SizedBox(height: 8),
         _InfoItem(
             label: '工序节点',

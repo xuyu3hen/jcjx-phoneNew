@@ -31,6 +31,8 @@ class _Jt28DispatchTabState extends State<Jt28DispatchTab> {
   final List<Map<String, dynamic>> _deptTree = [];
   List<Map<String, dynamic>> _rows = [];
   bool _loading = true;
+  // 派工类别：1 安指派工 / 2 自检自修 / 3 车间派工
+  int? _dispatchModeFilter;
 
   @override
   void initState() {
@@ -107,6 +109,18 @@ class _Jt28DispatchTabState extends State<Jt28DispatchTab> {
             status == _statusWaitClaim ||
             status == _statusWaitStartWork;
       }).toList();
+      // 派工类别筛选：车间派工 / 安指派工 / 自检自修全部类别都可查到并可派工；
+      // 行上没有派工类别字段时不做过滤，避免把记录误删
+      if (_dispatchModeFilter != null) {
+        final resolved = rows.map(jt28ResolveDispatchMode).toList();
+        if (resolved.any((v) => v != null)) {
+          final filtered = <Map<String, dynamic>>[];
+          for (var i = 0; i < rows.length; i++) {
+            if (resolved[i] == _dispatchModeFilter) filtered.add(rows[i]);
+          }
+          rows = filtered;
+        }
+      }
       _logger.i('[机统28派工] 待处理记录 ${rows.length} 条');
 
       if (!mounted) return;
@@ -168,6 +182,121 @@ class _Jt28DispatchTabState extends State<Jt28DispatchTab> {
     );
   }
 
+  /// 右上角「筛选」弹层：派工类别（车间派工 / 安指派工 / 自检自修）
+  Future<void> _openFilterSheet() async {
+    int? selected = _dispatchModeFilter;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        const SizedBox(width: 4),
+                        const Text(
+                          '查询条件',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: const Icon(Icons.close, size: 20),
+                        ),
+                      ],
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        children: [
+                          const SizedBox(
+                            width: 90,
+                            child: Text('派工类别',
+                                style: TextStyle(fontSize: 14)),
+                          ),
+                          Expanded(
+                            child: DropdownButtonFormField<int?>(
+                              value: selected,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 10),
+                                border: OutlineInputBorder(),
+                              ),
+                              items: [
+                                const DropdownMenuItem<int?>(
+                                  value: null,
+                                  child: Text('全部类别'),
+                                ),
+                                ...kJt28DispatchModeText.entries.map(
+                                  (e) => DropdownMenuItem<int?>(
+                                    value: e.key,
+                                    child: Text(e.value),
+                                  ),
+                                ),
+                              ],
+                              onChanged: (v) =>
+                                  setSheetState(() => selected = v),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6, top: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                setState(() => _dispatchModeFilter = null);
+                                _loadList();
+                              },
+                              child: const Text('重置'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: ElevatedButton(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                setState(() => _dispatchModeFilter = selected);
+                                _loadList();
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF1E40AF),
+                                foregroundColor: Colors.white,
+                              ),
+                              child: const Text('查询'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   void _openDetail(Map<String, dynamic> row) {
     final code = row['code']?.toString() ?? '';
     final trainEntryCode = row['trainEntryCode']?.toString() ?? '';
@@ -193,7 +322,7 @@ class _Jt28DispatchTabState extends State<Jt28DispatchTab> {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
+            padding: const EdgeInsets.fromLTRB(16, 6, 6, 4),
             child: Row(
               children: [
                 Text(
@@ -201,9 +330,30 @@ class _Jt28DispatchTabState extends State<Jt28DispatchTab> {
                   style: const TextStyle(
                       fontSize: 14, fontWeight: FontWeight.w600),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _dispatchModeFilter == null
+                        ? '全部派工类别'
+                        : kJt28DispatchModeText[_dispatchModeFilter] ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _openFilterSheet,
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF1E40AF),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  icon: const Icon(Icons.filter_list, size: 18),
+                  label: const Text('筛选'),
+                ),
                 IconButton(
                   tooltip: '刷新',
+                  visualDensity: VisualDensity.compact,
                   onPressed: _loading ? null : _loadList,
                   icon: const Icon(Icons.refresh),
                 ),
@@ -261,7 +411,10 @@ class _Jt28DispatchTabState extends State<Jt28DispatchTab> {
     final teamName = item['teamName']?.toString() ?? '';
     final riskLevel = item['riskLevel']?.toString() ?? '';
     final processMainNode = item['processMainNode']?.toString() ?? '';
-    final dispatchModeName = item['dispatchModeName']?.toString() ?? '';
+    final dispatchModeName =
+        item['dispatchModeName']?.toString().isNotEmpty == true
+            ? item['dispatchModeName'].toString()
+            : (kJt28DispatchModeText[jt28ResolveDispatchMode(item)] ?? '');
     final statusCode = jt28ResolveStatus(item);
 
     return Card(
@@ -295,7 +448,7 @@ class _Jt28DispatchTabState extends State<Jt28DispatchTab> {
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
-                    '派工方式: $dispatchModeName',
+                    '派工类别: $dispatchModeName',
                     style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                   ),
                 ),
@@ -346,9 +499,8 @@ class _Jt28DispatchTabState extends State<Jt28DispatchTab> {
                         label: const Text('安指派工'),
                       ),
                     ),
-                  if ((statusCode == _statusWaitWorkshopDispatch ||
-                          statusCode == _statusWaitStartWork) &&
-                      _hasPerm('jt28Dispatch:edit'))
+                  // 车间派工 / 安指派工 / 自检自修 各类别查到的记录都可派工
+                  if (_hasPerm('jt28Dispatch:edit'))
                     SizedBox(
                       height: 34,
                       child: ElevatedButton.icon(
